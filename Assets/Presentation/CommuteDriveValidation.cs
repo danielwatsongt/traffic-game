@@ -100,7 +100,7 @@ namespace Commute.Presentation
                     {
                         var sample = CurbPoint(first, along, measure, candidate);
                         clear = !Physics.CheckSphere(sample + Vector3.up * .6f, 1.12f,
-                            ~((1 << 8) | (1 << 9)), QueryTriggerInteraction.Ignore);
+                            ~PlayerCar.GroundLayers, QueryTriggerInteraction.Ignore);
                     }
                     if (!clear) continue;
                     transition = candidate;
@@ -212,7 +212,7 @@ namespace Commute.Presentation
                         $"wait={nearby.WaitTicks} decision={nearby.Decision} stopped={nearby.StoppedTicks * Traffic.Dt:F1} " +
                         $"reason={nearby.StopReason} blocker={nearby.BlockingId}");
                 }
-                foreach (var collider in Physics.OverlapSphere(position, 3, ~((1 << 8) | (1 << 9))))
+                foreach (var collider in Physics.OverlapSphere(position, 3, ~PlayerCar.GroundLayers))
                     if (collider.attachedRigidbody != car.Body) Debug.Log("DRIVE contact-near " + collider.name);
                 Debug.LogError($"DRIVE blocked at lane={current.Lane.Id} station={station:F1} offset={Mathf.Sqrt(close):F1} " +
                     $"ground={position.y:F1} speed={car.Speed:F1} reason={reason} guidance={gps.Guidance(choice)}");
@@ -255,7 +255,7 @@ namespace Commute.Presentation
             var front = car.Body.rotation * Vector3.forward;
             float reach = Mathf.Clamp(car.Speed * 1.75f + 5, 6, 47);
             int hits = Physics.SphereCastNonAlloc(position + front * 2.18f + Vector3.up * .39f,
-                .50f, front, obstacles, reach, ~((1 << 8) | (1 << 9)), QueryTriggerInteraction.Ignore);
+                .50f, front, obstacles, reach, ~PlayerCar.GroundLayers, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < hits; i++)
                 if (obstacles[i].rigidbody != car.Body && obstacles[i].rigidbody != null)
                     desired = Mathf.Min(desired, Mathf.Sqrt(Mathf.Max(0, obstacles[i].distance - 4.5f) * 4.8f));
@@ -348,7 +348,7 @@ namespace Commute.Presentation
                 (path[Mathf.Min(path.Count - 1, at + 4)].Position - position);
             float sign = Mathf.Sign(Mathf.Abs(localCourse.x) > .15f ? localCourse.x : localTarget.x);
             bool clear = !Physics.SphereCast(position - nose * 2.2f + Vector3.up * .35f, .65f,
-                -nose, out _, 2.1f, ~((1 << 8) | (1 << 9)), QueryTriggerInteraction.Ignore);
+                -nose, out _, 2.1f, ~PlayerCar.GroundLayers, QueryTriggerInteraction.Ignore);
             float power = car.Speed < 2.8f ? .26f : 0;
             car.DriveForSmokeTest(power, 0, clear ? -sign : sign, clear);
             return true;

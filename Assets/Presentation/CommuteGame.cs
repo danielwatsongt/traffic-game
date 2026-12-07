@@ -56,6 +56,15 @@ namespace Commute.Presentation
         private RenderTexture qaTarget;
         private readonly Queue<(string path, bool expanded)> captures = new();
 
+        private string worldSummary;
+        private string connectivitySummary;
+        private static float WorldDensity(string value)
+        {
+            return float.TryParse(value, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out float density) && float.IsFinite(density)
+                ? Mathf.Clamp(density, .25f, 1.5f) : 1;
+        }
+
         private static string Argument(string key, string fallback = null)
         {
             var args = Environment.GetCommandLineArgs();
@@ -87,12 +96,31 @@ namespace Commute.Presentation
             testing = provingGround;
             seedEntry = seed.ToString();
             var definition = Resources.Load<TextAsset>("FirstCommuteWorld");
-            var city = definition == null ? City.FirstCommute() :
-                JsonUtility.FromJson<WorldDefinition>(definition.text).Materialize();
+            bool legacy = Environment.GetCommandLineArgs().Contains("-commute-sprint-0");
+            int worldSeed = int.TryParse(Argument("-commute-world-seed"), out int configuredSeed)
+                ? configuredSeed : City.DefaultWorldSeed;
+            int blocks = int.TryParse(Argument("-commute-city-blocks"), out int configuredBlocks)
+                ? Mathf.Clamp(configuredBlocks, 10, 15) : 13;
+            float frontage = WorldDensity(Argument("-commute-frontage-density"));
+            var generation = System.Diagnostics.Stopwatch.StartNew();
+            var city = legacy ? (definition == null ? City.FirstCommute() :
+                JsonUtility.FromJson<WorldDefinition>(definition.text).Materialize())
+                : City.BuildingTheCity(worldSeed, blocks, frontage);
             graph = city.Bake();
+            var (reachable, returning) = graph.CommuteConnectivity();
+            float surfaceKm = Centerline(false), freewayKm = Centerline(true);
+            int districts = legacy ? 0 : city.Nodes.Select(node => City.DistrictAt(node.X, node.Z)).Distinct().Count();
+            worldSummary = legacy ? "Sprint 0 world" : $"World seed {worldSeed} | {blocks} blocks per axis | {districts} districts";
+            connectivitySummary = $"From home {reachable}/{graph.Nodes.Length} | Return {returning}/{graph.Nodes.Length}";
+            worldSummary += $"\n{surfaceKm:F1} km surface | {freewayKm:F1} km freeway | {graph.Nodes.Length} junction nodes";
+
+            float Centerline(bool freeway) => city.Streets.Where(road => road.Freeway == freeway)
+                .Sum(road => road.Center.Zip(road.Center.Skip(1), System.Numerics.Vector3.Distance).Sum()) * .001f;
             if (MaterialTemplate == null) MaterialTemplate = new Material(Shader.Find("Universal Render Pipeline/Lit"));
             world = new CityGeometry(transform, MaterialTemplate);
             world.Build(city, graph);
+            Debug.Log($"{worldSummary} | {connectivitySummary} | generation {generation.ElapsedMilliseconds} ms | " +
+                $"{world.ObjectCount} world objects");
             Vector3 testStart = world.ProvingGround();
             traffic = new Traffic(graph, seed, testing ? 0 : demand) { CorridorDemand = corridorDemand };
             var first = graph.Lanes[graph.Route(graph.Home, graph.Work, lane => lane.Length / lane.Speed)[0]];
@@ -451,7 +479,7 @@ namespace Commute.Presentation
                     "\nKeep driving or press R to start again");
             }
             if (player.Tuning) Tuning(new Rect(18, 152, 305, 660));
-            if (debug) DebugPanel(new Rect(370, 16, 340, 650));
+            if (debug) DebugPanel(new Rect(370, 16, 380, 730));
         }
 
         private static string Clock(float seconds) =>
@@ -495,6 +523,9 @@ namespace Commute.Presentation
         {
             GUI.Box(bounds, "");
             GUILayout.BeginArea(new Rect(bounds.x + 10, bounds.y + 6, bounds.width - 20, bounds.height - 12));
+            GUILayout.Label(worldSummary);
+            GUILayout.Label(connectivitySummary);
+            GUILayout.Space(6);
             GUILayout.Label("TRAFFIC DIAGNOSTICS   tick " + traffic.Tick + "   NPCs " + traffic.Active);
             GUILayout.Label("Player lane " + bridge.PlayerLane + "   Director events " + director.Events.Count);
             var nearby = traffic.Drivers.FirstOrDefault(car => car.Lane == bridge.PlayerLane);

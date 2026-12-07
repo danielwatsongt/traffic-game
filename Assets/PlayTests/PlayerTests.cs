@@ -17,8 +17,7 @@ namespace Commute.Tests
         {
             yield return SceneManager.LoadSceneAsync(0);
             yield return new WaitForFixedUpdate();
-            var definition = Resources.Load<TextAsset>("FirstCommuteWorld");
-            var graph = JsonUtility.FromJson<WorldDefinition>(definition.text).Materialize().Bake();
+            var graph = City.BuildingTheCity().Bake();
             foreach (var lane in graph.Lanes)
             {
                 AssertSupport(lane.At(0, out _), $"lane {lane.Id} start");
@@ -59,7 +58,7 @@ namespace Commute.Tests
             var position = CityGeometry.Unity(point) + Vector3.up * 1.10f;
             var direction = CityGeometry.Unity(forward);
             int hit = Physics.OverlapBoxNonAlloc(position, new Vector3(.8f, .45f, .65f), Nearby,
-                Quaternion.LookRotation(direction), ~((1 << 8) | (1 << 9)), QueryTriggerInteraction.Ignore);
+                Quaternion.LookRotation(direction), ~PlayerCar.GroundLayers, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < hit; i++)
                 Assert.That(Nearby[i].attachedRigidbody, Is.Not.Null, name + " obstructed by " + Nearby[i].name);
         }
