@@ -420,6 +420,9 @@ namespace Commute.Simulation
         {
             float left = lane.Length - car.Along;
             bool committed = Network.Controls[lane.To] == Control.Merge && left < StopSetback(lane) - .001f;
+            var control = Network.Controls[lane.To];
+            if (control == Control.Stop || control == Control.Priority || control == Control.Roundabout)
+                return car.WaitTicks - left + (HasRightOfWay(lane) ? 65 : 0);
             return car.WaitTicks + lane.Speed * 1.4f - left + (committed ? 1000000 : 0);
         }
 
@@ -429,7 +432,7 @@ namespace Commute.Simulation
         {
             if (BlockedJunctions.Contains(lane.To)) return "Junction blocked";
             if (Network.Controls[lane.To] == Control.Signal && !Green(lane)) return "Red signal";
-            if (Network.Controls[lane.To] == Control.Stop && car.WaitTicks < 16) return "Stop sign";
+            if (RequiresStop(lane) && car.WaitTicks < 16) return "Stop sign";
             if (!HasPriority(car, lane)) return "Approach priority";
             if (crossings[lane.To].Count > 0) return "Connector reserved";
             var target = occupancy[car.Next];
@@ -452,6 +455,14 @@ namespace Commute.Simulation
 
         private static bool TurnsLeft(Vector3 approach, Vector3 exit) =>
             approach.Z * exit.X - approach.X * exit.Z < -.2f * approach.Length() * exit.Length();
+
+        public bool RequiresStop(Lane lane) => Network.Controls[lane.To] == Control.Stop ||
+            Network.Controls[lane.To] == Control.Priority && !HasRightOfWay(lane);
+
+        private bool HasRightOfWay(Lane lane) => Network.Controls[lane.To] == Control.Roundabout
+            ? lane.Class == RoadClass.Circulating
+            : Network.Controls[lane.To] == Control.Priority &&
+                (lane.Class == RoadClass.Arterial || lane.Class == RoadClass.Collector);
 
         private bool MovementAllowed(Driver car, Lane lane)
         {
@@ -525,7 +536,21 @@ namespace Commute.Simulation
                     }
                 }
             }
-            if (control == Control.Stop && car.WaitTicks < 16) return false;
+            if (RequiresStop(lane) && car.WaitTicks < 16) return false;
+            if ((control == Control.Priority || control == Control.Roundabout) && !HasRightOfWay(lane))
+            {
+                foreach (int id in Network.Incoming[lane.To])
+                {
+                    var approach = Network.Lanes[id];
+                    if (!HasRightOfWay(approach) || occupancy[id].Count == 0) continue;
+                    var lead = occupancy[id][occupancy[id].Count - 1];
+                    float horizon = Math.Max(8, lead.Speed * 1.8f);
+                    float remaining = approach.Length - Station(lead, id);
+                    if (!lead.InJunction && lead.Next >= 0 && remaining < horizon &&
+                        (lead.Speed > 1 || car.WaitTicks < 200) && DownstreamClear(lead.Next) && Network.MovementsConflict(lane.Id, car.Next, id, lead.Next))
+                        return false;
+                }
+            }
             return DownstreamClear(car.Next);
         }
 
@@ -692,7 +717,8 @@ namespace Commute.Simulation
                 return;
             var car = new Driver { Id = ++nextId, Lane = lane.Id, Destination = destination, ObservedAlong = along,
                 Route = route, RouteIndex = index + 1, Along = along, Desired = .85f + (float)random.NextDouble() * .28f,
-                Headway = 1.03f + (float)random.NextDouble() * .75f, Courtesy = (float)random.NextDouble() };
+                Headway = (lane.Class == RoadClass.Freeway ? 1.27f : lane.Class == RoadClass.Local ? .94f : 1.03f)
+                    + (float)random.NextDouble() * .75f, Courtesy = (float)random.NextDouble() };
             Drivers.Add(car);
             var cars = occupancy[car.Lane];
             cars.Insert(Ahead(car.Lane, along), car);

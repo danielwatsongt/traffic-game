@@ -1,0 +1,150 @@
+using System;
+using System.Numerics;
+using System.Linq;
+
+namespace Commute.Simulation
+{
+    public sealed partial class City
+    {
+        public const int DefaultWorldSeed = 197;
+        private const float Mph = .44704f;
+
+        public enum District { Residential, Commercial, Downtown, Industrial }
+
+        public static District DistrictAt(float x, float z)
+        {
+            if (z > 1260) return District.Industrial;
+            if (x > 850 && z > -680) return District.Downtown;
+            if (MathF.Abs(x) < 560 && z > -950 && z < 920) return District.Commercial;
+            return District.Residential;
+        }
+
+        public static City BuildingTheCity(int seed = DefaultWorldSeed, int blocks = 13, float neighborhoodDensity = 1)
+        {
+            if (blocks < 10 || blocks > 15)
+                throw new ArgumentOutOfRangeException(nameof(blocks));
+
+            var city = new City { WorldSeed = seed, FrontageDensity = Math.Clamp(neighborhoodDensity, .25f, 1.5f) };
+            var random = new Random(seed);
+            var nodes = new int[blocks + 1, blocks + 1];
+            int commuteRow = (blocks * 3 + 2) / 4;
+            float spacing = 3500f / blocks;
+            const float anchorZ = 450;
+            const float corridorZ = 710;
+            float Row(int z) => z <= commuteRow - 1
+                ? -1750 + (anchorZ + 1750) * z / (commuteRow - 1)
+                : z == commuteRow ? corridorZ
+                : corridorZ + (1750 - corridorZ) * (z - commuteRow) / (blocks - commuteRow);
+            for (int z = 0; z <= blocks; z++)
+            for (int x = 0; x <= blocks; x++)
+            {
+                bool arterialX = x % 5 == 0 || x == blocks;
+                bool arterialZ = z == commuteRow || z == 3;
+                float jitterX = arterialX ? 0 : random.Next(-26, 27);
+                float jitterZ = arterialZ || z == commuteRow - 1 ? 0 : random.Next(-22, 23);
+                var control = (arterialX && arterialZ) ? Control.Signal
+                    : !arterialX && !arterialZ && (x + 2 * z) % 7 == 0 ? Control.Stop
+                    : arterialX || arterialZ || z % 3 == 1 ? Control.Priority : Control.Yield;
+                nodes[x, z] = city.Junction(-1750 + x * spacing + jitterX,
+                    Row(z) + jitterZ, control);
+            }
+
+            for (int z = 0; z <= blocks; z++)
+            for (int x = 0; x <= blocks; x++)
+            {
+                if (x < blocks)
+                {
+                    var roadClass = z == commuteRow || z == 3 ? RoadClass.Arterial
+                        : z % 3 == 1 ? RoadClass.Collector : RoadClass.Local;
+                    if (roadClass != RoadClass.Local || x % 5 != 2 || z % 4 != 2)
+                        AddSurface(nodes[x, z], nodes[x + 1, z], roadClass);
+                }
+                if (z < blocks)
+                {
+                    var roadClass = x % 5 == 0 || x == blocks ? RoadClass.Collector : RoadClass.Local;
+                    if (roadClass != RoadClass.Local || x % 4 != 1 || z % 5 != 1)
+                        AddSurface(nodes[x, z], nodes[x, z + 1], roadClass);
+                }
+            }
+
+            for (int x = 2; x < blocks - 1; x += 3)
+            {
+                int baseNode = nodes[x, 0];
+                Vector3 origin = city.Nodes[baseNode];
+                int court = city.Junction(origin.X + random.Next(-15, 16), origin.Z - 135, Control.Yield);
+                AddSurface(baseNode, court, RoadClass.Local);
+            }
+
+            AddRoundabout(nodes[blocks / 2, commuteRow + 1]);
+            AddRoundabout(nodes[blocks / 3, 5]);
+
+            const float commuteZ = corridorZ;
+            int west = city.Junction(-1910, commuteZ + 135, Control.Merge, 11);
+            int northwest = city.Junction(-1450, 1580, Control.Merge, 15);
+            int north = city.Junction(0, 1840, Control.Merge, 17);
+            int northeast = city.Junction(1450, 1580, Control.Merge, 15);
+            int east = city.Junction(1910, commuteZ + 135, Control.Merge, 11);
+            int[] mainline = { west, northwest, north, northeast, east };
+            for (int i = 1; i < mainline.Length; i++)
+                city.Road(mainline[i - 1], mainline[i], 65 * Mph, 2,
+                    bend: i is 1 or 4 ? -110 : -25, freeway: true, roadClass: RoadClass.Freeway);
+
+            city.Road(nodes[0, commuteRow], west, 35 * Mph, bend: 19,
+                oneWay: true, roadClass: RoadClass.Ramp);
+            city.Road(west, nodes[0, commuteRow + 1], 35 * Mph, bend: -20,
+                oneWay: true, roadClass: RoadClass.Ramp);
+            city.Road(nodes[blocks, commuteRow + 1], east, 35 * Mph, bend: 19,
+                oneWay: true, roadClass: RoadClass.Ramp);
+            city.Road(east, nodes[blocks, commuteRow], 35 * Mph, bend: -20,
+                oneWay: true, roadClass: RoadClass.Ramp);
+
+            city.Home = nodes[0, commuteRow - 1];
+            city.Work = nodes[blocks, commuteRow - 1];
+            return city;
+
+            void AddRoundabout(int intersection)
+            {
+                var approaches = city.Streets.Where(road =>
+                    road.From == intersection || road.To == intersection).ToArray();
+                if (approaches.Length != 4 || approaches.Any(road => road.Lanes != 1)) return;
+                Vector3 center = city.Nodes[intersection];
+                var ports = approaches.Select(road =>
+                {
+                    int neighbor = road.From == intersection ? road.To : road.From;
+                    var delta = city.Nodes[neighbor] - center;
+                    return (road, angle: MathF.Atan2(delta.Z, delta.X));
+                }).OrderBy(item => item.angle).ToArray();
+                var ring = new int[ports.Length];
+                for (int i = 0; i < ports.Length; i++)
+                {
+                    float bearing = ports[i].angle;
+                    float x = center.X + 52 * MathF.Cos(bearing);
+                    float z = center.Z + 52 * MathF.Sin(bearing);
+                    if (i == 0)
+                    {
+                        ring[i] = intersection;
+                        city.Nodes[intersection] = new Vector3(x, Ground(x, z), z);
+                        city.Controls[intersection] = Control.Roundabout;
+                    }
+                    else ring[i] = city.Junction(x, z, Control.Roundabout);
+                    var road = ports[i].road;
+                    if (road.From == intersection) road.From = ring[i];
+                    else road.To = ring[i];
+                }
+                for (int i = 0; i < ring.Length; i++)
+                    city.Road(ring[i], ring[(i + 1) % ring.Length], 17 * Mph,
+                        bend: 12, oneWay: true, roadClass: RoadClass.Circulating);
+            }
+
+            void AddSurface(int from, int to, RoadClass roadClass)
+            {
+                float speed = roadClass == RoadClass.Arterial ? 45
+                    : roadClass == RoadClass.Collector ? 35 : 25;
+                int lanes = roadClass == RoadClass.Arterial ? 2 : 1;
+                float bend = roadClass == RoadClass.Local && random.Next(5) == 0
+                    ? random.Next(-24, 25) : 0;
+                city.Road(from, to, speed * Mph, lanes, bend, roadClass: roadClass);
+            }
+        }
+    }
+}

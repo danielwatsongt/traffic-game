@@ -8,6 +8,33 @@ namespace Commute.Tests
 {
     public sealed class SimulationTests
     {
+        [TestCase(197, 13)]
+        [TestCase(23, 11)]
+        [TestCase(812, 14)]
+        public void GeneratedCityHasAConnectedRepeatableRoadNetwork(int seed, int blocks)
+        {
+            var city = City.BuildingTheCity(seed, blocks);
+            var repeat = City.BuildingTheCity(seed, blocks);
+            var baseline = City.BuildingTheCity();
+            CollectionAssert.AreEqual(city.Nodes, repeat.Nodes);
+            Assert.That(city.Nodes[city.Home], Is.EqualTo(baseline.Nodes[baseline.Home]));
+            Assert.That(city.Nodes[city.Work], Is.EqualTo(baseline.Nodes[baseline.Work]));
+            var graph = city.Bake();
+            Assert.That(graph.CommuteConnectivity(), Is.EqualTo((graph.Nodes.Length, graph.Nodes.Length)));
+            var traffic = new Traffic(graph, seed, 0);
+            var gps = new Navigation(graph);
+            var start = graph.Route(graph.Home, graph.Work, lane => lane.Length / lane.Speed)[0];
+            gps.Update(traffic, start, graph.Lanes[start].Length, 0);
+            Assert.That(gps.Routes, Has.Length.EqualTo(3));
+            for (int i = 0; i < gps.Routes.Length; i++)
+            {
+                Assert.That(gps.Routes[i], Is.Not.Empty);
+                Assert.That(graph.Lanes[gps.Routes[i][gps.Routes[i].Length - 1]].To, Is.EqualTo(graph.Work));
+                for (int j = 0; j < i; j++)
+                    CollectionAssert.AreNotEqual(gps.Routes[i], gps.Routes[j]);
+            }
+        }
+
         [Test]
         public void CityHasDistinctRoutesAndValidConnections()
         {

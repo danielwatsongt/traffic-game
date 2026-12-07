@@ -13,13 +13,14 @@ namespace Commute.Simulation
         public readonly float[] Distances;
         public readonly float Width, Speed;
         public readonly bool Freeway;
+        public readonly RoadClass Class;
         public float Length => Distances[Distances.Length - 1];
 
         public Lane(int id, int from, int to, int road, int adjacent, int side,
-            Vector3[] points, float width, float speed, bool freeway)
+            Vector3[] points, float width, float speed, bool freeway, RoadClass roadClass = RoadClass.Unclassified)
         {
             Id = id; From = from; To = to; Road = road; Adjacent = adjacent; Side = side;
-            Points = points; Width = width; Speed = speed; Freeway = freeway;
+            Points = points; Width = width; Speed = speed; Freeway = freeway; Class = roadClass;
             Distances = new float[points.Length];
             for (int i = 1; i < points.Length; i++)
                 Distances[i] = Distances[i - 1] + Vector3.Distance(points[i - 1], points[i]);
@@ -53,7 +54,8 @@ namespace Commute.Simulation
         }
     }
 
-    public enum Control { Yield, Stop, Signal, Merge }
+    public enum RoadClass { Unclassified, Local, Collector, Arterial, Freeway, Ramp, Circulating }
+    public enum Control { Yield, Stop, Signal, Merge, Priority, Roundabout }
 
     public sealed class RoadNetwork
     {
@@ -242,6 +244,27 @@ namespace Commute.Simulation
             for (int z = Cell(position.Z - radius); z <= Cell(position.Z + radius); z++)
                 if (tiles.TryGetValue((x, z), out var bucket))
                     results.UnionWith(bucket);
+        }
+
+        public (int reachable, int returning) CommuteConnectivity()
+        {
+            int Reach(int[][] edges, bool reverse)
+            {
+                var seen = new HashSet<int> { Home };
+                var pending = new Queue<int>();
+                pending.Enqueue(Home);
+                while (pending.Count > 0)
+                {
+                    foreach (int id in edges[pending.Dequeue()])
+                    {
+                        int next = reverse ? Lanes[id].From : Lanes[id].To;
+                        if (seen.Add(next)) pending.Enqueue(next);
+                    }
+                }
+                return seen.Count;
+            }
+
+            return (Reach(Outgoing, false), Reach(Incoming, true));
         }
 
         public int[] Route(int start, int destination, Func<Lane, float> cost, int avoidFirstReturn = -1)
