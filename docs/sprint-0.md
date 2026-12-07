@@ -210,3 +210,134 @@ a three-frame queue sequence, the employment district, both camera views
 and both map sizes. Captures use the live camera and production map backing
 texture. Human checks remain for GPS-only navigation, controls, camera feel
 and traffic pacing.
+
+## Second human QA follow-up
+
+The product is now **Be There in Five**. The Windows player, HUD and build
+archive use that name. The repository, scene path and internal namespaces retain
+their established names. The commuter corridors and city dressing remain in the
+existing world generator. Additional neighborhood roads remain future scope. Issue #13 owns the next
+dressing pass.
+
+Earlier traffic traces reproduced body overlap where an outer freeway lane
+crossed an adjacent approach to reach a ramp. Missed-exit routing could also
+immediately reverse direction. A separate starvation trace showed a mainline
+stream keeping a ramp movement out of contention for more than 28 simulated
+minutes. The original 710 m spawn exclusion made nearby surface traffic sparse.
+
+- Lane changes use baked, same-direction adjacency and reserve both lanes. The
+  controller projects the start of a change into the neighboring lane and leaves
+  distance to settle before the next junction. Ramp movements choose a freeway
+  lane on the correct side, and a missed exit avoids an immediate return.
+- Junction admission checks swept vehicle footprints through the connector and
+  its mouths. A car past its hold line retains the approach, and an eligible
+  waiting car can claim merge priority while conflicting traffic clears.
+- The western entry used by the GPS freeway route now bends into a more gradual
+  approach. Bridge decks have a concrete underside and sidewalls. Streetlight
+  heads face inward from either verge. Separate full-length acceleration and
+  deceleration lanes on every interchange remain future geometry work.
+- Rendered exit captures exposed off-pavement proxies even while the model
+  followed the deck. The view pool now initializes both the Transform and
+  Rigidbody before reuse and resets interpolation and motion. The Unity audit
+  samples actual proxy bodies separately from model positions. Decorative
+  colliders are disabled immediately. Physical handoff bounds inherited motion,
+  distant crash bodies stay in the world, and recovery reserves space before
+  rejoining traffic.
+- F3 and F4 expose the same diagnostics and allow targets up to 5,000. Typical
+  scenario defaults remain at 300 and 700 pending validation of acceptable
+  freeway delay at higher demand. The player handling test compares full
+  throttle on flat asphalt and grass, and F2 and the tuning JSON expose the
+  grass penalties.
+
+### NPC endurance and scalability
+
+Five director-off model runs covered 36,000 ticks (30 simulated minutes)
+each, using seed 197. The audit compared live trajectories between ticks and
+checked oriented vehicle footprints across the population. All five runs
+recorded zero illegal lane transitions, position jumps above 2.6 m per tick,
+heading deviations above 60 degrees while moving faster than 2 m/s, or
+intersecting footprint samples. Journeys completed in every ten-minute
+interval.
+
+| Target | Active at 30 min | Trips completed | Stopped at end | Longest continuous stop | Model tick p95 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 300 | 300 | 1,899 | 51 | 138.4 s | 0.134 ms |
+| 700 | 700 | 2,883 | 141 | 291.6 s | 0.205 ms |
+| 1,000 | 1,000 | 3,148 | 308 | 432.8 s | 0.257 ms |
+| 2,500 | 2,500 | 3,700 | 1,120 | 773.2 s | 0.729 ms |
+| 5,000 | 5,000 | 3,388 | 2,465 | 1,061.6 s | 1.495 ms |
+
+The 5,000 case had 1,678 freeway drivers and 3,322 surface drivers at the end.
+The process working sets across the model cases ranged from 45.8 to 53.2 MiB.
+The 5,000-vehicle case completed fewer trips than the 2,500-vehicle case and
+showed long queues at the shared interchanges. Keep 5,000 as a stress setting until acceptable delays and a fivefold increase
+in useful visible traffic can be verified.
+
+The final rendered profiling pass used the 1280 × 720
+standalone player while the audit overlooked different junctions. Windows
+process memory is the peak sampled working set. Frame time includes the
+configured 120 FPS cap and the audit itself.
+
+| Target | Actual at sample | Requested simulation rate | Frame p95 | Peak working set |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 1,000 | 1× | 8.70 ms | 336.1 MiB |
+| 2,500 | 2,500 | 1× | 8.69 ms | 332.4 MiB |
+| 5,000 | 5,000 | 10× | 24.29 ms | 352.9 MiB |
+
+The final row advanced 360 simulated seconds in 72.5 wall seconds and is a
+combined rendering and accelerated physics stress run. Review included
+sequences of the western merge, the eastern exit, a surface intersection and
+freeway queues. A camera under the viaduct showed the underside and piers.
+A same-time comparison 360 simulated seconds into the western interchange
+audit found 176 nearby camera proxies with 1,000 NPCs and 840 with 5,000,
+approximately 4.8 times as many in that area. This counts objects within the
+local rendering radius and includes vehicles outside the camera frustum.
+
+### Standalone verification
+
+The final build passed 11 Edit Mode and 3 Play Mode tests. Six replay hashes
+matched across repeat benchmark runs. The Windows ZIP passed a fresh-extraction
+smoke test including throttle response, scene reload and GPS initialization.
+
+| Route | NPC target | Result | Distance | Simulated time |
+| --- | ---: | --- | ---: | ---: |
+| Arterial | 300 | Arrived | 3.53 km | 334.7 s |
+| Freeway | 0 | Arrived | 6.81 km | 402.8 s |
+| Backroads | 700 | Arrived | 5.25 km | 545.2 s |
+| Freeway, rendered | 300 | Moving when the standard time cap expired | 4.65 km | 1,100.0 s |
+| Freeway, rendered with extended limit | 300 | Arrived without a collision, after a long entry queue | 6.81 km | 1,300.0 s |
+| Freeway | 700 | Stalled in entrance queue | 1.99 km | 335.4 s |
+| Freeway, extended limit | 700 | Cleared the entrance and ran out of time on I-5 | 3.08 km | 1,800.0 s |
+| Arterial, director enabled | 300 | Arrived | 3.53 km | 438.8 s |
+
+These drives use the real wheels, terrain and collision system. The 300-NPC
+freeway case finished in the extended run and remains well outside the target
+commute duration. The 700-NPC case ran out of time after inching through the
+entrance. A preceding run reproduced the same entry queue without any
+collision. The scripted driver
+follows its GPS path and has limited ability to work around a wreck.
+
+The final standalone observer ran 30 simulated minutes at both 300 and 700 NPCs
+with the player inactive. It recorded 1,929 and 2,769 trips respectively, zero
+unsupported pavement samples, and a 0.029 m maximum sampled elevation
+difference in each run. Both recorded zero proxy errors above 5 m, with a
+maximum observed proxy position error below 2.86 m. The 5,000-vehicle rendered audit
+also recorded zero proxy errors and measured 1.591 m maximum proxy position error.
+Player interaction can still produce off-road incidents during a physical
+commute.
+
+The curb exercise traveled 195.1 m at each requested rate. The rendered 1×
+baseline and the 10×, 25× and 100× cases used 1,761 steps and took 35.2 simulated
+seconds. The 50× run finished one fixed step earlier. Observed acceleration was
+9.97×, 24.88×, 49.61× and 97.64×.
+
+The complete 300-NPC arterial drive matched at normal speed and the 100×
+target. Both finished at 3,527.7 m and 334.7 simulated seconds in 16,737
+physics steps. All nine progress checkpoints and 1,630 junction crossings
+matched, with zero incidents in either run. The accelerated run took 10.87
+wall seconds (30.80×). A separate 60-second observer sample matched traffic
+counts, queue diagnostics and sampled elevation at both rates.
+
+The playable archive is `Builds/BeThereInFive-Windows-x64.zip`
+(39,294,656 bytes). SHA-256 is
+`f02f80ef6525cc77525a6793c4282369b3cdf5af579106f91d909ee94fec9b41`.

@@ -69,6 +69,7 @@ Run any case against the built Windows player from the repository root.
 \`\`\`powershell
 ./Tools/ValidateDrive.ps1 -Route arterial -Density 300 -TimeScale 1
 ./Tools/ValidateDrive.ps1 -Route freeway -Density 700 -TimeScale 100 -Headless
+./Tools/ValidateDrive.ps1 -Route freeway -Density 300 -TimeScale 100 -SimSeconds 1800 -StallSeconds 420
 ./Tools/ValidateDrive.ps1 -Route backroads -Density 0 -TimeScale 25
 ./Tools/CompareDriveRates.ps1 -Route curb -RenderBaseline
 \`\`\`
@@ -84,7 +85,9 @@ The comparison command reports measured speed and distance and timing deltas
 against an equivalent 1x drive. The curb case drives onto grass, rejoins the
 pavement and exercises the same recovery call as Backspace. Output goes to
 a per-case log under Logs and a capped set of frames under Builds/DriveValidation.
-The frames use the live camera and the game's route-map renderer. Use a human
+The frames use the live camera and the game's route-map renderer. Use
+`-SimSeconds` and `-StallSeconds` to distinguish a delayed arrival from a car
+that remains stationary. Use a human
 drive at normal speed to assess controls, camera feel, UI interaction and pacing.
 
 ## NPC endurance and profiling
@@ -93,22 +96,23 @@ NPC audits use the live city and the fixed-step physics pump with the director
 disabled. The player car is inactive and the camera overlooks the specified
 junction. Each modeled vehicle is sampled against the welded pavement collider
 once per second. Output reports unsupported poses, pavement elevation error,
-physical incidents, queue reasons, completed journeys, frame timing and managed
-memory. Rendered audits save up to five frames in the same case folder.
+proxy position error above 5 m, physical incidents, queue reasons, completed
+journeys, frame timing and memory. Rendered audits save up to five frames in the same case folder.
 
 ```powershell
 ./Tools/ValidateDrive.ps1 -Route audit -Density 300 -TimeScale 100 -Headless
 ./Tools/ValidateDrive.ps1 -Route audit -Density 700 -TimeScale 100 -Headless
 ./Tools/ValidateDrive.ps1 -Route audit -Density 1000 -AuditNode 36 -AuditSeconds 30 -TimeScale 1
 ./Tools/ValidateDrive.ps1 -Route audit -Density 2500 -AuditNode 40 -AuditSeconds 30 -TimeScale 1
-./Tools/ValidateDrive.ps1 -Route audit -Density 5000 -AuditNode 16 -AuditSeconds 30 -TimeScale 1
+./Tools/ValidateDrive.ps1 -Route audit -Density 5000 -AuditNode 16 -AuditSeconds 360 -TimeScale 10
+./Tools/ValidateDrive.ps1 -Route audit -Density 700 -AuditNode 37 -AuditSeconds 10 -TimeScale 25 -UnderDeck
 dotnet run --project Tools/TrafficBench -c Release -- --endurance
 ```
 
 The headless .NET fixture separately measures 30 simulated minutes per target
 at 300, 700, 1,000, 2,500 and 5,000 cars. It checks lane transitions and position
 continuity at each traffic tick and tests model vehicle footprints for consecutive
-overlap. It reports actual population, stop duration and throughput alongside tick
+overlap and large departures between heading and movement direction. It reports actual population, stop duration and throughput alongside tick
 time and process memory. Use the Unity audit for collider and incident observations.
 
 ## Human validation
