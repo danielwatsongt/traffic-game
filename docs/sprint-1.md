@@ -104,3 +104,84 @@ a spatially bounded infill pass with footprint and reserved-site checks.
 Freeway terminal approaches now have dedicated outer acceleration and exit
 segments with signed lane drops. These auxiliary lanes are at the corridor
 terminals. Interior freeway interchanges are outside the current layout.
+
+## Handoff
+
+The final layout has 200 junctions, 219 graph nodes, 832 lanes, 96.88 km of
+surface centerline, and 4.75 km of freeway. All 219 nodes are reachable in
+both directions from home. The extra freeway approach nodes serve marked
+auxiliary lanes. The final repeat checks also passed seed 23 at 11 blocks
+(150 junctions and 83.45 km surface) and seed 812 at 14 blocks (223 junctions
+and 102.69 km surface). Both passed short physical audits with zero
+unsupported pavement or proxy alarms.
+
+The Windows archive is `Builds/BeThereInFive-Sprint1-Windows-x64.zip`
+(39,314,072 bytes). Its SHA-256 is
+`2d776dcdfb8ed8232be128254d826ed497e84952fdef6452595aa60217448655`.
+A fresh extraction passed both smoke phases, including throttle, scene
+reload, and GPS startup. On this PC the smoke run generated 27,833 world
+objects in 1.23–1.29 seconds. The retained uncompressed player is
+`Builds/BeThereInFive/BeThereInFive.exe`.
+
+The built city with auxiliary lanes finished both 700-NPC freeway drives
+(331.8 s eastbound and 468.0 s westbound) with zero traffic incidents. The
+300-NPC arterial finished in 488.1 s with zero incidents. The 700-NPC
+backroads run finished in 398.2 s with one incident and zero recoveries.
+The final recovery guard checks player clearance before switching a
+physical incident back to model-driven movement. Its purpose is to keep a
+stationary player from repeatedly triggering the same incident during rejoin.
+
+The single ready-for-review PR is #23. Human QA covers subjective handling,
+navigation comfort, roadside clearances, both ramp approaches, and the
+1070 Ti performance target. Keep the PR open until that review.
+
+### Final endurance and limitations
+
+The director-off model ran 30 simulated minutes at each target. Every case had
+zero illegal transitions, position jumps, heading deviations, or footprint
+overlaps. The Windows observer also ran 30 simulated minutes each at 700 and
+3,000 NPCs with zero unsupported pavement, elevation alarms, proxy alarms, or
+physical incidents. It recorded 3,738 and 8,208 trips respectively.
+
+| NPC target | Active at 30 min | Completed trips | Longest stop | Model tick p95 |
+| ---: | ---: | ---: | ---: | ---: |
+| 300 | 300 | 1,976 | 86.6 s | 0.165 ms |
+| 700 | 700 | 3,847 | 125.1 s | 0.213 ms |
+| 1,000 | 1,000 | 4,859 | 113.5 s | 0.327 ms |
+| 3,000 | 3,000 | 8,217 | 146.6 s | 1.265 ms |
+| 5,000 | 5,000 | 8,538 | 128.8 s | 1.816 ms |
+
+The headless 5,000-target run briefly had a minimum of 2,991 vehicles during
+initial fill. Treat 5,000 as a stress case. The short final rendered samples
+at 1,000, 3,000 and 5,000 targets reached 1,000, 3,000 and 3,533 active
+vehicles, with p95 frame times of 8.70, 8.73 and 8.77 ms. Peak working sets
+were 438.4, 441.2 and 443.0 MiB. Baseline and final used the same resolution,
+renderer, cap and observation duration. The scene, viewpoint content, and
+high-density active counts differ, so GPU performance conclusions require
+target-hardware testing.
+
+With the existing director enabled, the 700-NPC freeway completed in
+407.8 s with zero incidents. The scripted arterial and backroads cases
+stalled after contact with traffic. In the arterial reproduction, the guard
+reduced repeated incidents from 90 to 2, and the car continued for roughly
+1.5 km before a second blockage at a signal. The fixed-route validation
+driver could not clear that blockage or the backroads blockage. This
+remains a manual QA case, particularly for yielding, passing, and GPS
+rerouting after a collision. The primary traffic and routing acceptance
+runs disable the director.
+
+A separate rendered 10× stress run reached 5,000 active NPCs in both builds.
+Over 360 simulated seconds, Sprint 0 completed 1,160 trips with 26.02 ms
+frame p95 and 297.3 MiB peak working set. Sprint 1 completed 2,493 trips
+with 20.49 ms frame p95 and 445.0 MiB peak working set. Both had zero
+unsupported pavement and proxy alarms. The Sprint 1 camera tracked 239
+nearby proxies at the final sample compared with 840 in Sprint 0, so this
+comparison includes a smaller local rendering workload in the new city.
+The results came from the Ryzen 9 5950X and RTX 3070 Ti.
+
+The final Unity suite passed all 15 Edit Mode and 3 Play Mode tests. It
+includes alternate seeds, turn and ramp collider coverage, explicit
+opposing-traffic progression through a parking chicane, and lower sustained
+sidewalk speed than asphalt. The validated build and bounded representative
+captures are ignored local artifacts. The intermediate staging build was
+removed after its validation processes exited.

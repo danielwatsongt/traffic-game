@@ -36,6 +36,38 @@ namespace Commute.Tests
         }
 
         [Test]
+        public void OpposingDriversTakeTurnsAtParkedCarChicane()
+        {
+            var graph = City.BuildingTheCity().Bake();
+            var first = graph.Lanes.First(lane => lane.ChicaneCenter > Lane.ChicaneClearance + 24);
+            var opposing = graph.Lanes[graph.ChicaneOpposingLane[first.Id]];
+            var traffic = new Traffic(graph, 197, 0);
+            var a = Approach(first, 1);
+            var b = Approach(opposing, 2);
+            traffic.Drivers.Add(a);
+            traffic.Drivers.Add(b);
+            bool yielded = false;
+            for (int i = 0; i < 2400 && traffic.CompletedJourneys < 2; i++)
+            {
+                traffic.Step(Array.Empty<Obstacle>());
+                if (!traffic.Drivers.Contains(a) || !traffic.Drivers.Contains(b)) continue;
+                Assert.That(Math.Abs(a.Along - first.ChicaneCenter) < 18 &&
+                    Math.Abs(b.Along - opposing.ChicaneCenter) < 18, Is.False);
+                yielded |= Math.Abs(b.Along - (opposing.ChicaneCenter - Lane.ChicaneClearance)) < 2
+                    && b.Speed < 1.2f;
+            }
+            Assert.That(yielded, Is.True);
+            Assert.That(traffic.CompletedJourneys, Is.EqualTo(2));
+
+            Driver Approach(Lane lane, int id) => new Driver
+            {
+                Id = id, Lane = lane.Id, Destination = lane.To,
+                Along = lane.ChicaneCenter - Lane.ChicaneClearance - 18,
+                Speed = 7, Desired = 1, Headway = 1.2f, Route = Array.Empty<int>()
+            };
+        }
+
+        [Test]
         public void CityHasDistinctRoutesAndValidConnections()
         {
             var graph = City.FirstCommute().Bake();

@@ -64,17 +64,19 @@ namespace Commute.Tests
         }
 
         [UnityTest]
-        public IEnumerator FullThrottleCoversLessGroundOnGrass()
+        public IEnumerator FullThrottleCoversLessGroundOnGrassAndSidewalks()
         {
             var shader = Shader.Find("Universal Render Pipeline/Lit");
             var paint = new Material(shader);
             var asphalt = MakeSurface(0, 9);
             var grass = MakeSurface(30, 8);
+            var sidewalk = MakeSurface(60, PlayerCar.SidewalkLayer);
             var pavedCar = PlayerCar.Create(new Vector3(0, 200.7f, -120), Quaternion.identity, paint, paint);
             var grassCar = PlayerCar.Create(new Vector3(30, 200.7f, -120), Quaternion.identity, paint, paint);
+            var sidewalkCar = PlayerCar.Create(new Vector3(60, 200.7f, -120), Quaternion.identity, paint, paint);
             try
             {
-                foreach (var car in new[] { pavedCar, grassCar })
+                foreach (var car in new[] { pavedCar, grassCar, sidewalkCar })
                 {
                     car.Settings = new Handling();
                     car.ApplySuspension();
@@ -85,10 +87,13 @@ namespace Commute.Tests
                 {
                     pavedCar.PhysicsStep();
                     grassCar.PhysicsStep();
+                    sidewalkCar.PhysicsStep();
                     yield return new WaitForFixedUpdate();
                 }
                 Assert.That(grassCar.TiresOnGrass, Is.EqualTo(4));
                 Assert.That(pavedCar.TiresOnGrass, Is.Zero);
+                Assert.That(sidewalkCar.Speed, Is.LessThan(pavedCar.Speed * .82f));
+                Assert.That(sidewalkCar.Speed, Is.GreaterThan(grassCar.Speed));
                 Assert.That(grassCar.Speed, Is.LessThan(pavedCar.Speed * .6f));
                 Assert.That(grassCar.Body.position.z + 120, Is.LessThan((pavedCar.Body.position.z + 120) * .65f));
             }
@@ -96,6 +101,8 @@ namespace Commute.Tests
             {
                 Object.Destroy(pavedCar.gameObject);
                 Object.Destroy(grassCar.gameObject);
+                Object.Destroy(sidewalkCar.gameObject);
+                Object.Destroy(sidewalk);
                 Object.Destroy(asphalt);
                 Object.Destroy(grass);
                 Object.Destroy(paint);
