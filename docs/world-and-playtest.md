@@ -15,11 +15,16 @@ runtime DLLs beside the executable.
 | Camera | C | Right stick click |
 | Horn | H | Left stick click |
 
-Use M for the large map, 1/2/3 for fastest/freeway/backroads, R to restart and
-Escape to close the large map or quit. Reach the marked work area and slow to
+Use M for the large map, 1/2/3 for arterial/freeway/backroads, R to restart and
+Escape to close the large map or quit. The GPS highlights the selected route
+and calls out the next maneuver. Blue lines mark I-5 and its ramps. The white
+arrow shows your heading and the gold square marks work. Reach the marked work area and slow to
 walking speed to record arrival. You can keep driving after the deadline or
 arrival. For a different seed or empty/normal/heavy demand, open F3 and select a
-scenario. Use the Test track button for the handling pad.
+scenario. Use the Test track button for the handling pad. Backspace finds
+nearby clear ground and puts the car upright. It adds 15 seconds by default.
+F3 exposes the penalty, normal and heavy target populations, and how strongly
+traffic concentrates on commuter corridors.
 
 F2 opens live steering, drive torque, braking, tire grip, spring, damping,
 suspension travel, and camera controls. The car applies the service brake while
@@ -49,6 +54,31 @@ the resulting RoadNetwork without loading the scene. The Unity geometry layer
 uses the same centerlines for segmented pavement, collision, and markings. Unity
 generates the city when the scene starts. Expand the ground mesh and map bounds
 when authoring beyond the first city's footprint.
+
+## Rendered drive validation
+
+Run any case against the built Windows player from the repository root.
+
+\`\`\`powershell
+./Tools/ValidateDrive.ps1 -Route arterial -Density 300 -TimeScale 1
+./Tools/ValidateDrive.ps1 -Route freeway -Density 700 -TimeScale 100 -Headless
+./Tools/ValidateDrive.ps1 -Route backroads -Density 0 -TimeScale 25
+./Tools/CompareDriveRates.ps1 -Route curb -RenderBaseline
+\`\`\`
+
+The runner follows the selected GPS route using the player car's throttle,
+steering and brake with the director disabled. At 1x it uses Unity's ordinary
+fixed-update loop. Above 1x it runs the same gameplay step followed by
+Physics.Simulate with the same 20 ms physics step and 50 ms traffic cadence.
+It schedules input by simulation step and applies bounded batches based on
+the requested wall-clock rate. Headless runs skip rendering. Rendered runs
+can capture checkpoints at any rate, or use -NoCaptures to skip saving images.
+The comparison command reports measured speed and distance and timing deltas
+against an equivalent 1x drive. The curb case drives onto grass, rejoins the
+pavement and exercises the same recovery call as Backspace. Output goes to
+a per-case log under Logs and a capped set of frames under Builds/DriveValidation.
+The frames use the live camera and the game's route-map renderer. Use a human
+drive at normal speed to assess controls, camera feel, UI interaction and pacing.
 
 ## Human validation
 

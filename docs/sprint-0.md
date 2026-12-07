@@ -1,6 +1,6 @@
-# Sprint 0 — The First Commute
+# Sprint 0 â€” The First Commute
 
-Approved December 7, 2026. Epic #1, child issues #2–#11, Project #4.
+Approved December 7, 2026. Epic #1, child issues #2â€“#11, Project #4.
 Work on epic/1-first-commute and deliver a single ready-for-review PR with
 Closes #1 and references to the completed children. Do not merge.
 
@@ -22,9 +22,9 @@ Closes #1 and references to the completed children. Do not merge.
    velocity during NPC physics handoffs and blend safe recovery without snapping.
 5. Add route alternatives, delayed/noisy observed traffic, ETA and rerouting.
    Add bounded seeded director events through normal traffic and signal controls.
-6. Deliver one seamless home-to-work city at 1 unit/m, targeting 4 × 4 km,
-   4–6 km freeway, 20–30 km surface streets and three meaningful routes.
-   Aim for 3–5 minutes empty, 5–8 normal, 8–12 heavy. Preserve free exploration,
+6. Deliver one seamless home-to-work city at 1 unit/m, targeting 4 Ã— 4 km,
+   4â€“6 km freeway, 20â€“30 km surface streets and three meaningful routes.
+   Aim for 3â€“5 minutes empty, 5â€“8 normal, 8â€“12 heavy. Preserve free exploration,
    start/deadline/arrival/results, restart and scenario seed. Prioritize driving,
    simulation correctness, layout and gameplay over decorative fidelity.
 7. Verify clean checkout, editor/runtime reset, automated graph, replay, traffic and
@@ -108,3 +108,105 @@ Deliverable in the shared workspace: Builds/FirstCommute-Windows-x64.zip
 Human verification remains for handling, camera comfort, collision continuity,
 and commute timings and pacing across all three corridors. See the
 [playtest guide](world-and-playtest.md).
+
+## Human playtest follow-up
+
+The first human playtest rejected Sprint 0. Keep the existing epic branch and
+PR #12 open. Acceptance now requires integrated driving evidence and a new
+human drive after the revisions.
+
+- Map rendering moved from rotated IMGUI lane fragments to a clipped map
+  texture made from continuous road centerlines. Map matching, road classes,
+  signed maneuver guidance and the three route policies share the baked
+  network. Freeway routing explicitly plans access, a substantial freeway
+  section and exit instead of assuming freeway-biased costs will pick I-5.
+- Street ribbons now end at the same lane mouths used by the traffic graph.
+  Shared junctions, graded shoulders, setback markings and beveled sidewalks
+  form a welded pavement collider. Junction trajectories are sampled along
+  the shared surface. Corridor frontage, roadside signs and overhead
+  infrastructure render from the generated world.
+- Player stability, traction and clearance were revised. Backspace searches
+  nearby ground for an upright clear placement and charges the configurable
+  commute penalty. Vehicle tuning and JSON export are retained.
+- Traffic reserves lane-change gaps in both lanes, samples arc-length movement
+  trajectories, and uses conflict checks for concurrent junction admissions.
+  Admission checks the leading car. Physical footprints block only the relevant
+  path, so a player waiting near an intersection cannot hold all traffic.
+  Road-facing collision proxy handoffs retain physical pose and momentum.
+- The demand model weights residential-to-employment commutes and freeway
+  through trips. Diagnostics retain the scenario and director switches and
+  expose target population, corridor concentration and movement throughput.
+- The standalone validation runner uses real throttle, steering, braking,
+  wheel contact and traffic. Capture output is capped per case in
+  Builds/DriveValidation. Build and test logs go under Logs.
+
+### Accelerated physical validation
+
+The Windows player has one gameplay step shared by Unity's ordinary fixed
+update and the manual validation pump. The pump issues the scripted input,
+vehicle and traffic updates, and PhysX simulation at every 20 ms step.
+Traffic advances in 50 ms ticks using a simulation-time accumulator. The
+pump batches work against a wall-clock budget and reports achieved rate.
+It skips rendering in headless runs. Optional captures render the live
+driving camera and composite the same bounded navigation map at a checkpoint.
+
+\`Tools/CompareDriveRates.ps1 -Route curb -RenderBaseline\` ran a 1x rendered
+comparison and four headless accelerated cases on the Ryzen 9 5950X and RTX
+3070 Ti reference PC. All five runs traveled 195.1 m in 34.9 simulated
+seconds and 1,748 fixed steps. The car spent 6.8 simulated seconds on grass,
+rejoined pavement, and applied the 15-second recovery penalty.
+
+| Requested | Achieved | Wall seconds |
+| ---: | ---: | ---: |
+| 1x | 0.98x | 35.47 |
+| 10x | 9.97x | 3.50 |
+| 25x | 24.88x | 1.40 |
+| 50x | 49.63x | 0.70 |
+| 100x | 98.71x | 0.35 |
+
+These rates measure the drive after city startup. The matching curb results
+verify this scenario. Full traffic throughput is lower, and Unity physics
+can vary between runs. Use 1x rendered runs for camera and frame pacing.
+
+### Updated automated verification
+
+- 10 Edit Mode tests and 2 Play Mode tests passed with Unity 6000.6.12f1.
+  The fixture started 32 vehicles on four approaches with opposing, crossing
+  and turning movements. Every occupied signal cycle made progress and all
+  32 cleared without conflicting movements or longitudinal overlap. The
+  director was disabled. A separate test checks occupied and clear incident
+  re-entry near a destination junction.
+- The Play Mode road audit casts against the generated game colliders along
+  lane samples and through non-U-turn connections. It checks pavement
+  support, terrain clearance and static obstacles in the vehicle envelope.
+- The updated map contains 44 junctions and 145 lanes, with 4.87 km of freeway
+  and 30.91 km of surface road centerline including access ramps and the short
+  commercial side streets. The eastern exit and shared road grade were revised
+  after physical drives and frame review exposed problems.
+- Two successive headless runs matched all six replay hashes. Steady and
+  obstructed p95 values in milliseconds were 0.05 and 0.05 at 100 NPCs,
+  0.24 and 0.06 at 500, and 0.14 and 0.14 at 1,000. These are pure simulation
+  timings, separate from player physics and graphics performance.
+
+### Integrated driving on the updated build
+
+| GPS route | NPC target | Result | Physical distance | Simulated time |
+| --- | ---: | --- | ---: | ---: |
+| Arterial, rendered | 300 | Arrived | 3.53 km | 305.1 s |
+| Freeway, rendered | 0 | Arrived | 6.73 km | 391.2 s |
+| Backroads, headless | 700 | Arrived | 5.25 km | 546.0 s |
+| Freeway, rendered | 300 | Blocked after collision | 3.98 km | 565.0 s |
+| Freeway, headless | 700 | Blocked near merge | 2.08 km | 530.6 s |
+
+The physical drives used steering, throttle and brake with the director
+disabled. A previous 300-NPC freeway build completed with one incident and
+one recovery. Busy freeway incidents and local queues remain open on the
+current build. The harness does not plan overtakes around a wreck. The
+700-NPC backroads run achieved 25.75x during concurrent validation. The empty
+rendered freeway drive achieved 45.25x.
+
+Reviewed rendered residential streets, junctions, freeway access and travel,
+a three-frame queue sequence, the employment district, both camera views
+and both map sizes. Captures use the live camera and production map backing
+texture. Human checks remain for GPS-only navigation, controls, camera feel
+and traffic pacing.
