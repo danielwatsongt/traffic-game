@@ -483,7 +483,7 @@ namespace Commute.Simulation
             float left = lane.Length - car.Along;
             bool committed = Network.Controls[lane.To] == Control.Merge && left < StopSetback(lane) - .001f;
             var control = Network.Controls[lane.To];
-            if (control == Control.Stop || control == Control.Priority || control == Control.Roundabout)
+            if (denseCity && (control == Control.Stop || control == Control.Priority || control == Control.Roundabout))
                 return car.WaitTicks - left + (HasRightOfWay(lane) ? 65 : 0);
             return car.WaitTicks + lane.Speed * 1.4f - left + (committed ? 1000000 : 0);
         }

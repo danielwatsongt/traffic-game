@@ -78,9 +78,13 @@ namespace Commute.Editor
         public static void Windows()
         {
             Setup();
-            Directory.CreateDirectory("Builds/BeThereInFive");
+            var args = Environment.GetCommandLineArgs();
+            int output = Array.IndexOf(args, "-commute-build-path");
+            string path = output >= 0 && output + 1 < args.Length
+                ? args[output + 1] : "Builds/BeThereInFive/BeThereInFive.exe";
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
             var report = BuildPipeline.BuildPlayer(new[] { ScenePath },
-                "Builds/BeThereInFive/BeThereInFive.exe", BuildTarget.StandaloneWindows64, BuildOptions.None);
+                path, BuildTarget.StandaloneWindows64, BuildOptions.None);
             if (report.summary.result != BuildResult.Succeeded)
                 throw new InvalidOperationException("Player build " + report.summary.result);
             Debug.Log("Commute Windows build passed: " + report.summary.totalSize + " bytes");

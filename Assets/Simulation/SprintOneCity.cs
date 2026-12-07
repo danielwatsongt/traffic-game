@@ -104,18 +104,32 @@ namespace Commute.Simulation
                 city.Road(mainline[i - 1], mainline[i], 65 * Mph, 2,
                     bend: i is 1 or 4 ? -110 : -25, freeway: true, roadClass: RoadClass.Freeway);
 
-            city.Road(nodes[0, commuteRow], west, 35 * Mph, bend: 19,
+            // Split off the on-ramp upstream of the arterial signal so that
+            // an arterial turn queue cannot hold the freeway approach.
+            int westSlip = AddSlipJunction(nodes[0, commuteRow - 1], nodes[0, commuteRow]);
+            int eastSlip = AddSlipJunction(nodes[blocks, commuteRow - 1], nodes[blocks, commuteRow]);
+            city.Road(westSlip, west, 35 * Mph, bend: 19,
                 oneWay: true, roadClass: RoadClass.Ramp);
             city.Road(west, nodes[0, commuteRow + 1], 35 * Mph, bend: -20,
                 oneWay: true, roadClass: RoadClass.Ramp);
             city.Road(nodes[blocks, commuteRow + 1], east, 35 * Mph, bend: 19,
                 oneWay: true, roadClass: RoadClass.Ramp);
-            city.Road(east, nodes[blocks, commuteRow], 35 * Mph, bend: -20,
+            city.Road(east, eastSlip, 35 * Mph, bend: -20,
                 oneWay: true, roadClass: RoadClass.Ramp);
 
             city.Home = nodes[0, commuteRow - 1];
             city.Work = nodes[blocks, commuteRow - 1];
             return city;
+
+            int AddSlipJunction(int from, int to)
+            {
+                var road = city.Streets.First(street => street.From == from && street.To == to);
+                Vector3 point = Vector3.Lerp(city.Nodes[from], city.Nodes[to], .55f);
+                int slip = city.Junction(point.X, point.Z, Control.Priority);
+                road.To = slip;
+                city.Road(slip, to, road.Speed, roadClass: road.Class);
+                return slip;
+            }
 
             void AddTurnPocket(int block, int signal)
             {
