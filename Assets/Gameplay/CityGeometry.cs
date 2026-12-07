@@ -142,7 +142,7 @@ namespace Commute.Gameplay
                     Strip(stem, -.10f, .10f, .025f, white, false);
                     var tip = arrow - lateral * .98f + Vector3.up * .025f;
                     Surface("Left turn marking", new[] { tip, tip + lateral * .62f + forward * .33f,
-                        tip + lateral * .62f - forward * .33f }, new List<int> { 0, 2, 1 }, white, false);
+                        tip + lateral * .62f - forward * .33f }, new List<int> { 0, 1, 2 }, white, false);
                 }
                 var parallel = network.Incoming[lane.To].Count(id => network.Lanes[id].Road == lane.Road);
                 if (lane.Side != parallel - 1) continue;

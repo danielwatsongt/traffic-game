@@ -337,7 +337,13 @@ namespace Commute.Presentation
             Vector3 localCourse = Quaternion.Inverse(orientation) * course.normalized;
             if (elapsed >= backingUntil)
             {
-                if (stalled < 3 || elapsed - lastBacking < 8 || (offset < 2.4f && localCourse.z > .58f))
+                if (stalled < 3 || elapsed - lastBacking < 8) return false;
+                bool aligned = offset < 2.4f && localCourse.z > .58f;
+                if (aligned && (stalled < 6 ||
+                    !Physics.SphereCast(position + nose * 2.2f + Vector3.up * .35f, .65f,
+                        nose, out var obstruction, 5f, ~PlayerCar.GroundLayers, QueryTriggerInteraction.Ignore) ||
+                    obstruction.rigidbody == null || obstruction.rigidbody.isKinematic ||
+                    obstruction.rigidbody == car.Body))
                     return false;
                 backingUntil = elapsed + 3.25f;
                 lastBacking = elapsed;
@@ -350,7 +356,8 @@ namespace Commute.Presentation
             bool clear = !Physics.SphereCast(position - nose * 2.2f + Vector3.up * .35f, .65f,
                 -nose, out _, 2.1f, ~PlayerCar.GroundLayers, QueryTriggerInteraction.Ignore);
             float power = car.Speed < 2.8f ? .26f : 0;
-            car.DriveForSmokeTest(power, 0, clear ? -sign : sign, clear);
+            if (offset < 1.5f && localCourse.z > .8f) sign = 0;
+            car.DriveForSmokeTest(power, clear ? 0 : 1, clear ? -sign : sign, clear);
             return true;
         }
 

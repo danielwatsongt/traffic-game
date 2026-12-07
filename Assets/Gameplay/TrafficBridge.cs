@@ -77,6 +77,12 @@ namespace Commute.Gameplay
                 if (Vector3.Distance(ideal, body.position) > 2.2f ||
                     Vector3.Dot(body.rotation * Vector3.forward, CityGeometry.Unity(forward)) < .55f ||
                     Vector3.Dot(body.rotation * Vector3.up, Vector3.up) < .85f) continue;
+                var playerPosition = player.Body.position + Vector3.up * .45f;
+                Vector3 currentSeparation = playerPosition - body.position;
+                Vector3 rejoinSeparation = playerPosition - ideal;
+                var rejoinRotation = Quaternion.LookRotation(CityGeometry.Unity(forward));
+                if (PlayerOccupiesRecoverySpace(currentSeparation, body.rotation) ||
+                    PlayerOccupiesRecoverySpace(rejoinSeparation, rejoinRotation)) continue;
                 recoveryObstacles.Clear();
                 for (int i = 0; i < obstacles.Count; i++)
                     if (i < view.FootprintStart || i >= view.FootprintEnd)
@@ -317,6 +323,15 @@ namespace Commute.Gameplay
                     Quaternion.Angle(body.rotation, view.Rotation) < 4) view.Recovering = false;
             }
         }
+        private bool PlayerOccupiesRecoverySpace(Vector3 separation, Quaternion heading)
+        {
+            if (Mathf.Abs(separation.y) > 1.3f || separation.sqrMagnitude > 64) return false;
+            // Also protect the first meter of the recovery blend against a
+            // stationary player beside or directly ahead of the incident.
+            return ForecastContact(separation, player.Body.rotation, heading) ||
+                ForecastContact(separation - heading * Vector3.forward, player.Body.rotation, heading);
+        }
+
         private static bool ForecastContact(Vector3 delta, Quaternion playerHeading, Quaternion npcHeading)
         {
             var playerForward = Vector3.ProjectOnPlane(playerHeading * Vector3.forward, Vector3.up).normalized;
