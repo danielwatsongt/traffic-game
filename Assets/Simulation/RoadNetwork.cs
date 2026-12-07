@@ -14,16 +14,21 @@ namespace Commute.Simulation
         public readonly float Width, Speed;
         public readonly bool Freeway;
         public readonly RoadClass Class;
+        public readonly float ChicaneCenter;
+        public readonly bool LeftPocket;
+        public const float ChicaneClearance = 35;
         public float Length => Distances[Distances.Length - 1];
 
         public Lane(int id, int from, int to, int road, int adjacent, int side,
-            Vector3[] points, float width, float speed, bool freeway, RoadClass roadClass = RoadClass.Unclassified)
+            Vector3[] points, float width, float speed, bool freeway, RoadClass roadClass = RoadClass.Unclassified, int chicanePoint = -1, bool leftPocket = false)
         {
             Id = id; From = from; To = to; Road = road; Adjacent = adjacent; Side = side;
             Points = points; Width = width; Speed = speed; Freeway = freeway; Class = roadClass;
             Distances = new float[points.Length];
             for (int i = 1; i < points.Length; i++)
                 Distances[i] = Distances[i - 1] + Vector3.Distance(points[i - 1], points[i]);
+            ChicaneCenter = chicanePoint < 0 ? -1 : Distances[chicanePoint];
+            LeftPocket = leftPocket;
         }
 
         public Vector3 At(float distance, out Vector3 forward)
@@ -65,7 +70,7 @@ namespace Commute.Simulation
         public readonly Lane[] Lanes;
         public readonly Control[] Controls;
         public readonly int[][] Outgoing, Incoming, LaneChanges;
-        public readonly int[] OutsideLane;
+        public readonly int[] OutsideLane, ChicaneOpposingLane;
         public readonly int Home, Work;
         private readonly float secondsPerMeter;
         private readonly Dictionary<(int, int), Lane> movements = new();
@@ -105,6 +110,8 @@ namespace Commute.Simulation
                 .Where(id => lanes[id].Road == lane.Road && lanes[id].To == lane.To)
                 .OrderByDescending(id => lanes[id].Side).First()).ToArray();
             Incoming = incoming.Select(group => group.ToArray()).ToArray();
+            ChicaneOpposingLane = lanes.Select(lane => lane.ChicaneCenter < 0 ? -1 : Outgoing[lane.To]
+                .First(id => lanes[id].Road == lane.Road && lanes[id].To == lane.From)).ToArray();
             LaneChanges = lanes.Select(lane => Outgoing[lane.From].Where(id =>
             {
                 var other = lanes[id];
@@ -246,6 +253,10 @@ namespace Commute.Simulation
                     results.UnionWith(bucket);
         }
 
+        public int JunctionCount => Enumerable.Range(0, Nodes.Length).Count(node =>
+            Outgoing[node].Select(id => Lanes[id].To).Concat(Incoming[node].Select(id => Lanes[id].From))
+                .Distinct().Count() >= 3);
+
         public (int reachable, int returning) CommuteConnectivity()
         {
             int Reach(int[][] edges, bool reverse)
@@ -265,6 +276,25 @@ namespace Commute.Simulation
             }
 
             return (Reach(Outgoing, false), Reach(Incoming, true));
+        }
+
+        public bool LeftTurn(Lane approach, Lane exit)
+        {
+            var heading = Nodes[approach.To] - Nodes[approach.From];
+            var departure = Nodes[exit.To] - Nodes[exit.From];
+            return heading.Z * departure.X - heading.X * departure.Z < -.2f * heading.Length() * departure.Length();
+        }
+
+        public Lane LaneForPocket(Lane lane, Lane exit)
+        {
+            foreach (int id in Outgoing[lane.From])
+            {
+                var inner = Lanes[id];
+                if (inner.Road != lane.Road || !inner.LeftPocket) continue;
+                if (LeftTurn(inner, exit)) return inner;
+                return lane.LeftPocket ? Lanes[inner.Id + 1] : lane;
+            }
+            return lane;
         }
 
         public int[] Route(int start, int destination, Func<Lane, float> cost, int avoidFirstReturn = -1)

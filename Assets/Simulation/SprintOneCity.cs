@@ -11,6 +11,13 @@ namespace Commute.Simulation
 
         public enum District { Residential, Commercial, Downtown, Industrial }
 
+        public static readonly (string Name, float X, float Z, float Radius)[] ReservedSites =
+        {
+            ("Warehouse retail", -1080, 1190, 105), ("Mall", 395, -130, 112),
+            ("Grocery", -535, 295, 48), ("Airport", 1030, -1530, 155),
+            ("Offices", 1440, 120, 62), ("Homes", -1280, -885, 65)
+        };
+
         public static District DistrictAt(float x, float z)
         {
             if (z > 1260) return District.Industrial;
@@ -75,6 +82,14 @@ namespace Commute.Simulation
                 AddSurface(baseNode, court, RoadClass.Local);
             }
 
+            foreach (int column in new[] { 5, 10 })
+            {
+                if (column >= blocks) continue;
+                int signal = nodes[column, commuteRow];
+                AddTurnPocket(nodes[column - 1, commuteRow], signal);
+                AddTurnPocket(nodes[column + 1, commuteRow], signal);
+            }
+
             AddRoundabout(nodes[blocks / 2, commuteRow + 1]);
             AddRoundabout(nodes[blocks / 3, 5]);
 
@@ -101,6 +116,20 @@ namespace Commute.Simulation
             city.Home = nodes[0, commuteRow - 1];
             city.Work = nodes[blocks, commuteRow - 1];
             return city;
+
+            void AddTurnPocket(int block, int signal)
+            {
+                var road = city.Streets.First(street => street.From == block && street.To == signal ||
+                    street.From == signal && street.To == block);
+                Vector3 stop = city.Nodes[signal];
+                Vector3 start = city.Nodes[block];
+                var taper = stop + Vector3.Normalize(start - stop) * 88;
+                int transition = city.Junction(taper.X, taper.Z, Control.Yield);
+                if (road.From == signal) road.From = transition;
+                else road.To = transition;
+                city.Road(transition, signal, road.Speed, 3, roadClass: RoadClass.Arterial);
+                city.Streets[city.Streets.Count - 1].PocketAt = signal;
+            }
 
             void AddRoundabout(int intersection)
             {

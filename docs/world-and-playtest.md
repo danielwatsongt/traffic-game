@@ -138,3 +138,38 @@ time and process memory. Use the Unity audit for collider and incident observati
 Automated tests cover parts of these scenarios. A human still needs to judge
 handling feel, camera comfort, collision appearance, and full-route playability.
 
+
+## Sprint 1 city settings
+
+Sprint 1 is the default world in Play Mode and the Windows player. Its shared,
+deterministic layout lives in `City.BuildingTheCity`. Sprint 0's authored JSON
+and export command remain available for the legacy fixture. Launch the Windows
+player with `-commute-sprint-0` to load that fixture.
+
+| Windows player option | Default | Effect |
+| --- | ---: | --- |
+| `-commute-world-seed` | 197 | Changes neighborhood road offsets, bends, and roadside dressing. |
+| `-commute-city-blocks` | 13 | Sets the number of blocks per axis, from 10 to 15. |
+| `-commute-frontage-density` | 1 | Adjusts the spacing of street furniture and frontage, from 0.25 to 1.5. |
+
+Home, work, and the freeway corridor stay fixed. F3/F4 shows the world seed,
+road mileage, junction and district counts, and directed reachability. The
+existing Seed field controls traffic scenarios. The world options apply at
+startup. The asphalt, grass, and sidewalk surfaces have separate contact
+tuning. Sidewalk speed, torque and grip are available in the handling JSON
+as `SidewalkSpeed`, `SidewalkTorque` and `SidewalkGrip`.
+
+```powershell
+dotnet run --project Tools/TrafficBench -c Release -- --world-only --seed 23 --blocks 11
+dotnet run --project Tools/TrafficBench -c Release -- --endurance 700 3000 5000
+./Tools/ValidateDrive.ps1 -Route freeway -Density 700 -TimeScale 100 -Reverse -Headless
+./Tools/ValidateDrive.ps1 -Route audit -Density 3000 -AuditNode 200 -AuditSeconds 10 -TimeScale 1
+```
+
+A return freeway drive exercises the other terminal entrance and exit. Audit
+node IDs refer to the baked layout and vary with the block count. Typical
+inspection points on the default layout are 2 (residential), 106 (commercial),
+183 (downtown), and 200 (west freeway). Use F3 with the director disabled to
+assess ordinary queues, then repeat with its existing events enabled. At the
+highest load, compare the active population and completed journeys along with
+frame timing and unsupported pavement counts.

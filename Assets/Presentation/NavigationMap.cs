@@ -114,7 +114,8 @@ namespace Commute.Presentation
             for (int i = 0; i < city.Streets.Count; i++)
             {
                 var street = city.Streets[i];
-                int category = street.Freeway || street.Elevated ? 2 : street.Speed >= 17 ? 1 : 0;
+                int category = street.Freeway || street.Elevated ? 2 : street.Class == RoadClass.Arterial ||
+                    street.Class == RoadClass.Unclassified && street.Speed >= 17 ? 1 : 0;
                 if (category != kind) continue;
                 Color color = kind == 2 ? new(.35f, .68f, .94f) : kind == 1 ?
                     new(.72f, .76f, .72f) : new(.42f, .51f, .52f);

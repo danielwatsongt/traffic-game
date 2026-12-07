@@ -11,7 +11,7 @@ int Option(string key, int fallback)
 var city = args.Contains("--sprint-0") ? City.FirstCommute()
     : City.BuildingTheCity(Option("--seed", City.DefaultWorldSeed), Option("--blocks", 13));
 var graph = city.Bake();
-Console.WriteLine($"City: {graph.Nodes.Length} nodes, {graph.Lanes.Length} lanes");
+Console.WriteLine($"City: {graph.Nodes.Length} nodes, {graph.JunctionCount} junctions, {graph.Lanes.Length} lanes");
 foreach (bool freeway in new[] { false, true })
 {
     double kilometers = city.Streets.Where(road => road.Freeway == freeway)

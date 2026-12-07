@@ -106,13 +106,15 @@ namespace Commute.Presentation
             var city = legacy ? (definition == null ? City.FirstCommute() :
                 JsonUtility.FromJson<WorldDefinition>(definition.text).Materialize())
                 : City.BuildingTheCity(worldSeed, blocks, frontage);
+            if (validateDrive && Environment.GetCommandLineArgs().Contains("-commute-reverse"))
+                (city.Home, city.Work) = (city.Work, city.Home);
             graph = city.Bake();
             var (reachable, returning) = graph.CommuteConnectivity();
             float surfaceKm = Centerline(false), freewayKm = Centerline(true);
             int districts = legacy ? 0 : city.Nodes.Select(node => City.DistrictAt(node.X, node.Z)).Distinct().Count();
             worldSummary = legacy ? "Sprint 0 world" : $"World seed {worldSeed} | {blocks} blocks per axis | {districts} districts";
             connectivitySummary = $"From home {reachable}/{graph.Nodes.Length} | Return {returning}/{graph.Nodes.Length}";
-            worldSummary += $"\n{surfaceKm:F1} km surface | {freewayKm:F1} km freeway | {graph.Nodes.Length} junction nodes";
+            worldSummary += $"\n{surfaceKm:F1} km surface | {freewayKm:F1} km freeway | {graph.JunctionCount} junctions";
 
             float Centerline(bool freeway) => city.Streets.Where(road => road.Freeway == freeway)
                 .Sum(road => road.Center.Zip(road.Center.Skip(1), System.Numerics.Vector3.Distance).Sum()) * .001f;

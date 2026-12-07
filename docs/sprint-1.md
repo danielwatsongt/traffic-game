@@ -31,3 +31,30 @@ before merge.
 - Worktree created from the merge. The Sprint 0 checkout and its local settings
   files were preserved. Sprint 0 remains available as an explicit regression
   fixture while implementing the shared Sprint 1 generator.
+
+### Road network and validation progress
+
+The default candidate has 198 junctions, 215 graph nodes, 96.70 km of surface
+centerline, 4.75 km of freeway, four districts, and 816 lanes. All nodes are
+reachable from home and can reach home. The headless world check also passed
+seed 23 with 11 blocks (148 junctions, 83.28 km surface) and seed 812 with
+14 blocks (221 junctions, 102.52 km surface). The sparser configuration trades
+two junctions below the design range for larger blocks. All three configurations
+produce distinct arterial, freeway, and backroads choices, with fixed commute
+anchors and freeway length.
+
+The initial Windows city build passed 14 Edit Mode and 3 Play Mode tests. It
+completed the following director-off reference drives using the unchanged
+20 ms physics and 50 ms traffic cadence. These runs preceded the final turn
+pockets, constrained parking and batching pass.
+
+| Route | NPC target | Physical distance | Simulated duration | Incidents |
+| --- | ---: | ---: | ---: | ---: |
+| Arterial | 300 | 3.98 km | 437.0 s | 0 |
+| Freeway | 700 | 5.64 km | 358.9 s | 0 |
+| Backroads | 700 | 4.97 km | 599.9 s | 0 |
+
+Earlier headless runs showed long holds when demand concentrated on the same
+commute corridor. Class-based following, dispersed origins and destinations, and
+ordinary rerouting after a prolonged downstream blockage are now in the city
+simulation. The Sprint 0 fixture retains its original driver tuning.
