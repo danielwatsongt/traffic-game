@@ -234,6 +234,8 @@ namespace Commute.Simulation
 
         public int FreewayLaneByRamp(Lane freeway, Lane ramp)
         {
+            if (freeway.Class == RoadClass.Freeway && Lanes[OutsideLane[freeway.Id]].Side == 2)
+                return OutsideLane[freeway.Id];
             bool exiting = freeway.To == ramp.From;
             freeway.At(exiting ? freeway.Length : 0, out var heading);
             var rampSide = exiting ? Nodes[ramp.To] - Nodes[ramp.From] : Nodes[ramp.From] - Nodes[ramp.To];

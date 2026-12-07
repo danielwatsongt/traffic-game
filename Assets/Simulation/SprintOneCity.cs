@@ -99,10 +99,16 @@ namespace Commute.Simulation
             int north = city.Junction(0, 1840, Control.Merge, 17);
             int northeast = city.Junction(1450, 1580, Control.Merge, 15);
             int east = city.Junction(1910, commuteZ + 135, Control.Merge, 11);
-            int[] mainline = { west, northwest, north, northeast, east };
+            int westTaper = FreewayTaper(west, northwest, .23f);
+            int eastTaper = FreewayTaper(northeast, east, .77f);
+            int[] mainline = { west, westTaper, northwest, north, northeast, eastTaper, east };
+            float[] curvature = { -9, -64, -25, -25, -64, -9 };
             for (int i = 1; i < mainline.Length; i++)
-                city.Road(mainline[i - 1], mainline[i], 65 * Mph, 2,
-                    bend: i is 1 or 4 ? -110 : -25, freeway: true, roadClass: RoadClass.Freeway);
+            {
+                bool auxiliary = i == 1 || i == mainline.Length - 1;
+                city.Road(mainline[i - 1], mainline[i], 65 * Mph, auxiliary ? 3 : 2,
+                    bend: curvature[i - 1], freeway: true, roadClass: RoadClass.Freeway);
+            }
 
             // Split off the on-ramp upstream of the arterial signal so that
             // an arterial turn queue cannot hold the freeway approach.
@@ -120,6 +126,18 @@ namespace Commute.Simulation
             city.Home = nodes[0, commuteRow - 1];
             city.Work = nodes[blocks, commuteRow - 1];
             return city;
+
+            int FreewayTaper(int from, int to, float fraction)
+            {
+                var a = city.Nodes[from];
+                var b = city.Nodes[to];
+                var along = b - a;
+                var lateral = Vector3.Normalize(new Vector3(along.Z, 0, -along.X));
+                var point = Vector3.Lerp(a, b, fraction) - lateral * (110 * MathF.Sin(MathF.PI * fraction));
+                float start = a.Y - Ground(a.X, a.Z);
+                float end = b.Y - Ground(b.X, b.Z);
+                return city.Junction(point.X, point.Z, Control.Merge, start + (end - start) * fraction);
+            }
 
             int AddSlipJunction(int from, int to)
             {

@@ -163,13 +163,13 @@ as `SidewalkSpeed`, `SidewalkTorque` and `SidewalkGrip`.
 dotnet run --project Tools/TrafficBench -c Release -- --world-only --seed 23 --blocks 11
 dotnet run --project Tools/TrafficBench -c Release -- --endurance 700 3000 5000
 ./Tools/ValidateDrive.ps1 -Route freeway -Density 700 -TimeScale 100 -Reverse -Headless
-./Tools/ValidateDrive.ps1 -Route audit -Density 3000 -AuditNode 200 -AuditSeconds 10 -TimeScale 1
+./Tools/ValidateDrive.ps1 -Route audit -Density 3000 -AuditNode 214 -AuditSeconds 10 -TimeScale 1
 ```
 
 A return freeway drive exercises the other terminal entrance and exit. Audit
 node IDs refer to the baked layout and vary with the block count. Typical
 inspection points on the default layout are 2 (residential), 106 (commercial),
-183 (downtown), and 200 (west freeway). Use F3 with the director disabled to
+137 (downtown), and 214 (east freeway). Use F3 with the director disabled to
 assess ordinary queues, then repeat with its existing events enabled. At the
 highest load, compare the active population and completed journeys along with
 frame timing and unsupported pavement counts.

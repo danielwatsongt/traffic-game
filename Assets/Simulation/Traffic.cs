@@ -451,6 +451,8 @@ namespace Commute.Simulation
                     parallel.Side == lane.Side)
                     return id;
             }
+            if (lane.Class == RoadClass.Freeway && candidate.Class == RoadClass.Freeway)
+                return Network.OutsideLane[candidate.Id];
             return candidate.Id;
         }
 

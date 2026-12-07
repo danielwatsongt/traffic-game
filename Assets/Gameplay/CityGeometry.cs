@@ -98,6 +98,20 @@ namespace Commute.Gameplay
                     }
                 }
                 AddFrontage(street, city, network);
+                if (street.Class == RoadClass.Freeway && street.Lanes == 3)
+                {
+                    for (int direction = -1; direction <= 1; direction += 2)
+                    {
+                        int station = direction > 0 ? deck.Length - 7 : 6;
+                        var forward = Unity(deck[station + 1] - deck[station]).normalized * direction;
+                        var side = Vector3.Cross(Vector3.up, forward).normalized;
+                        var position = Unity(deck[station]) + side * (half - .2f) + Vector3.up * 3.4f;
+                        int destination = direction > 0 ? street.To : street.From;
+                        bool exits = network.Outgoing[destination].Any(id => network.Lanes[id].Class == RoadClass.Ramp);
+                        Sign(exits ? "EXIT ONLY" : "MERGE LEFT", position, forward,
+                            exits ? signBlue : Stripe, 3.4f, network);
+                    }
+                }
                 if (street.HasParkingChicane)
                 {
                     int center = deck.Length / 2;
@@ -149,6 +163,7 @@ namespace Commute.Gameplay
                 lamp.transform.rotation = head.transform.rotation;
                 signs.Add((lane, lamp.GetComponent<Renderer>()));
             }
+            if (generatedCity) PopulateBlockInteriors(city, network);
             buildingCity = false;
             BatchScenery();
             foreach (var (key, batch) in surfaceBatches)
@@ -522,8 +537,8 @@ namespace Commute.Gameplay
             }
             const float cell = 32;
             var key = (x: Mathf.FloorToInt(center.x / cell), z: Mathf.FloorToInt(center.z / cell));
-            for (int x = key.x - 1; x <= key.x + 1; x++)
-            for (int z = key.z - 1; z <= key.z + 1; z++)
+            for (int x = key.x - 2; x <= key.x + 2; x++)
+            for (int z = key.z - 2; z <= key.z + 2; z++)
             {
                 if (!parcels.TryGetValue((x, z), out var nearby)) continue;
                 foreach (var other in nearby)
@@ -719,6 +734,79 @@ namespace Commute.Gameplay
                 Object.Destroy(arm.GetComponent<Collider>());
             }
             return true;
+        }
+
+        private void PopulateBlockInteriors(City city, RoadNetwork network)
+        {
+            var random = new System.Random(unchecked(city.WorldSeed.Value * 43 + 1729));
+            int count = 0;
+            int budget = Mathf.RoundToInt(740 * city.FrontageDensity);
+            // A shuffled lattice spreads infill across the map even when the object
+            // budget is reached. Existing frontage and reserved sites own their space.
+            var sites = new List<Vector2>();
+            for (int z = -1660; z <= 1660; z += 77)
+            for (int x = -1660; x <= 1660; x += 77)
+                sites.Add(new Vector2(x + random.Next(-20, 21), z + random.Next(-20, 21)));
+            for (int i = sites.Count - 1; i > 0; i--)
+            {
+                int other = random.Next(i + 1);
+                (sites[i], sites[other]) = (sites[other], sites[i]);
+            }
+            foreach (var site in sites)
+            {
+                if (count >= budget) break;
+                float ground = City.Ground(site.x, site.y);
+                var at = new Vector3(site.x, ground, site.y);
+                var district = City.DistrictAt(site.x, site.y);
+                bool residential = district == City.District.Residential;
+                bool downtown = district == City.District.Downtown;
+                if (district == City.District.Industrial && random.Next(4) == 0 ||
+                    residential && random.Next(7) == 0)
+                {
+                    if (!ClearOfRoads(network, at, 4, 8) || !ReserveFrontage(at, 4)) continue;
+                    Tree(at, random.Next(5, 8));
+                    count++;
+                    continue;
+                }
+                float width = residential ? random.Next(9, 15) : random.Next(19, 35);
+                float length = residential ? random.Next(11, 17) : random.Next(22, 42);
+                float height = downtown ? random.Next(14, 32) : residential ? random.Next(4, 7) : random.Next(6, 11);
+                float radius = .5f * Mathf.Sqrt(width * width + length * length) + 4;
+                if (!ClearOfRoads(network, at, radius + 2, height + 2) || !ReserveFrontage(at, radius)) continue;
+
+                var paint = buildings[random.Next(buildings.Length)];
+                float baseDepth = residential ? .9f : 1.5f;
+                var mass = Box(residential ? "Neighborhood infill" : "Block infill",
+                    at + Vector3.up * ((height - baseDepth) * .5f),
+                    new Vector3(width, height + baseDepth, length), paint);
+                if (residential)
+                {
+                    var vertices = new[] {
+                        at + new Vector3(-width / 2, height, -length / 2),
+                        at + new Vector3(width / 2, height, -length / 2),
+                        at + new Vector3(0, height + 1.65f, -length / 2),
+                        at + new Vector3(-width / 2, height, length / 2),
+                        at + new Vector3(width / 2, height, length / 2),
+                        at + new Vector3(0, height + 1.65f, length / 2)
+                    };
+                    Surface("Neighborhood roofs", vertices,
+                        new List<int> { 2, 1, 0, 3, 4, 5, 0, 3, 2, 3, 5, 2, 2, 5, 1, 5, 4, 1 }, roof, false);
+                }
+                else
+                {
+                    Box("Block roof", at + Vector3.up * (height + .17f),
+                        new Vector3(width + .35f, .34f, length + .35f), Concrete);
+                    if (downtown)
+                    {
+                        var facade = Box("Office glazing",
+                            at + new Vector3(0, height * .54f, -length * .5f - .05f),
+                            new Vector3(width * .71f, height * .72f, .12f), Dark);
+                        Object.Destroy(facade.GetComponent<Collider>());
+                    }
+                }
+                mass.isStatic = true;
+                count++;
+            }
         }
 
         private void Populate(City city, RoadNetwork network)
