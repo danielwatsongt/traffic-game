@@ -1,0 +1,37 @@
+# AGENTS.md
+
+## Epic Execution Protocol
+
+When assigned a parent issue:
+
+### Planning phase
+- Retrieve the parent issue and all descendant issues, including acceptance criteria, comments, and dependencies.
+- Inspect the existing codebase and identify architectural constraints.
+- Produce a comprehensive implementation plan covering all issues.
+- Identify execution order, architectural decisions, testing strategy, and risks.
+- Obtain human approval before implementation.
+
+### Execution phase
+- Create a single feature branch for the epic.
+- Persist the approved plan and execution progress in a repository document so work can resume across sessions.
+- Implement all child issues in dependency order.
+- Validate each issue against its acceptance criteria.
+- Run relevant automated tests and resolve failures.
+- Create logical commits referencing the corresponding issue numbers.
+- Update GitHub issue progress.
+- Continue automatically without requesting approval between issues.
+- Make reasonable implementation decisions independently and document them.
+
+### Escalation policy
+Only interrupt the human when:
+- A material product requirement is ambiguous.
+- A significant departure from the approved architecture is necessary.
+- A blocker cannot be resolved independently.
+- An action requires credentials, additional permissions, or destructive changes.
+
+### Completion phase
+- Run the full relevant test suite.
+- Verify integration across all child issues.
+- Create a pull request referencing the epic and completed child issues.
+- Report implementation results, test coverage, known limitations, and manual validation instructions.
+- Do not merge without human approval.
