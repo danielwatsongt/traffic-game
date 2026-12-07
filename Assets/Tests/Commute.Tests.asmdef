@@ -1,0 +1,13 @@
+{
+  "name": "Commute.Tests",
+  "references": [
+    "Commute.Simulation",
+    "Commute.Gameplay"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "optionalUnityReferences": [
+    "TestAssemblies"
+  ]
+}

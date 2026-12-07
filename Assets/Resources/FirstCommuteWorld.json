@@ -1,0 +1,823 @@
+{
+    "Version": 1,
+    "Junctions": [
+        {
+            "Position": {
+                "x": -1760.0,
+                "y": 0.9713797569274902,
+                "z": -1570.0
+            },
+            "Control": 1
+        },
+        {
+            "Position": {
+                "x": -1728.678955078125,
+                "y": -30.692440032958984,
+                "z": -868.6790161132813
+            },
+            "Control": 0
+        },
+        {
+            "Position": {
+                "x": -1817.0750732421875,
+                "y": -9.137907981872559,
+                "z": -327.0750427246094
+            },
+            "Control": 2
+        },
+        {
+            "Position": {
+                "x": -1687.3154296875,
+                "y": 20.71449851989746,
+                "z": 602.6845703125
+            },
+            "Control": 1
+        },
+        {
+            "Position": {
+                "x": -1835.375244140625,
+                "y": 15.579739570617676,
+                "z": 1214.624755859375
+            },
+            "Control": 0
+        },
+        {
+            "Position": {
+                "x": -1191.235595703125,
+                "y": -5.3319926261901855,
+                "z": -1591.235595703125
+            },
+            "Control": 0
+        },
+        {
+            "Position": {
+                "x": -1120.578125,
+                "y": -13.207640647888184,
+                "z": -850.578125
+            },
+            "Control": 0
+        },
+        {
+            "Position": {
+                "x": -1238.823974609375,
+                "y": -19.431869506835938,
+                "z": -338.823974609375
+            },
+            "Control": 2
+        },
+        {
+            "Position": {
+                "x": -1094.0067138671875,
+                "y": 20.944076538085938,
+                "z": 605.9932861328125
+            },
+            "Control": 0
+        },
+        {
+            "Position": {
+                "x": -1239.6556396484375,
+                "y": 10.300397872924805,
+                "z": 1220.3443603515625
+            },
+            "Control": 0
+        },
+        {
+            "Position": {
+                "x": -620.779541015625,
+                "y": -23.006330490112305,
+                "z": -1610.779541015625
+            },
+            "Control": 0
+        },
+        {
+            "Position": {
+                "x": -516.4141845703125,
+                "y": -0.5405206680297852,
+                "z": -836.4141845703125
+            },
+            "Control": 1
+        },
+        {
+            "Position": {
+                "x": -655.0903930664063,
+                "y": 3.5794715881347656,
+                "z": -345.09039306640625
+            },
+            "Control": 2
+        },
+        {
+            "Position": {
+                "x": -506.7515563964844,
+                "y": -4.63901424407959,
+                "z": 603.2484741210938
+            },
+            "Control": 0
+        },
+        {
+            "Position": {
+                "x": -638.3873291015625,
+                "y": 18.350618362426758,
+                "z": 1231.6126708984375
+            },
+            "Control": 1
+        },
+        {
+            "Position": {
+                "x": 22.924968719482422,
+                "y": -1.9082186222076416,
+                "z": -1627.0750732421875
+            },
+            "Control": 1
+        },
+        {
+            "Position": {
+                "x": 152.6845703125,
+                "y": -25.829513549804688,
+                "z": -827.3154296875
+            },
+            "Control": 0
+        },
+        {
+            "Position": {
+                "x": 4.624809265136719,
+                "y": -5.516385078430176,
+                "z": -345.37518310546875
+            },
+            "Control": 2
+        },
+        {
+            "Position": {
+                "x": 144.66867065429688,
+                "y": 16.665708541870117,
+                "z": 594.668701171875
+            },
+            "Control": 1
+        },
+        {
+            "Position": {
+                "x": 37.53203201293945,
+                "y": 11.662954330444336,
+                "z": 1247.531982421875
+            },
+            "Control": 0
+        },
+        {
+            "Position": {
+                "x": 631.176025390625,
+                "y": -2.6810574531555176,
+                "z": -1638.823974609375
+            },
+            "Control": 0
+        },
+        {
+            "Position": {
+                "x": 775.9932861328125,
+                "y": -16.300065994262695,
+                "z": -824.0067138671875
+            },
+            "Control": 0
+        },
+        {
+            "Position": {
+                "x": 630.3443603515625,
+                "y": -22.310728073120117,
+                "z": -339.6556396484375
+            },
+            "Control": 2
+        },
+        {
+            "Position": {
+                "x": 750.9374389648438,
+                "y": 26.421077728271484,
+                "z": 580.9374389648438
+            },
+            "Control": 0
+        },
+        {
+            "Position": {
+                "x": 676.8344116210938,
+                "y": 11.69334602355957,
+                "z": 1266.8343505859375
+            },
+            "Control": 0
+        },
+        {
+            "Position": {
+                "x": 1174.9095458984375,
+                "y": -17.603307723999023,
+                "z": -1645.0904541015625
+            },
+            "Control": 0
+        },
+        {
+            "Position": {
+                "x": 1323.2484130859375,
+                "y": -4.6696882247924805,
+                "z": -826.7515258789063
+            },
+            "Control": 1
+        },
+        {
+            "Position": {
+                "x": 1191.6126708984375,
+                "y": 1.1601229906082153,
+                "z": -328.3873596191406
+            },
+            "Control": 2
+        },
+        {
+            "Position": {
+                "x": 1283.1485595703125,
+                "y": -2.399204730987549,
+                "z": 563.1484985351563
+            },
+            "Control": 0
+        },
+        {
+            "Position": {
+                "x": 1247.9820556640625,
+                "y": 20.144357681274414,
+                "z": 1287.9820556640625
+            },
+            "Control": 1
+        },
+        {
+            "Position": {
+                "x": 1694.624755859375,
+                "y": -10.636828422546387,
+                "z": -1645.375244140625
+            },
+            "Control": 1
+        },
+        {
+            "Position": {
+                "x": 1834.668701171875,
+                "y": -14.08848762512207,
+                "z": -835.331298828125
+            },
+            "Control": 0
+        },
+        {
+            "Position": {
+                "x": 1727.531982421875,
+                "y": 3.8730037212371826,
+                "z": -312.46795654296875
+            },
+            "Control": 2
+        },
+        {
+            "Position": {
+                "x": 1782.718994140625,
+                "y": 0.25919270515441895,
+                "z": 542.7190551757813
+            },
+            "Control": 1
+        },
+        {
+            "Position": {
+                "x": 1789.29052734375,
+                "y": 12.327293395996094,
+                "z": 1309.29052734375
+            },
+            "Control": 0
+        },
+        {
+            "Position": {
+                "x": -1870.0,
+                "y": 22.76544952392578,
+                "z": 460.0
+            },
+            "Control": 3
+        },
+        {
+            "Position": {
+                "x": -1260.0,
+                "y": 24.868146896362305,
+                "z": 1150.0
+            },
+            "Control": 3
+        },
+        {
+            "Position": {
+                "x": -500.0,
+                "y": 36.215476989746094,
+                "z": 1650.0
+            },
+            "Control": 3
+        },
+        {
+            "Position": {
+                "x": 400.0,
+                "y": 16.83155059814453,
+                "z": 1650.0
+            },
+            "Control": 3
+        },
+        {
+            "Position": {
+                "x": 1260.0,
+                "y": 28.485347747802734,
+                "z": 1080.0
+            },
+            "Control": 3
+        },
+        {
+            "Position": {
+                "x": 1870.0,
+                "y": 17.517528533935547,
+                "z": 310.0
+            },
+            "Control": 3
+        }
+    ],
+    "Streets": [
+        {
+            "From": 0,
+            "To": 5,
+            "Lanes": 1,
+            "Speed": 15.0,
+            "Bend": 0.0,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 0,
+            "To": 1,
+            "Lanes": 1,
+            "Speed": 14.0,
+            "Bend": 0.0,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 1,
+            "To": 6,
+            "Lanes": 1,
+            "Speed": 13.0,
+            "Bend": 40.91838455200195,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 1,
+            "To": 2,
+            "Lanes": 1,
+            "Speed": 14.0,
+            "Bend": 35.34178161621094,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 2,
+            "To": 7,
+            "Lanes": 2,
+            "Speed": 18.0,
+            "Bend": -34.056114196777344,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 2,
+            "To": 3,
+            "Lanes": 1,
+            "Speed": 14.0,
+            "Bend": 38.19049072265625,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 3,
+            "To": 8,
+            "Lanes": 1,
+            "Speed": 15.0,
+            "Bend": -12.573697090148926,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 3,
+            "To": 4,
+            "Lanes": 1,
+            "Speed": 14.0,
+            "Bend": 5.927040100097656,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 4,
+            "To": 9,
+            "Lanes": 1,
+            "Speed": 15.0,
+            "Bend": 44.521121978759766,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 5,
+            "To": 10,
+            "Lanes": 1,
+            "Speed": 15.0,
+            "Bend": 79.93974304199219,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 6,
+            "To": 11,
+            "Lanes": 1,
+            "Speed": 13.0,
+            "Bend": 6.350399971008301,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 7,
+            "To": 12,
+            "Lanes": 2,
+            "Speed": 18.0,
+            "Bend": -43.15159225463867,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 7,
+            "To": 8,
+            "Lanes": 1,
+            "Speed": 14.0,
+            "Bend": -31.78570556640625,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 8,
+            "To": 13,
+            "Lanes": 1,
+            "Speed": 15.0,
+            "Bend": 29.564395904541016,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 9,
+            "To": 14,
+            "Lanes": 1,
+            "Speed": 15.0,
+            "Bend": 18.545331954956055,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 10,
+            "To": 15,
+            "Lanes": 1,
+            "Speed": 15.0,
+            "Bend": 86.38325500488281,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 11,
+            "To": 16,
+            "Lanes": 1,
+            "Speed": 13.0,
+            "Bend": -34.056114196777344,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 11,
+            "To": 12,
+            "Lanes": 1,
+            "Speed": 14.0,
+            "Bend": -40.274818420410156,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 12,
+            "To": 17,
+            "Lanes": 2,
+            "Speed": 18.0,
+            "Bend": -12.573697090148926,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 13,
+            "To": 18,
+            "Lanes": 1,
+            "Speed": 15.0,
+            "Bend": 44.521121978759766,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 14,
+            "To": 19,
+            "Lanes": 1,
+            "Speed": 15.0,
+            "Bend": -24.4809513092041,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 15,
+            "To": 20,
+            "Lanes": 1,
+            "Speed": 15.0,
+            "Bend": 13.406399726867676,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 15,
+            "To": 16,
+            "Lanes": 1,
+            "Speed": 14.0,
+            "Bend": -11.735450744628906,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 16,
+            "To": 21,
+            "Lanes": 1,
+            "Speed": 13.0,
+            "Bend": -43.15159225463867,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 17,
+            "To": 22,
+            "Lanes": 2,
+            "Speed": 18.0,
+            "Bend": 29.564395904541016,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 18,
+            "To": 23,
+            "Lanes": 1,
+            "Speed": 15.0,
+            "Bend": 18.545331954956055,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 18,
+            "To": 19,
+            "Lanes": 1,
+            "Speed": 14.0,
+            "Bend": 17.308977127075195,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 19,
+            "To": 24,
+            "Lanes": 1,
+            "Speed": 15.0,
+            "Bend": -44.99956130981445,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 20,
+            "To": 25,
+            "Lanes": 1,
+            "Speed": 15.0,
+            "Bend": -71.896240234375,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 21,
+            "To": 26,
+            "Lanes": 1,
+            "Speed": 13.0,
+            "Bend": -12.573697090148926,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 22,
+            "To": 27,
+            "Lanes": 2,
+            "Speed": 18.0,
+            "Bend": 44.521121978759766,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 22,
+            "To": 23,
+            "Lanes": 1,
+            "Speed": 14.0,
+            "Bend": -22.848888397216797,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 23,
+            "To": 28,
+            "Lanes": 1,
+            "Speed": 15.0,
+            "Bend": -24.4809513092041,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 24,
+            "To": 29,
+            "Lanes": 1,
+            "Speed": 15.0,
+            "Bend": -24.145782470703125,
+            "Freeway": false,
+            "OneWay": true
+        },
+        {
+            "From": 25,
+            "To": 30,
+            "Lanes": 1,
+            "Speed": 15.0,
+            "Bend": -91.09780883789063,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 26,
+            "To": 31,
+            "Lanes": 1,
+            "Speed": 13.0,
+            "Bend": 29.564395904541016,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 26,
+            "To": 27,
+            "Lanes": 1,
+            "Speed": 14.0,
+            "Bend": -41.99958801269531,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 27,
+            "To": 32,
+            "Lanes": 2,
+            "Speed": 18.0,
+            "Bend": 18.545331954956055,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 28,
+            "To": 33,
+            "Lanes": 1,
+            "Speed": 15.0,
+            "Bend": -44.99956130981445,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 29,
+            "To": 34,
+            "Lanes": 1,
+            "Speed": 15.0,
+            "Bend": 18.907516479492188,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 30,
+            "To": 31,
+            "Lanes": 1,
+            "Speed": 14.0,
+            "Bend": -22.53606414794922,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 31,
+            "To": 32,
+            "Lanes": 1,
+            "Speed": 14.0,
+            "Bend": 17.647014617919922,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 32,
+            "To": 33,
+            "Lanes": 1,
+            "Speed": 14.0,
+            "Bend": 41.60551071166992,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 33,
+            "To": 34,
+            "Lanes": 1,
+            "Speed": 14.0,
+            "Bend": 27.312089920043945,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 35,
+            "To": 36,
+            "Lanes": 3,
+            "Speed": 32.0,
+            "Bend": 90.19047546386719,
+            "Freeway": true,
+            "OneWay": false
+        },
+        {
+            "From": 36,
+            "To": 37,
+            "Lanes": 3,
+            "Speed": 32.0,
+            "Bend": 137.9629669189453,
+            "Freeway": true,
+            "OneWay": false
+        },
+        {
+            "From": 37,
+            "To": 38,
+            "Lanes": 3,
+            "Speed": 32.0,
+            "Bend": 120.84931945800781,
+            "Freeway": true,
+            "OneWay": false
+        },
+        {
+            "From": 38,
+            "To": 39,
+            "Lanes": 3,
+            "Speed": 32.0,
+            "Bend": 46.89834976196289,
+            "Freeway": true,
+            "OneWay": false
+        },
+        {
+            "From": 39,
+            "To": 40,
+            "Lanes": 3,
+            "Speed": 32.0,
+            "Bend": -49.10965347290039,
+            "Freeway": true,
+            "OneWay": false
+        },
+        {
+            "From": 3,
+            "To": 35,
+            "Lanes": 1,
+            "Speed": 21.0,
+            "Bend": 50.0,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 8,
+            "To": 36,
+            "Lanes": 1,
+            "Speed": 21.0,
+            "Bend": 45.0,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 24,
+            "To": 38,
+            "Lanes": 1,
+            "Speed": 21.0,
+            "Bend": 45.0,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 28,
+            "To": 39,
+            "Lanes": 1,
+            "Speed": 21.0,
+            "Bend": -60.0,
+            "Freeway": false,
+            "OneWay": false
+        },
+        {
+            "From": 33,
+            "To": 40,
+            "Lanes": 1,
+            "Speed": 21.0,
+            "Bend": -60.0,
+            "Freeway": false,
+            "OneWay": false
+        }
+    ],
+    "Home": 2,
+    "Work": 32
+}

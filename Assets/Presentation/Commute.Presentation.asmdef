@@ -1,0 +1,8 @@
+{
+  "name": "Commute.Presentation",
+  "references": [
+    "Commute.Gameplay",
+    "Commute.Simulation",
+    "Unity.InputSystem"
+  ]
+}

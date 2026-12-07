@@ -1,0 +1,13 @@
+{
+  "name": "Commute.Editor",
+  "references": [
+    "Commute.Gameplay",
+    "Commute.Simulation",
+    "Commute.Presentation",
+    "Unity.RenderPipelines.Universal.Runtime"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ]
+}
+
