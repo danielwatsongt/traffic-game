@@ -2,7 +2,7 @@
 param(
     [ValidateSet('arterial', 'freeway', 'backroads', 'curb')]
     [string]$Route = 'curb',
-    [ValidateRange(0, 1000)]
+    [ValidateRange(0, 5000)]
     [int]$Density = 0,
     [ValidateRange(1, 100)]
     [int[]]$Rates = @(1, 10, 25, 50, 100),

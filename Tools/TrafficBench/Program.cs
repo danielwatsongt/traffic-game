@@ -12,6 +12,11 @@ foreach (bool freeway in new[] { false, true })
             (a, b) => System.Numerics.Vector3.Distance(a, b)).Sum()) / 1000;
     Console.WriteLine($"{(freeway ? "Freeway" : "Surface")} centerline: {kilometers:F2} km");
 }
+if (args.Contains("--endurance"))
+{
+    Environment.ExitCode = Endurance.Run(graph, args);
+    return;
+}
 var bottleneck = graph.Lanes.First(lane => lane.From == graph.Home && lane.Speed == 18);
 foreach (int count in new[] { 100, 500, 1000 })
 foreach (bool obstructed in new[] { false, true })

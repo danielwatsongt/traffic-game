@@ -29,6 +29,7 @@ namespace Commute.Gameplay
         private readonly PlayerCar player;
         private readonly Traffic traffic;
         private readonly CityGeometry geometry;
+        private readonly bool observeOnly;
         private readonly Dictionary<int, View> views = new();
         private readonly Stack<View> pool = new();
         private readonly HashSet<int> seen = new(), candidates = new();
@@ -36,18 +37,24 @@ namespace Commute.Gameplay
         private readonly List<Obstacle> obstacles = new();
         private readonly List<Obstacle> recoveryObstacles = new();
         public int PlayerLane { get; private set; } = -1;
+        public int Visible => views.Count;
+        public Vector3 ObservationCenter { get; set; }
+        public int Unsupported, ElevatedErrors, ProxyErrors, AirborneIncidents, OffRoadIncidents;
+        public float MaximumElevationError, MaximumProxyError;
         private float time;
 
-        public TrafficBridge(Traffic model, PlayerCar car, CityGeometry world)
+        public TrafficBridge(Traffic model, PlayerCar car, CityGeometry world, bool observeOnly = false)
         {
             traffic = model; player = car; geometry = world;
+            this.observeOnly = observeOnly;
         }
 
         public void Tick()
         {
             traffic.PhysicalFootprints.Clear();
             obstacles.Clear();
-            PlayerLane = AddFootprint(player.Body.position, player.Body.rotation, player.Body.linearVelocity);
+            if (!observeOnly)
+                PlayerLane = AddFootprint(player.Body.position, player.Body.rotation, player.Body.linearVelocity);
             foreach (var view in views.Values)
             {
                 if (!view.Car.Displaced) continue;
@@ -81,11 +88,11 @@ namespace Commute.Gameplay
                     continue;
                 view.Recovering = true;
                 view.RecoveryTime = time;
-                view.Motion = motion;
+                view.Motion = Vector3.Project(motion, CityGeometry.Unity(forward));
                 view.AngularMotion = angularMotion;
                 body.isKinematic = true;
             }
-            traffic.SpawnExclusion = CityGeometry.Numeric(player.Body.position);
+            traffic.SpawnExclusion = observeOnly ? null : CityGeometry.Numeric(player.Body.position);
             traffic.Step(obstacles);
             UpdateViews();
         }
@@ -123,22 +130,58 @@ namespace Commute.Gameplay
             return best;
         }
 
+        public void AuditTrajectories()
+        {
+            AirborneIncidents = OffRoadIncidents = 0;
+            foreach (var car in traffic.Drivers)
+            {
+                if (car.Displaced)
+                {
+                    if (!views.TryGetValue(car.Id, out var incident)) continue;
+                    var position = incident.Body.position;
+                    if (!Physics.Raycast(position, Vector3.down, 1.5f, (1 << 8) | (1 << 9)))
+                        AirborneIncidents++;
+                    else if (!Physics.Raycast(position, Vector3.down, 1.5f, 1 << 9))
+                        OffRoadIncidents++;
+                    continue;
+                }
+                // Spread collision-mesh samples across ticks so every live headless car
+                // is checked at least once per second.
+                if (car.Id % 20 != traffic.Tick % 20) continue;
+                traffic.Pose(car, out var location, out _);
+                var expected = CityGeometry.Unity(location) + Vector3.up * City.RoadHeight;
+                if (views.TryGetValue(car.Id, out var view) && !view.Recovering)
+                {
+                    float proxyError = Vector3.Distance(view.Body.position, expected + Vector3.up * .54f);
+                    MaximumProxyError = Mathf.Max(MaximumProxyError, proxyError);
+                    if (proxyError > 5) ProxyErrors++;
+                }
+                if (!Physics.Raycast(expected + Vector3.up * 1.25f, Vector3.down, out var hit, 2.5f, 1 << 9))
+                {
+                    Unsupported++;
+                    continue;
+                }
+                float error = Mathf.Abs(hit.point.y - expected.y);
+                MaximumElevationError = Mathf.Max(MaximumElevationError, error);
+                if (error > .30f) ElevatedErrors++;
+            }
+        }
+
         private void UpdateViews()
         {
             seen.Clear();
+            Vector3 center = observeOnly ? ObservationCenter : player.Body.position;
             foreach (var car in traffic.Drivers)
             {
-                traffic.Pose(car, out var location, out var heading);
-                Vector3 position = CityGeometry.Unity(location) + Vector3.up * (City.RoadHeight + .54f);
-                float distance = Vector3.Distance(position, player.Body.position);
-                if (views.TryGetValue(car.Id, out var view) && car.Displaced)
+                views.TryGetValue(car.Id, out var view);
+                if (car.Displaced)
                 {
-                    if (time - view.ImpactTime > 12 &&
-                        Vector3.Distance(view.Body.position, player.Body.position) > 710)
-                        car.Decision = "Arrived";
-                    else seen.Add(car.Id);
+                    if (view != null) seen.Add(car.Id);
                     continue;
                 }
+                traffic.Pose(car, out var location, out var heading);
+                Vector3 position = CityGeometry.Unity(location) + Vector3.up * (City.RoadHeight + .54f);
+                float distance = Vector3.Distance(position, center);
                 if (distance > 710) continue;
                 Vector3 forward = CityGeometry.Unity(heading);
                 var rotation = Quaternion.LookRotation(forward);
@@ -176,7 +219,7 @@ namespace Commute.Gameplay
                 var obj = geometry.Box("Traffic vehicle", position, new Vector3(1.85f, 1.08f, Traffic.CarLength),
                     car.Id % 3 == 0 ? geometry.Concrete : car.Id % 2 == 0 ? geometry.Dark : geometry.Paint);
                 var roof = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                UnityEngine.Object.Destroy(roof.GetComponent<Collider>());
+                DisableVisualCollider(roof);
                 roof.name = "Cabin";
                 roof.transform.SetParent(obj.transform, false);
                 roof.transform.localPosition = new Vector3(0, .61f, -.075f);
@@ -186,7 +229,7 @@ namespace Commute.Gameplay
                 {
                     var tire = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
                     tire.name = "Traffic tire";
-                    UnityEngine.Object.Destroy(tire.GetComponent<Collider>());
+                    DisableVisualCollider(tire);
                     tire.transform.SetParent(obj.transform, false);
                     tire.transform.localPosition = new Vector3(i % 2 == 0 ? -.49f : .49f, -.33f,
                         i < 2 ? .32f : -.32f);
@@ -203,20 +246,35 @@ namespace Commute.Gameplay
                 var created = view;
                 obj.AddComponent<TrafficCollisionRelay>().OnContact = other =>
                 {
-                    if (other == player.Body && !created.Car.Displaced) EnterPhysics(created);
+                    if (!observeOnly && other == player.Body && !created.Car.Displaced) EnterPhysics(created);
                 };
             }
-            view.Body.isKinematic = true;
-            view.Body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
-            view.Body.position = position;
-            view.Body.rotation = rotation;
-            view.Body.gameObject.SetActive(true);
-            view.Target = view.PreviousTarget = position;
             view.Car = car;
+            view.Target = view.PreviousTarget = position;
+            view.Rotation = rotation;
+            view.TargetTime = time;
             view.Recovering = false;
-            view.Motion = Vector3.zero;
-            view.AngularMotion = Vector3.zero;
+            view.Velocity = view.Motion = view.AngularMotion = Vector3.zero;
+            var proxy = view.Body;
+            proxy.isKinematic = true;
+            proxy.interpolation = RigidbodyInterpolation.None;
+            proxy.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
+            // Inactive bodies can keep an old Transform when only their Rigidbody
+            // pose is written. Initialize both before the pooled collider participates.
+            proxy.transform.SetPositionAndRotation(position, rotation);
+            proxy.gameObject.SetActive(true);
+            proxy.position = position;
+            proxy.rotation = rotation;
+            proxy.interpolation = RigidbodyInterpolation.Interpolate;
             return view;
+        }
+
+        private static void DisableVisualCollider(GameObject visual)
+        {
+            // Manual validation can run many physics ticks before Destroy is flushed.
+            var collider = visual.GetComponent<Collider>();
+            collider.enabled = false;
+            UnityEngine.Object.Destroy(collider);
         }
 
         public void PhysicsStep()
@@ -228,10 +286,10 @@ namespace Commute.Gameplay
                 var body = view.Body;
                 var separation = player.Body.position + Vector3.up * .45f - body.position;
                 var relative = player.Body.linearVelocity - view.Velocity;
-                bool impact = Mathf.Abs(separation.y) < 1.3f && separation.sqrMagnitude < 120 &&
+                bool impact = !observeOnly && Mathf.Abs(separation.y) < 1.3f && separation.sqrMagnitude < 120 &&
                     Vector3.Dot(separation, relative) < -1.2f && relative.sqrMagnitude > 6 &&
                     (ForecastContact(separation + relative * .06f, player.Body.rotation, body.rotation) ||
-                     ForecastContact(separation + relative * .115f, player.Body.rotation, body.rotation));
+                     ForecastContact(separation + relative * .085f, player.Body.rotation, body.rotation));
                 if (impact)
                 {
                     EnterPhysics(view);
@@ -283,8 +341,10 @@ namespace Commute.Gameplay
             var body = view.Body;
             body.isKinematic = false;
             body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
-            body.linearVelocity = view.Motion;
-            body.angularVelocity = view.AngularMotion;
+            body.linearVelocity = Vector3.ClampMagnitude(view.Motion, view.Velocity.magnitude + 1);
+            // Smoothed proxy rotation can turn sharply without physical angular momentum.
+            body.angularVelocity = Vector3.ClampMagnitude(view.AngularMotion, 1.2f);
+            body.maxDepenetrationVelocity = 2.5f;
             view.ImpactTime = time;
             traffic.Displace(view.Car);
         }

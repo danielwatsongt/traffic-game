@@ -65,6 +65,53 @@ namespace Commute.Tests
         }
 
         [UnityTest]
+        public IEnumerator FullThrottleCoversLessGroundOnGrass()
+        {
+            var shader = Shader.Find("Universal Render Pipeline/Lit");
+            var paint = new Material(shader);
+            var asphalt = MakeSurface(0, 9);
+            var grass = MakeSurface(30, 8);
+            var pavedCar = PlayerCar.Create(new Vector3(0, 200.7f, -120), Quaternion.identity, paint, paint);
+            var grassCar = PlayerCar.Create(new Vector3(30, 200.7f, -120), Quaternion.identity, paint, paint);
+            try
+            {
+                foreach (var car in new[] { pavedCar, grassCar })
+                {
+                    car.Settings = new Handling();
+                    car.ApplySuspension();
+                    car.Scripted = true;
+                    car.DriveForSmokeTest(1, 0, 0);
+                }
+                for (int i = 0; i < 650; i++)
+                {
+                    pavedCar.PhysicsStep();
+                    grassCar.PhysicsStep();
+                    yield return new WaitForFixedUpdate();
+                }
+                Assert.That(grassCar.TiresOnGrass, Is.EqualTo(4));
+                Assert.That(pavedCar.TiresOnGrass, Is.Zero);
+                Assert.That(grassCar.Speed, Is.LessThan(pavedCar.Speed * .6f));
+                Assert.That(grassCar.Body.position.z + 120, Is.LessThan((pavedCar.Body.position.z + 120) * .65f));
+            }
+            finally
+            {
+                Object.Destroy(pavedCar.gameObject);
+                Object.Destroy(grassCar.gameObject);
+                Object.Destroy(asphalt);
+                Object.Destroy(grass);
+                Object.Destroy(paint);
+            }
+
+            static GameObject MakeSurface(float x, int layer)
+            {
+                var surface = new GameObject("Surface handling fixture") { layer = layer };
+                surface.transform.position = new Vector3(x, 199.5f, 0);
+                surface.AddComponent<BoxCollider>().size = new Vector3(14, 1, 600);
+                return surface;
+            }
+        }
+
+        [UnityTest]
         public IEnumerator SceneRestartsAndPlayerRespondsToThrottle()
         {
             yield return SceneManager.LoadSceneAsync(0);

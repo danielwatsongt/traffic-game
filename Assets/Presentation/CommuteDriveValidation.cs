@@ -38,6 +38,7 @@ namespace Commute.Presentation
         private int exitCode;
         private readonly int requestedRate;
         private readonly bool manual;
+        private readonly float timeLimit, stallLimit;
         private int physicsSteps;
         private readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
         public bool Finished => finished;
@@ -55,12 +56,14 @@ namespace Commute.Presentation
         }
 
         public CommuteDriveValidation(RoadNetwork graph, Traffic traffic, PlayerCar car, CommuteRun run,
-            int choice, string captures, bool curbExercise, Action<string> renderCapture, int requestedRate, bool manual)
+            int choice, string captures, bool curbExercise, Action<string> renderCapture, int requestedRate, bool manual,
+            float timeLimit, float stallLimit)
         {
             this.graph = graph; this.traffic = traffic; this.car = car; this.run = run;
             this.choice = choice; this.captures = captures; this.curbExercise = curbExercise;
             this.renderCapture = renderCapture;
             this.requestedRate = requestedRate; this.manual = manual;
+            this.timeLimit = timeLimit; this.stallLimit = stallLimit;
             if (!string.IsNullOrEmpty(captures)) Directory.CreateDirectory(captures);
             previous = car.Body.position;
             car.Scripted = true;
@@ -197,20 +200,22 @@ namespace Commute.Presentation
 
             if (car.Speed < .65f) stalled += dt;
             else stalled = 0;
-            if (elapsed > 1100 || stalled > 105 || Mathf.Sqrt(close) > 35)
+            if (elapsed > timeLimit || stalled > stallLimit || Mathf.Sqrt(close) > 35)
             {
+                string reason = elapsed > timeLimit ? "time-limit" : stalled > stallLimit ? "stationary" : "off-path";
                 foreach (var nearby in traffic.Drivers)
                 {
                     traffic.Pose(nearby, out var near, out _);
                     if (Vector3.Distance(position, CityGeometry.Unity(near)) > 20) continue;
                     Debug.Log($"DRIVE nearby id={nearby.Id} lane={nearby.Lane} next={nearby.Next} " +
                         $"station={nearby.Along:F1} crossing={nearby.InJunction} speed={nearby.Speed:F1} " +
-                        $"wait={nearby.WaitTicks} decision={nearby.Decision}");
+                        $"wait={nearby.WaitTicks} decision={nearby.Decision} stopped={nearby.StoppedTicks * Traffic.Dt:F1} " +
+                        $"reason={nearby.StopReason} blocker={nearby.BlockingId}");
                 }
                 foreach (var collider in Physics.OverlapSphere(position, 3, ~((1 << 8) | (1 << 9))))
                     if (collider.attachedRigidbody != car.Body) Debug.Log("DRIVE contact-near " + collider.name);
                 Debug.LogError($"DRIVE blocked at lane={current.Lane.Id} station={station:F1} offset={Mathf.Sqrt(close):F1} " +
-                    $"ground={position.y:F1} speed={car.Speed:F1} guidance={gps.Guidance(choice)}");
+                    $"ground={position.y:F1} speed={car.Speed:F1} reason={reason} guidance={gps.Guidance(choice)}");
                 Capture("blocked");
                 Finish(false);
                 return;
@@ -253,7 +258,7 @@ namespace Commute.Presentation
                 .50f, front, obstacles, reach, ~((1 << 8) | (1 << 9)), QueryTriggerInteraction.Ignore);
             for (int i = 0; i < hits; i++)
                 if (obstacles[i].rigidbody != car.Body && obstacles[i].rigidbody != null)
-                    desired = Mathf.Min(desired, Mathf.Sqrt(Mathf.Max(0, obstacles[i].distance - 3.0f) * 5.8f));
+                    desired = Mathf.Min(desired, Mathf.Sqrt(Mathf.Max(0, obstacles[i].distance - 4.5f) * 4.8f));
 
             if (!curbExercise && traffic.Active > 0)
             {
@@ -360,7 +365,7 @@ namespace Commute.Presentation
                 if (gap < .9f || gap >= reach) continue;
                 var delta = point - (a + span * t);
                 if (Mathf.Abs(delta.y) > 1.7f || delta.x * delta.x + delta.z * delta.z > 1.95f * 1.95f) continue;
-                desired = Mathf.Min(desired, Mathf.Sqrt(Mathf.Max(0, gap - 5.1f) * 4.9f));
+                desired = Mathf.Min(desired, Mathf.Sqrt(Mathf.Max(0, gap - 6.5f) * 4.2f));
             }
             return desired;
         }

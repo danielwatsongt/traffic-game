@@ -62,11 +62,13 @@ namespace Commute.Simulation
         public readonly Vector3[] Nodes;
         public readonly Lane[] Lanes;
         public readonly Control[] Controls;
-        public readonly int[][] Outgoing, Incoming;
+        public readonly int[][] Outgoing, Incoming, LaneChanges;
+        public readonly int[] OutsideLane;
         public readonly int Home, Work;
         private readonly float secondsPerMeter;
         private readonly Dictionary<(int, int), Lane> movements = new();
         private readonly Dictionary<(int, int, int, int), bool> conflicts = new();
+        private readonly Dictionary<(int, int), (Vector3 point, Vector2 heading)[]> sweptPaths = new();
 
         // Sampled, arc-length parameterized movement between two actual lane mouths.
         public Lane Movement(int incoming, int outgoing) => movements[(incoming, outgoing)];
@@ -97,7 +99,17 @@ namespace Commute.Simulation
             Outgoing = outgoing.Select(group => group.ToArray()).ToArray();
             var incoming = Enumerable.Range(0, nodes.Length).Select(_ => new List<int>()).ToArray();
             foreach (var lane in lanes) incoming[lane.To].Add(lane.Id);
+            OutsideLane = lanes.Select(lane => Outgoing[lane.From]
+                .Where(id => lanes[id].Road == lane.Road && lanes[id].To == lane.To)
+                .OrderByDescending(id => lanes[id].Side).First()).ToArray();
             Incoming = incoming.Select(group => group.ToArray()).ToArray();
+            LaneChanges = lanes.Select(lane => Outgoing[lane.From].Where(id =>
+            {
+                var other = lanes[id];
+                return other.To == lane.To && other.Road == lane.Road &&
+                    Math.Abs(other.Side - lane.Side) == 1 &&
+                    (lane.Adjacent == id || other.Adjacent == lane.Id);
+            }).ToArray()).ToArray();
             foreach (var lane in lanes)
             foreach (int next in Outgoing[lane.To])
             {
@@ -164,18 +176,61 @@ namespace Commute.Simulation
             var key = incoming < otherIncoming ? (incoming, outgoing, otherIncoming, otherOutgoing) :
                 (otherIncoming, otherOutgoing, incoming, outgoing);
             if (conflicts.TryGetValue(key, out bool cached)) return cached;
-            var one = Movement(incoming, outgoing);
-            var two = Movement(otherIncoming, otherOutgoing);
-            foreach (var a in one.Points)
-            foreach (var b in two.Points)
+            var one = SweptPath(incoming, outgoing);
+            var two = SweptPath(otherIncoming, otherOutgoing);
+            foreach (var a in one)
+            foreach (var b in two)
             {
-                float x = a.X - b.X, z = a.Z - b.Z;
-                if (x * x + z * z >= 3.05f * 3.05f) continue;
+                var delta = a.point - b.point;
+                if (Math.Abs(delta.Y) > 1.25f || delta.LengthSquared() > 5.5f * 5.5f) continue;
+                var separation = new Vector2(delta.X, delta.Z);
+                var sideA = new Vector2(a.heading.Y, -a.heading.X);
+                var sideB = new Vector2(b.heading.Y, -b.heading.X);
+                float longitudinal = Math.Abs(Vector2.Dot(a.heading, b.heading));
+                float lateral = Math.Abs(Vector2.Dot(a.heading, sideB));
+                const float halfLength = 2.5f, halfWidth = 1.15f;
+                float length = halfLength * (1 + longitudinal) + halfWidth * lateral;
+                float width = halfWidth * (1 + longitudinal) + halfLength * lateral;
+                if (Math.Abs(Vector2.Dot(separation, a.heading)) > length ||
+                    Math.Abs(Vector2.Dot(separation, b.heading)) > length ||
+                    Math.Abs(Vector2.Dot(separation, sideA)) > width ||
+                    Math.Abs(Vector2.Dot(separation, sideB)) > width) continue;
                 conflicts[key] = true;
                 return true;
             }
             conflicts[key] = false;
             return false;
+        }
+
+        private (Vector3 point, Vector2 heading)[] SweptPath(int incoming, int outgoing)
+        {
+            if (sweptPaths.TryGetValue((incoming, outgoing), out var cached)) return cached;
+            var entry = Lanes[incoming];
+            var movement = Movement(incoming, outgoing);
+            var exit = Lanes[outgoing];
+            const float extension = 5;
+            int samples = (int)MathF.Ceiling(movement.Length + 2 * extension);
+            var path = new (Vector3 point, Vector2 heading)[samples + 1];
+            for (int i = 0; i <= samples; i++)
+            {
+                float at = i * ((movement.Length + 2 * extension) / samples) - extension;
+                Vector3 point, forward;
+                if (at < 0) point = entry.At(entry.Length + at, out forward);
+                else if (at > movement.Length) point = exit.At(at - movement.Length, out forward);
+                else point = movement.At(at, out forward);
+                path[i] = (point, Vector2.Normalize(new Vector2(forward.X, forward.Z)));
+            }
+            return sweptPaths[(incoming, outgoing)] = path;
+        }
+
+        public int FreewayLaneByRamp(Lane freeway, Lane ramp)
+        {
+            bool exiting = freeway.To == ramp.From;
+            freeway.At(exiting ? freeway.Length : 0, out var heading);
+            var rampSide = exiting ? Nodes[ramp.To] - Nodes[ramp.From] : Nodes[ramp.From] - Nodes[ramp.To];
+            if (heading.Z * rampSide.X - heading.X * rampSide.Z >= 0) return OutsideLane[freeway.Id];
+            return Outgoing[freeway.From].First(id => Lanes[id].Road == freeway.Road &&
+                Lanes[id].To == freeway.To && Lanes[id].Side == 0);
         }
 
         private static int Cell(float value) => (int)Math.Floor(value / TileSize);
@@ -189,7 +244,7 @@ namespace Commute.Simulation
                     results.UnionWith(bucket);
         }
 
-        public int[] Route(int start, int destination, Func<Lane, float> cost)
+        public int[] Route(int start, int destination, Func<Lane, float> cost, int avoidFirstReturn = -1)
         {
             var distance = Enumerable.Repeat(float.PositiveInfinity, Nodes.Length).ToArray();
             var previous = Enumerable.Repeat(-1, Nodes.Length).ToArray();
@@ -205,6 +260,7 @@ namespace Commute.Simulation
                 foreach (int id in Outgoing[next.node])
                 {
                     var lane = Lanes[id];
+                    if (next.node == start && lane.To == avoidFirstReturn) continue;
                     float candidate = next.cost + Math.Max(lane.Length / lane.Speed, cost(lane));
                     if (candidate >= distance[lane.To]) continue;
                     distance[lane.To] = candidate;

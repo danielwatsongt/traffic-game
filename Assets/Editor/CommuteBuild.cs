@@ -30,7 +30,7 @@ namespace Commute.Editor
                 "ProjectSettings/ProjectSettings.asset")[0]);
             settings.FindProperty("activeInputHandler").intValue = 1;
             settings.ApplyModifiedPropertiesWithoutUndo();
-            PlayerSettings.productName = "I'll Be There in Five";
+            PlayerSettings.productName = "Be There in Five";
             PlayerSettings.companyName = "Traffic Game";
             PlayerSettings.SetScriptingBackend(UnityEditor.Build.NamedBuildTarget.Standalone, ScriptingImplementation.Mono2x);
             PlayerSettings.runInBackground = true;
@@ -78,9 +78,9 @@ namespace Commute.Editor
         public static void Windows()
         {
             Setup();
-            Directory.CreateDirectory("Builds/FirstCommute");
+            Directory.CreateDirectory("Builds/BeThereInFive");
             var report = BuildPipeline.BuildPlayer(new[] { ScenePath },
-                "Builds/FirstCommute/FirstCommute.exe", BuildTarget.StandaloneWindows64, BuildOptions.None);
+                "Builds/BeThereInFive/BeThereInFive.exe", BuildTarget.StandaloneWindows64, BuildOptions.None);
             if (report.summary.result != BuildResult.Succeeded)
                 throw new InvalidOperationException("Player build " + report.summary.result);
             Debug.Log("Commute Windows build passed: " + report.summary.totalSize + " bytes");

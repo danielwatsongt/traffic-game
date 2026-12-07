@@ -24,7 +24,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Headless benchmark failed: $LASTEXITCODE" }
     if ($Build) {
         Invoke-CheckedProcess $Unity "$EditorArgs -quit -executeMethod Commute.Editor.CommuteBuild.Windows -logFile Logs/build.log"
-        Invoke-CheckedProcess "$Root/Builds/FirstCommute/FirstCommute.exe" '-commute-smoke -batchmode -nographics -logFile Logs/player-smoke.log'
+        Invoke-CheckedProcess "$Root/Builds/BeThereInFive/BeThereInFive.exe" '-commute-smoke -batchmode -nographics -logFile Logs/player-smoke.log'
     }
 } finally {
     Pop-Location

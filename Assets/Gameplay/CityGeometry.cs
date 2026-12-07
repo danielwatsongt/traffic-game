@@ -63,7 +63,8 @@ namespace Commute.Gameplay
                 {
                     mouths.Add((City.DeckPoint(street, i, -half), City.DeckPoint(street, i, half)));
                 }
-                Strip(deck, -half, half, City.RoadHeight, Road, true, grade: street.CrossGrade);
+                Strip(deck, -half, half, City.RoadHeight, Road, true,
+                    grade: street.CrossGrade, bridge: street.Elevated);
                 if (!street.OneWay)
                 {
                     Strip(deck, -.21f, -.08f, City.RoadHeight + .018f, Stripe, false, grade: street.CrossGrade);
@@ -156,7 +157,7 @@ namespace Commute.Gameplay
         }
 
         private void Strip(N3[] points, float left, float right, float height,
-            Material material, bool collision, bool dashed = false, float[] grade = null)
+            Material material, bool collision, bool dashed = false, float[] grade = null, bool bridge = false)
         {
             var vertices = new Vector3[points.Length * 2];
             var indices = new List<int>();
@@ -171,6 +172,9 @@ namespace Commute.Gameplay
                     Quad(indices, i * 2 + 1, i * 2, i * 2 + 3, i * 2 + 2);
             }
             Surface("Road strip", vertices, indices, material, collision);
+            if (bridge)
+                DeckShell(vertices, indices, Enumerable.Range(0, points.Length).Select(i => 2 * i)
+                    .Concat(Enumerable.Range(0, points.Length).Reverse().Select(i => 2 * i + 1)).ToArray());
         }
 
         private void Junction(Vector3 center, N3[] edges, bool elevated, RoadNetwork network)
@@ -189,6 +193,7 @@ namespace Commute.Gameplay
             Surface("Shared junction", vertices, triangles, Road, true);
             if (elevated)
             {
+                DeckShell(vertices, triangles, Enumerable.Range(1, edges.Length).ToArray());
                 Support(center, 3.5f, network);
                 return;
             }
@@ -206,6 +211,25 @@ namespace Commute.Gameplay
                 Quad(corner, 1, 0, 3, 2);
                 Surface("Flush corner sidewalk", sidewalk, corner, Concrete, true);
             }
+        }
+
+        private void DeckShell(Vector3[] top, List<int> triangles, int[] perimeter)
+        {
+            const float thickness = .85f;
+            var vertices = top.Concat(top.Select(p => p - Vector3.up * thickness)).ToArray();
+            var faces = new List<int>(triangles.Count + perimeter.Length * 6);
+            for (int i = 0; i < triangles.Count; i += 3)
+            {
+                faces.Add(triangles[i] + top.Length);
+                faces.Add(triangles[i + 2] + top.Length);
+                faces.Add(triangles[i + 1] + top.Length);
+            }
+            for (int i = 0; i < perimeter.Length; i++)
+            {
+                int a = perimeter[i], b = perimeter[(i + 1) % perimeter.Length];
+                Quad(faces, b, a, b + top.Length, a + top.Length);
+            }
+            MakeMesh("Concrete bridge deck", vertices, faces, Concrete, false);
         }
 
         private readonly HashSet<(N3, N3)> mouths = new();
@@ -360,9 +384,10 @@ namespace Commute.Gameplay
                 if ((arterial || i % 2 == 0) && ClearOfRoads(network, verge, 1, 6.3f))
                 {
                     Box("Streetlight", verge + Vector3.up * 3, new Vector3(.13f, 6, .13f), Dark);
-                    var light = Box("Streetlight head", verge + Vector3.up * 6 - side * .68f,
-                        new Vector3(1.5f, .18f, .28f), white);
-                    light.transform.rotation = Quaternion.LookRotation(forward);
+                    Vector3 inward = side * (homeVerge ? 1 : -1);
+                    var light = Box("Streetlight head", verge + Vector3.up * 6 + inward * .68f,
+                        new Vector3(.28f, .18f, 1.5f), white);
+                    light.transform.rotation = Quaternion.LookRotation(inward);
                 }
                 bool employment = loc.x > 1080 && loc.z > -650 && loc.z < 430;
                 bool commercial = arterial && Mathf.Abs(loc.x) < 650;

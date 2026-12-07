@@ -278,7 +278,7 @@ namespace Commute.Simulation
             for (int i = 1; i < highway.Length; i++)
                 city.Road(highway[i - 1], highway[i], 32, 3, MathF.Sin(i * .7f) * 140, true);
             city.Road(nodes[0, 3], highway[0], 21, bend: 50);
-            city.Road(nodes[1, 3], highway[1], 21, bend: 45);
+            city.Road(nodes[1, 3], highway[1], 21, bend: -310);
             city.Road(nodes[4, 4], highway[3], 21, bend: -155);
             city.Road(nodes[5, 3], highway[4], 21, bend: -60);
             int eastExit = city.Junction(1940, -190, Control.Yield);

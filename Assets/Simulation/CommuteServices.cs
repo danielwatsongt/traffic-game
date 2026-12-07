@@ -107,7 +107,7 @@ namespace Commute.Simulation
                         local.Sum(id => perceived[id]);
                     if (cost >= bestCost) continue;
                     bestCost = cost;
-                    best = access.Concat(freeway).Concat(local).ToArray();
+                    best = access.Concat(freeway.Select(id => graph.OutsideLane[id])).Concat(local).ToArray();
                 }
             }
             return best;

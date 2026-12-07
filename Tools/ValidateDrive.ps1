@@ -1,32 +1,47 @@
 
 param(
-    [ValidateSet('arterial', 'freeway', 'backroads', 'curb')]
+    [ValidateSet('arterial', 'freeway', 'backroads', 'curb', 'audit')]
     [string]$Route,
-    [ValidateRange(0, 1000)]
+    [ValidateRange(0, 5000)]
     [int]$Density = 300,
     [ValidateRange(1, 100)]
     [int]$TimeScale = 10,
     [switch]$Headless,
     [switch]$NoCaptures,
     [switch]$Manual,
-    [ValidateRange(0, 1800)]
+    [switch]$Director,
+    [switch]$UnderDeck,
+    [ValidateRange(0, 3660)]
     [int]$TimeoutSeconds,
+    [ValidateRange(5, 3600)]
+    [int]$AuditSeconds = 1800,
+    [ValidateRange(0, 43)]
+    [int]$AuditNode = 36,
+    [ValidateRange(60, 3600)]
+    [int]$SimSeconds = 1100,
+    [ValidateRange(20, 1800)]
+    [int]$StallSeconds = 180,
     [string]$Player
 )
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
-if (!$Player) { $Player = Join-Path $Root 'Builds/FirstCommute/FirstCommute.exe' }
+if (!$Player) { $Player = Join-Path $Root 'Builds/BeThereInFive/BeThereInFive.exe' }
 $Player = (Resolve-Path -LiteralPath $Player).Path
 $Mode = if ($Manual -or $TimeScale -gt 1) { 'manual' } else { 'unity' }
 $Case = "$Route-$Density-$Mode-$TimeScale"
+if ($Route -eq 'audit') { $Case += "-node$AuditNode-${AuditSeconds}s" }
+elseif ($SimSeconds -ne 1100 -or $StallSeconds -ne 180) { $Case += "-limit$SimSeconds-stall$StallSeconds" }
 if ($Headless) { $Case += '-headless' }
+if ($Director) { $Case += '-director' }
+if ($UnderDeck) { $Case += '-underdeck' }
 $Captures = Join-Path $Root "Builds/DriveValidation/$Case"
 $Log = Join-Path $Root "Logs/drive-$Case.log"
 New-Item -ItemType Directory -Force -Path $Captures, (Split-Path $Log) | Out-Null
-$Choice = @{ arterial = 0; freeway = 1; backroads = 2; curb = 0 }[$Route]
-$Arguments = @(
-    '-commute-drive', $Choice, '-commute-density', $Density, '-commute-time', $TimeScale,
+$Choice = @{ arterial = 0; freeway = 1; backroads = 2; curb = 0; audit = 0 }[$Route]
+$Scenario = if ($Route -eq 'audit') { @('-commute-audit', $AuditSeconds, '-commute-node', $AuditNode) }
+    else { @('-commute-drive', $Choice, '-commute-limit', $SimSeconds, '-commute-stall', $StallSeconds) }
+$Arguments = $Scenario + @( '-commute-density', $Density, '-commute-time', $TimeScale,
     '-commute-method', $Mode, '-screen-fullscreen', '0',
     '-screen-width', '1280', '-screen-height', '720', '-logFile', ('"{0}"' -f $Log)
 )
@@ -36,11 +51,25 @@ else {
     if (!$NoCaptures) { $Arguments += @('-commute-captures', ('"{0}"' -f $Captures)) }
 }
 if ($Route -eq 'curb') { $Arguments += '-commute-curb' }
+if ($Director) { $Arguments += '-commute-director' }
+if ($UnderDeck) { $Arguments += '-commute-underdeck' }
+if (!$TimeoutSeconds) { $TimeoutSeconds = if ($Route -eq 'audit') { $AuditSeconds + 60 } elseif ($TimeScale -eq 1) { $SimSeconds + 60 } else { 240 } }
 $Process = Start-Process -FilePath $Player -ArgumentList $Arguments -WorkingDirectory (Split-Path $Player) -WindowStyle Hidden -PassThru
-if (!$TimeoutSeconds) { $TimeoutSeconds = if ($TimeScale -eq 1) { 1250 } else { 240 } }
-if (!$Process.WaitForExit($TimeoutSeconds * 1000)) {
-    Stop-Process -Id $Process.Id
-    throw "Drive timed out. See $Log"
+$PeakWorkingSet = 0L
+$Deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+while (!$Process.WaitForExit(500)) {
+    if ($Route -eq 'audit') {
+        $Process.Refresh()
+        try { $PeakWorkingSet = [Math]::Max($PeakWorkingSet, $Process.PeakWorkingSet64) }
+        catch [System.InvalidOperationException] { }
+    }
+    if ([DateTime]::UtcNow -ge $Deadline) {
+        Stop-Process -Id $Process.Id -ErrorAction SilentlyContinue
+        throw "Drive timed out. See $Log"
+    }
 }
-Select-String -LiteralPath $Log -Pattern '^DRIVE|Exception:'
+if ($Route -eq 'audit') {
+    Add-Content -LiteralPath $Log -Value ("AUDIT processPeakWorkingSetMiB={0:F1}" -f ($PeakWorkingSet / 1MB))
+}
+Select-String -LiteralPath $Log -Pattern '^DRIVE|^AUDIT|Exception:'
 exit $Process.ExitCode

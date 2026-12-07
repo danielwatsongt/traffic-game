@@ -1,7 +1,7 @@
 # World authoring and playtest
 
 Open Assets/FirstCommute.unity in Unity 6000.6.12f1 and enter Play Mode, or run
-FirstCommute.exe from the extracted Windows build. Keep the data directory and
+BeThereInFive.exe from the extracted Windows build. Keep the data directory and
 runtime DLLs beside the executable.
 
 ## Controls
@@ -23,14 +23,21 @@ walking speed to record arrival. You can keep driving after the deadline or
 arrival. For a different seed or empty/normal/heavy demand, open F3 and select a
 scenario. Use the Test track button for the handling pad. Backspace finds
 nearby clear ground and puts the car upright. It adds 15 seconds by default.
-F3 exposes the penalty, normal and heavy target populations, and how strongly
-traffic concentrates on commuter corridors.
+F3 or F4 exposes the penalty, normal and heavy target populations, and how strongly
+traffic concentrates on commuter corridors. Both traffic targets can be set up
+to 5,000. The panel shows active population, road distribution, queued vehicles,
+blocking vehicle IDs, completed journeys, and sampled pavement errors.
 
 F2 opens live steering, drive torque, braking, tire grip, spring, damping,
 suspension travel, and camera controls. The car applies the service brake while
 the controls are open. Export saves vehicle-tuning.json in Unity's persistent
 data directory and displays its path. The next session reads that JSON. Retain a
-copy to share a setup or remove it to return to defaults.
+copy to share a setup or remove it to return to defaults. F2 also exposes
+grass torque, grip and speed. Each tire blends its contact over about 0.17 s.
+The default grass settings use 42% of paved torque, 53% of paved grip and a
+10 m/s speed threshold. Loose-surface settings are configurable in the same
+JSON for dirt or gravel colliders assigned to layer 10. The current city
+uses asphalt and grass.
 
 F3 shows the current lane, a nearby traffic decision, active population, event
 history, and traffic clock controls. The GPS map colors roads by perceived
@@ -79,6 +86,30 @@ pavement and exercises the same recovery call as Backspace. Output goes to
 a per-case log under Logs and a capped set of frames under Builds/DriveValidation.
 The frames use the live camera and the game's route-map renderer. Use a human
 drive at normal speed to assess controls, camera feel, UI interaction and pacing.
+
+## NPC endurance and profiling
+
+NPC audits use the live city and the fixed-step physics pump with the director
+disabled. The player car is inactive and the camera overlooks the specified
+junction. Each modeled vehicle is sampled against the welded pavement collider
+once per second. Output reports unsupported poses, pavement elevation error,
+physical incidents, queue reasons, completed journeys, frame timing and managed
+memory. Rendered audits save up to five frames in the same case folder.
+
+```powershell
+./Tools/ValidateDrive.ps1 -Route audit -Density 300 -TimeScale 100 -Headless
+./Tools/ValidateDrive.ps1 -Route audit -Density 700 -TimeScale 100 -Headless
+./Tools/ValidateDrive.ps1 -Route audit -Density 1000 -AuditNode 36 -AuditSeconds 30 -TimeScale 1
+./Tools/ValidateDrive.ps1 -Route audit -Density 2500 -AuditNode 40 -AuditSeconds 30 -TimeScale 1
+./Tools/ValidateDrive.ps1 -Route audit -Density 5000 -AuditNode 16 -AuditSeconds 30 -TimeScale 1
+dotnet run --project Tools/TrafficBench -c Release -- --endurance
+```
+
+The headless .NET fixture separately measures 30 simulated minutes per target
+at 300, 700, 1,000, 2,500 and 5,000 cars. It checks lane transitions and position
+continuity at each traffic tick and tests model vehicle footprints for consecutive
+overlap. It reports actual population, stop duration and throughput alongside tick
+time and process memory. Use the Unity audit for collider and incident observations.
 
 ## Human validation
 

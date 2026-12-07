@@ -12,6 +12,8 @@ namespace Commute.Gameplay
     {
         public float Steering = 32, FastSteering = 10, Torque = 1250, Brake = 2800;
         public float Grip = 1.1f, Spring = 34000, Damper = 4800, Travel = .30f;
+        public float GrassTorque = .42f, GrassGrip = .53f, GrassSpeed = 10;
+        public float LooseTorque = .7f, LooseGrip = .77f, LooseSpeed = 18;
         public float ChaseDistance = 6.5f, ChaseHeight = 2.7f, CameraResponse = 7, FieldOfView = 67;
     }
 
@@ -32,6 +34,7 @@ namespace Commute.Gameplay
             steer = steering;
         }
         private readonly WheelCollider[] wheels = new WheelCollider[4];
+        private readonly float[] looseContact = new float[4], grassContact = new float[4];
         private readonly Transform[] meshes = new Transform[4];
         private float steer, throttle, brake, direction = 1;
         private bool handbrake;
@@ -170,13 +173,25 @@ namespace Commute.Gameplay
                 var wheel = wheels[i];
                 bool front = i < 2;
                 wheel.steerAngle = front ? angle * steer : 0;
-                wheel.motorTorque = (front ? .74f : .37f) * direction * Settings.Torque * throttle /
-                    (1 + Mathf.Pow(Speed / 27, 3));
+                if (wheel.GetGroundHit(out var hit))
+                {
+                    int layer = hit.collider.gameObject.layer;
+                    float blend = 6 * Time.fixedDeltaTime;
+                    grassContact[i] = Mathf.MoveTowards(grassContact[i], layer == 8 ? 1 : 0, blend);
+                    looseContact[i] = Mathf.MoveTowards(looseContact[i], layer == 10 ? 1 : 0, blend);
+                    if (layer == 8) TiresOnGrass++;
+                }
+                float grass = grassContact[i], loose = Mathf.Min(looseContact[i], 1 - grass);
+                float asphalt = 1 - grass - loose;
+                float speedLimit = 27 * asphalt + Settings.GrassSpeed * grass + Settings.LooseSpeed * loose;
+                float torque = asphalt + Settings.GrassTorque * grass + Settings.LooseTorque * loose;
+                float offRoad = grass + loose;
+                float overspeed = Mathf.Clamp01((Speed - speedLimit) / 4) * offRoad;
+                wheel.motorTorque = (front ? .74f : .37f) * direction * Settings.Torque * throttle *
+                    torque * (1 - overspeed) / (1 + Mathf.Pow(Speed / Mathf.Max(2, speedLimit), 3));
                 wheel.brakeTorque = Settings.Brake * (brake + (throttle < .01f && Speed < .45f ? .12f : 0)
-                    + (!front && handbrake ? 1.4f : 0));
-                bool grass = wheel.GetGroundHit(out var hit) && hit.collider.gameObject.layer == 8;
-                if (grass) TiresOnGrass++;
-                float surface = grass ? .68f : 1;
+                    + (!front && handbrake ? 1.4f : 0) + overspeed * .11f);
+                float surface = asphalt + Settings.GrassGrip * grass + Settings.LooseGrip * loose;
                 var longitudinal = wheel.forwardFriction;
                 longitudinal.stiffness = Settings.Grip * surface;
                 wheel.forwardFriction = longitudinal;

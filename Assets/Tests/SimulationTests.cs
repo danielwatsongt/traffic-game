@@ -31,6 +31,25 @@ namespace Commute.Tests
         }
 
         [Test]
+        public void LaneChangesRequireReciprocalBakeAdjacency()
+        {
+            var graph = City.FirstCommute().Bake();
+            var middle = graph.Lanes.First(lane => lane.Freeway && lane.Side == 1);
+            var neighbors = graph.LaneChanges[middle.Id];
+            Assert.That(neighbors.Length, Is.EqualTo(2));
+            foreach (int id in neighbors)
+            {
+                var neighbor = graph.Lanes[id];
+                Assert.That(neighbor.From, Is.EqualTo(middle.From));
+                Assert.That(neighbor.To, Is.EqualTo(middle.To));
+                Assert.That(Math.Abs(neighbor.Side - middle.Side), Is.EqualTo(1));
+                Assert.That(graph.LaneChanges[id], Has.Member(middle.Id));
+            }
+            var outside = graph.Lanes.First(lane => lane.Freeway && lane.Side == 2);
+            Assert.That(graph.LaneChanges[outside.Id], Has.No.Member(outside.Id + 1));
+        }
+
+        [Test]
         public void GpsOffersThreeDifferentRoutesFromThePlayerSpawn()
         {
             var graph = City.FirstCommute().Bake();
@@ -227,4 +246,3 @@ namespace Commute.Tests
         }
     }
 }
-

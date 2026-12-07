@@ -1,4 +1,4 @@
-# I'll Be There in Five
+# Be There in Five
 
 > You're late for work. Your GPS says five minutes. It said that twenty minutes ago.
 
@@ -42,7 +42,7 @@ Development is organized into epics and child issues. Each epic receives an appr
 
 Open \`Assets/FirstCommute.unity\` in Unity 6000.6.12f1 and enter Play Mode.
 Drive from home to work, choose among three GPS routes, or explore the city.
-Use F2 for live vehicle tuning and F3 for traffic diagnostics and scenarios.
+Use F2 for live vehicle tuning and F3 or F4 for traffic diagnostics and scenarios.
 
 Run automated validation on Windows from the repository root.
 
@@ -52,7 +52,7 @@ Run automated validation on Windows from the repository root.
 
 This runs Unity Edit Mode and Play Mode tests, the .NET 8 headless benchmark,
 and a Windows player build and smoke test. The executable is
-\`Builds/FirstCommute/FirstCommute.exe\`. Open the
+\`Builds/BeThereInFive/BeThereInFive.exe\`. Open the
 [controls, world authoring, and human playtest guide](docs/world-and-playtest.md)
 for the scenario and vehicle setup. See the
 [Sprint 0 execution record](docs/sprint-0.md) for results and remaining playtest items.

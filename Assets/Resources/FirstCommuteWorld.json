@@ -810,7 +810,7 @@
             "To": 36,
             "Lanes": 1,
             "Speed": 21.0,
-            "Bend": 45.0,
+            "Bend": -310.0,
             "Freeway": false,
             "OneWay": false
         },
