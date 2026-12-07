@@ -1,0 +1,248 @@
+
+using System;
+using System.Linq;
+using Commute.Simulation;
+using NUnit.Framework;
+
+namespace Commute.Tests
+{
+    public sealed class SimulationTests
+    {
+        [Test]
+        public void CityHasDistinctRoutesAndValidConnections()
+        {
+            var graph = City.FirstCommute().Bake();
+            var normal = graph.Route(graph.Home, graph.Work, lane => lane.Length / lane.Speed);
+            var freeway = graph.Route(graph.Home, graph.Work, lane => lane.Length / lane.Speed * (lane.Freeway ? 1 : 4));
+            var local = graph.Route(graph.Home, graph.Work, lane => lane.Length / lane.Speed * (lane.Speed > 16 ? 5 : 1));
+            Assert.That(normal.Length, Is.GreaterThan(0));
+            Assert.That(freeway.Any(id => graph.Lanes[id].Freeway), Is.True);
+            Assert.That(local.SequenceEqual(normal), Is.False);
+            foreach (var path in new[] { normal, freeway, local })
+            {
+                int junction = graph.Home;
+                foreach (int id in path)
+                {
+                    Assert.That(graph.Lanes[id].From, Is.EqualTo(junction));
+                    junction = graph.Lanes[id].To;
+                }
+                Assert.That(junction, Is.EqualTo(graph.Work));
+            }
+        }
+
+        [Test]
+        public void LaneChangesRequireReciprocalBakeAdjacency()
+        {
+            var graph = City.FirstCommute().Bake();
+            var middle = graph.Lanes.First(lane => lane.Freeway && lane.Side == 1);
+            var neighbors = graph.LaneChanges[middle.Id];
+            Assert.That(neighbors.Length, Is.EqualTo(2));
+            foreach (int id in neighbors)
+            {
+                var neighbor = graph.Lanes[id];
+                Assert.That(neighbor.From, Is.EqualTo(middle.From));
+                Assert.That(neighbor.To, Is.EqualTo(middle.To));
+                Assert.That(Math.Abs(neighbor.Side - middle.Side), Is.EqualTo(1));
+                Assert.That(graph.LaneChanges[id], Has.Member(middle.Id));
+            }
+            var outside = graph.Lanes.First(lane => lane.Freeway && lane.Side == 2);
+            Assert.That(graph.LaneChanges[outside.Id], Has.No.Member(outside.Id + 1));
+        }
+
+        [Test]
+        public void GpsOffersThreeDifferentRoutesFromThePlayerSpawn()
+        {
+            var graph = City.FirstCommute().Bake();
+            var firstPath = graph.Route(graph.Home, graph.Work, lane => lane.Length / lane.Speed);
+            var lane = graph.Lanes[firstPath[0]];
+            var gps = new Navigation(graph);
+            var position = lane.At(13, out var heading);
+            gps.Match(position + System.Numerics.Vector3.UnitY * .5f, heading);
+            var traffic = new Traffic(graph, 197, 0);
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, 1);
+            Assert.That(gps.MatchedLane, Is.EqualTo(lane.Id));
+            Assert.That(gps.Routes.Length, Is.EqualTo(3));
+            Assert.That(gps.Routes[1].Select(id => graph.Lanes[id])
+                .Where(road => road.Freeway).Sum(road => road.Length), Is.GreaterThan(1000));
+            Assert.That(gps.Routes[0].SequenceEqual(gps.Routes[1]), Is.False);
+            Assert.That(gps.Routes[0].SequenceEqual(gps.Routes[2]), Is.False);
+            Assert.That(gps.Guidance(1), Does.Contain(" in "));
+        }
+
+        [Test]
+        public void SeededWorldProducesIdenticalTraffic()
+        {
+            var graph = City.FirstCommute().Bake();
+            var first = new Traffic(graph, 671, 100);
+            var second = new Traffic(graph, 671, 100);
+            for (int i = 0; i < 900; i++)
+            {
+                first.Step(Array.Empty<Obstacle>());
+                second.Step(Array.Empty<Obstacle>());
+            }
+            Assert.That(first.Active, Is.GreaterThan(80));
+            CollectionAssert.AreEqual(first.Drivers.Select(x => (x.Id, x.Lane, x.Along, x.Speed)),
+                second.Drivers.Select(x => (x.Id, x.Lane, x.Along, x.Speed)));
+        }
+
+        [Test]
+        public void OpposingPlayerFootprintMakesDriverBrakeWithoutOverlap()
+        {
+            var graph = City.FirstCommute().Bake();
+            var lane = graph.Lanes[0];
+            var traffic = new Traffic(graph, 13, 0);
+            var car = new Driver { Id = 1, Lane = lane.Id, Destination = lane.To,
+                Along = 60, Speed = 12, Desired = 1, Headway = 1.3f, Route = Array.Empty<int>() };
+            traffic.Drivers.Add(car);
+            for (int i = 0; i < 160; i++)
+                traffic.Step(new[] { new Obstacle(lane.Id, 78, 82, -4) });
+            Assert.That(car.Speed, Is.LessThan(.5f));
+            Assert.That(car.Along + Traffic.CarLength * .5f, Is.LessThanOrEqualTo(78.01f));
+            for (int i = 0; i < 100; i++) traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(car.Along, Is.GreaterThan(82));
+        }
+
+        [Test]
+        public void BlockedJunctionHoldsAndReleasesTraffic()
+        {
+            var graph = City.FirstCommute().Bake();
+            var path = graph.Route(graph.Home, graph.Work, lane => lane.Length / lane.Speed);
+            var lane = graph.Lanes[path[0]];
+            var traffic = new Traffic(graph, 13, 0);
+            var car = new Driver { Id = 1, Lane = lane.Id, Destination = graph.Work,
+                Along = lane.Length - 10, Speed = 4, Desired = 1, Headway = 1.2f, Route = path, RouteIndex = 1 };
+            traffic.Drivers.Add(car);
+            traffic.BlockedJunctions.Add(lane.To);
+            for (int i = 0; i < 200; i++) traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(car.InJunction, Is.False);
+            Assert.That(car.Lane, Is.EqualTo(lane.Id));
+            traffic.BlockedJunctions.Clear();
+            for (int i = 0; i < 1600 && car.Lane == lane.Id; i++) traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(car.Lane, Is.Not.EqualTo(lane.Id));
+        }
+
+        [Test]
+        public void CapturedWorldRoundTripsToTheSameLaneGeometry()
+        {
+            var source = City.FirstCommute();
+            var capture = Commute.Gameplay.WorldDefinition.Capture(source);
+            string json = UnityEngine.JsonUtility.ToJson(capture);
+            var replay = UnityEngine.JsonUtility.FromJson<Commute.Gameplay.WorldDefinition>(json).Materialize();
+            var baked = source.Bake();
+            var rebuilt = replay.Bake();
+            Assert.That(rebuilt.Lanes.Length, Is.EqualTo(baked.Lanes.Length));
+            for (int i = 0; i < baked.Lanes.Length; i++)
+                CollectionAssert.AreEqual(baked.Lanes[i].Points, rebuilt.Lanes[i].Points);
+        }
+
+        [Test]
+        public void OpposingAndTurningQueuesClearAcrossFourCycles()
+        {
+            var city = new City();
+            int center = city.Junction(0, 0, Control.Signal);
+            int west = city.Junction(-150, 0, Control.Stop);
+            int east = city.Junction(150, 0, Control.Stop);
+            int south = city.Junction(0, -150, Control.Stop);
+            int north = city.Junction(0, 150, Control.Stop);
+            foreach (int arm in new[] { west, east, south, north }) city.Road(arm, center, 14);
+            city.Home = west; city.Work = east;
+            var graph = city.Bake();
+            var traffic = new Traffic(graph, 31, 0);
+            int count = 0;
+            foreach (var arm in new[] { west, east, south, north })
+            {
+                var incoming = graph.Lanes[graph.Outgoing[arm][0]];
+                var exits = graph.Outgoing[center].Where(id => graph.Lanes[id].To != arm).ToArray();
+                for (int i = 0; i < 8; i++)
+                {
+                    int exit = exits[i % exits.Length];
+                    traffic.Drivers.Add(new Driver { Id = ++count, Lane = incoming.Id,
+                        Destination = graph.Lanes[exit].To, Along = incoming.Length - 3 - i * 7,
+                        Desired = 1, Headway = .9f, Courtesy = .5f, RouteIndex = 1,
+                        Route = new[] { incoming.Id, exit } });
+                }
+            }
+            int previousCycle = 0;
+            for (int tick = 1; tick <= 4 * 960; tick++)
+            {
+                traffic.Step(Array.Empty<Obstacle>());
+                if (tick % 960 == 0 && previousCycle < count)
+                {
+                    Assert.That(traffic.CompletedMovements, Is.GreaterThan(previousCycle),
+                        "A full signal cycle elapsed without any movement");
+                    previousCycle = traffic.CompletedMovements;
+                }
+                if (tick % 9 != 0) continue;
+                var crossing = traffic.Drivers.Where(car => car.InJunction).ToArray();
+                for (int i = 0; i < crossing.Length; i++)
+                for (int j = i + 1; j < crossing.Length; j++)
+                {
+                    if (crossing[i].Lane == crossing[j].Lane && crossing[i].Next == crossing[j].Next)
+                        Assert.That(Math.Abs(crossing[i].ConnectorT - crossing[j].ConnectorT),
+                            Is.GreaterThanOrEqualTo(Traffic.CarLength));
+                    else
+                        Assert.That(graph.MovementsConflict(crossing[i].Lane, crossing[i].Next,
+                            crossing[j].Lane, crossing[j].Next), Is.False);
+                }
+                foreach (var group in traffic.Drivers.Where(car => !car.InJunction).GroupBy(car => car.Lane))
+                {
+                    var ordered = group.Select(car => car.Along).OrderBy(value => value).ToArray();
+                    for (int i = 1; i < ordered.Length; i++)
+                        Assert.That(ordered[i] - ordered[i - 1], Is.GreaterThanOrEqualTo(Traffic.CarLength - .02f));
+                }
+            }
+            Assert.That(traffic.CompletedMovements, Is.EqualTo(count));
+            Assert.That(traffic.Active, Is.Zero);
+        }
+
+        [Test]
+        public void MovementPreservesMouthPositionAndHeading()
+        {
+            var graph = City.FirstCommute().Bake();
+            foreach (var lane in graph.Lanes)
+            foreach (int next in graph.Outgoing[lane.To])
+            {
+                var target = graph.Lanes[next];
+                var connector = graph.Movement(lane.Id, next);
+                Assert.That(System.Numerics.Vector3.Distance(connector.At(0, out var start),
+                    lane.At(lane.Length, out var entry)), Is.LessThan(.003f));
+                Assert.That(System.Numerics.Vector3.Distance(connector.At(connector.Length, out var end),
+                    target.At(0, out var exit)), Is.LessThan(.003f));
+                Assert.That(System.Numerics.Vector3.Dot(start, entry), Is.GreaterThan(.85f));
+                Assert.That(System.Numerics.Vector3.Dot(end, exit), Is.GreaterThan(.85f));
+            }
+        }
+
+        [Test]
+        public void SettledIncidentCanRejoinNearItsDestinationJunction()
+        {
+            var graph = City.FirstCommute().Bake();
+            var traffic = new Traffic(graph, 197, 0);
+            var lane = graph.Lanes[0];
+            var car = new Driver { Id = 1, Lane = lane.Id, Destination = lane.To,
+                Along = lane.Length - 8, Desired = 1, Headway = 1.2f, Route = Array.Empty<int>() };
+            traffic.Drivers.Add(car);
+            traffic.Displace(car);
+            Assert.That(traffic.Rejoin(car, lane.Id, car.Along, 0,
+                new[] { new Obstacle(lane.Id, car.Along - 1, car.Along + 1, 0) }), Is.False);
+            Assert.That(traffic.Rejoin(car, lane.Id, car.Along, 0, Array.Empty<Obstacle>()), Is.True);
+            for (int i = 0; i < 140; i++) traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(traffic.Recoveries, Is.EqualTo(1));
+            Assert.That(traffic.Active, Is.Zero);
+        }
+
+        [Test]
+        public void CommuteRequiresSlowArrivalAndStopsTheClock()
+        {
+            var commute = new CommuteRun();
+            commute.Step(20, false, 0);
+            commute.Step(10, true, 16);
+            Assert.That(commute.Arrival, Is.LessThan(0));
+            commute.Step(2, true, .5f);
+            commute.Step(10, false, 14);
+            Assert.That(commute.Arrival, Is.EqualTo(32));
+            Assert.That(commute.Elapsed, Is.EqualTo(32));
+            Assert.That(new CommuteRun().Elapsed, Is.Zero);
+        }
+    }
+}

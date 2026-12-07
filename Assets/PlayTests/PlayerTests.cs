@@ -1,0 +1,137 @@
+
+using System.Collections;
+using Commute.Gameplay;
+using Commute.Simulation;
+using Commute.Presentation;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+
+namespace Commute.Tests
+{
+    public sealed class PlayerTests
+    {
+        [UnityTest]
+        public IEnumerator BakedRoadsAndJunctionsHavePhysicalSupportAtLaneMouths()
+        {
+            yield return SceneManager.LoadSceneAsync(0);
+            yield return new WaitForFixedUpdate();
+            var definition = Resources.Load<TextAsset>("FirstCommuteWorld");
+            var graph = JsonUtility.FromJson<WorldDefinition>(definition.text).Materialize().Bake();
+            foreach (var lane in graph.Lanes)
+            {
+                AssertSupport(lane.At(0, out _), $"lane {lane.Id} start");
+                AssertSupport(lane.At(lane.Length - .4f, out _), $"lane {lane.Id} end");
+                for (float along = 3; along < lane.Length; along += 13)
+                {
+                    var point = lane.At(along, out var roadHeading);
+                    string label = $"lane {lane.Id} at {along}";
+                    AssertClearance(point, roadHeading, label);
+                    AssertSupport(point, label);
+                }
+                foreach (int outgoing in graph.Outgoing[lane.To])
+                {
+                    if (graph.Lanes[outgoing].To == lane.From) continue;
+                    var movement = graph.Movement(lane.Id, outgoing);
+                    for (int fraction = 1; fraction < 8; fraction++)
+                    {
+                        var point = movement.At(movement.Length * fraction / 8, out var forward);
+                        AssertSupport(point, $"movement {lane.Id}->{outgoing}");
+                        AssertClearance(point, forward, $"movement {lane.Id}->{outgoing}");
+                    }
+                }
+            }
+        }
+
+        private static void AssertSupport(System.Numerics.Vector3 point, string name)
+        {
+            var start = CityGeometry.Unity(point) + Vector3.up * 1.6f;
+            Assert.That(Physics.Raycast(start, Vector3.down, out var hit, 3.2f, (1 << 8) | (1 << 9)), Is.True, name);
+            Assert.That(hit.collider.gameObject.layer, Is.EqualTo(9), name + " has terrain above the pavement");
+            Assert.That(Mathf.Abs(hit.point.y - point.Y - City.RoadHeight), Is.LessThan(.85f), name);
+        }
+
+        private static readonly Collider[] Nearby = new Collider[24];
+
+        private static void AssertClearance(System.Numerics.Vector3 point, System.Numerics.Vector3 forward, string name)
+        {
+            var position = CityGeometry.Unity(point) + Vector3.up * 1.10f;
+            var direction = CityGeometry.Unity(forward);
+            int hit = Physics.OverlapBoxNonAlloc(position, new Vector3(.8f, .45f, .65f), Nearby,
+                Quaternion.LookRotation(direction), ~((1 << 8) | (1 << 9)), QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < hit; i++)
+                Assert.That(Nearby[i].attachedRigidbody, Is.Not.Null, name + " obstructed by " + Nearby[i].name);
+        }
+
+        [UnityTest]
+        public IEnumerator FullThrottleCoversLessGroundOnGrass()
+        {
+            var shader = Shader.Find("Universal Render Pipeline/Lit");
+            var paint = new Material(shader);
+            var asphalt = MakeSurface(0, 9);
+            var grass = MakeSurface(30, 8);
+            var pavedCar = PlayerCar.Create(new Vector3(0, 200.7f, -120), Quaternion.identity, paint, paint);
+            var grassCar = PlayerCar.Create(new Vector3(30, 200.7f, -120), Quaternion.identity, paint, paint);
+            try
+            {
+                foreach (var car in new[] { pavedCar, grassCar })
+                {
+                    car.Settings = new Handling();
+                    car.ApplySuspension();
+                    car.Scripted = true;
+                    car.DriveForSmokeTest(1, 0, 0);
+                }
+                for (int i = 0; i < 650; i++)
+                {
+                    pavedCar.PhysicsStep();
+                    grassCar.PhysicsStep();
+                    yield return new WaitForFixedUpdate();
+                }
+                Assert.That(grassCar.TiresOnGrass, Is.EqualTo(4));
+                Assert.That(pavedCar.TiresOnGrass, Is.Zero);
+                Assert.That(grassCar.Speed, Is.LessThan(pavedCar.Speed * .6f));
+                Assert.That(grassCar.Body.position.z + 120, Is.LessThan((pavedCar.Body.position.z + 120) * .65f));
+            }
+            finally
+            {
+                Object.Destroy(pavedCar.gameObject);
+                Object.Destroy(grassCar.gameObject);
+                Object.Destroy(asphalt);
+                Object.Destroy(grass);
+                Object.Destroy(paint);
+            }
+
+            static GameObject MakeSurface(float x, int layer)
+            {
+                var surface = new GameObject("Surface handling fixture") { layer = layer };
+                surface.transform.position = new Vector3(x, 199.5f, 0);
+                surface.AddComponent<BoxCollider>().size = new Vector3(14, 1, 600);
+                return surface;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator SceneRestartsAndPlayerRespondsToThrottle()
+        {
+            yield return SceneManager.LoadSceneAsync(0);
+            var game = Object.FindAnyObjectByType<CommuteGame>();
+            var car = Object.FindAnyObjectByType<PlayerCar>();
+            Assert.That(game, Is.Not.Null);
+            Assert.That(car, Is.Not.Null);
+            car.Scripted = true;
+            car.DriveForSmokeTest(.7f, 0, .18f);
+            Vector3 initial = car.Body.position;
+            for (int i = 0; i < 100; i++) yield return new WaitForFixedUpdate();
+            Assert.That(Vector3.Distance(initial, car.Body.position), Is.GreaterThan(4));
+            Assert.That(Mathf.Abs(car.Body.position.y - initial.y), Is.LessThan(6));
+
+            yield return SceneManager.LoadSceneAsync(0);
+            var restarted = Object.FindAnyObjectByType<PlayerCar>();
+            Assert.That(restarted, Is.Not.Null);
+            Assert.That(restarted.Scripted, Is.False);
+            Assert.That(Vector3.Distance(initial, restarted.Body.position), Is.LessThan(2));
+        }
+    }
+}
+
