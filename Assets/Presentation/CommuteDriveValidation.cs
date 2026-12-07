@@ -33,6 +33,8 @@ namespace Commute.Presentation
         private bool secondLap, finished;
         private float curbOffset;
         private float completedAt;
+        private float backingUntil, lastBacking = -30;
+        private int reversingManeuvers;
         private int exitCode;
         private readonly int requestedRate;
         private readonly bool manual;
@@ -214,6 +216,9 @@ namespace Commute.Presentation
                 return;
             }
 
+            Vector3 course = path[Mathf.Min(path.Count - 1, at + 1)].Position - current.Position;
+            if (!curbExercise && CanDriveOut(position, course, Mathf.Sqrt(close))) return;
+
             float lookAhead = curbExercise ? 5.5f : current.Crossing
                 ? Mathf.Clamp(3.2f + car.Speed * .43f, 3.8f, 10)
                 : Mathf.Clamp(5 + car.Speed * .60f, 5, 20);
@@ -320,6 +325,30 @@ namespace Commute.Presentation
             }
         }
 
+        private bool CanDriveOut(Vector3 position, Vector3 course, float offset)
+        {
+            Quaternion orientation = car.Body.rotation;
+            Vector3 nose = orientation * Vector3.forward;
+            Vector3 localCourse = Quaternion.Inverse(orientation) * course.normalized;
+            if (elapsed >= backingUntil)
+            {
+                if (stalled < 3 || elapsed - lastBacking < 8 || (offset < 2.4f && localCourse.z > .58f))
+                    return false;
+                backingUntil = elapsed + 3.25f;
+                lastBacking = elapsed;
+                reversingManeuvers++;
+                Debug.Log($"DRIVE physical reverse t={elapsed:F1} offset={offset:F1}");
+            }
+            var localTarget = Quaternion.Inverse(orientation) *
+                (path[Mathf.Min(path.Count - 1, at + 4)].Position - position);
+            float sign = Mathf.Sign(Mathf.Abs(localCourse.x) > .15f ? localCourse.x : localTarget.x);
+            bool clear = !Physics.SphereCast(position - nose * 2.2f + Vector3.up * .35f, .65f,
+                -nose, out _, 2.1f, ~((1 << 8) | (1 << 9)), QueryTriggerInteraction.Ignore);
+            float power = car.Speed < 2.8f ? .26f : 0;
+            car.DriveForSmokeTest(power, 0, clear ? -sign : sign, clear);
+            return true;
+        }
+
         private float LimitForTraffic(Vector3 point, float station, float reach, float desired)
         {
             for (int i = at; i < path.Count - 1 && path[i].Distance - station < reach; i++)
@@ -355,7 +384,7 @@ namespace Commute.Presentation
                 $"elapsed={elapsed:F1} arrival={run.Arrival:F1} maxOffset={maxDeviation:F1} " +
                 $"crossings={traffic.CompletedMovements - initialMovements} wallSeconds={clock.Elapsed.TotalSeconds:F2} " +
                 $"achieved={elapsed / Math.Max(.001, clock.Elapsed.TotalSeconds):F2}x requested={requestedRate}x " +
-                $"mode={(manual ? "manual" : "unity")} steps={physicsSteps}");
+                $"mode={(manual ? "manual" : "unity")} steps={physicsSteps} reverseManeuvers={reversingManeuvers} incidents={traffic.Incidents} recoveries={traffic.Recoveries}");
             car.DriveForSmokeTest(0, 1, 0);
             finished = true;
             completedAt = Time.unscaledTime;

@@ -145,7 +145,10 @@ namespace Commute.Simulation
                     float finishPlane = junctions[road.To].Y + Vector3.Dot(grades[road.To], p - junctions[road.To]);
                     p.Y += (startPlane - p.Y) * start + (finishPlane - p.Y) * finish;
                     road.Pavement[i] = p;
-                    road.CrossGrade[i] = Vector3.Dot(grades[road.From] * start + grades[road.To] * finish, right);
+                    float crossGrade = (Ground(p.X + right.X, p.Z + right.Z) -
+                        Ground(p.X - right.X, p.Z - right.Z)) * .5f;
+                    road.CrossGrade[i] = Vector3.Dot(grades[road.From] * start + grades[road.To] * finish, right)
+                        + crossGrade * Math.Max(0, 1 - start - finish);
                 }
                 int finishIndex = road.Pavement.Length - 1;
                 edges[road.From].Add(DeckPoint(road, 0, -road.HalfPavement));

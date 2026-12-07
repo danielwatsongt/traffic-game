@@ -23,6 +23,7 @@ namespace Commute.Gameplay
             public Quaternion Rotation;
             public float ImpactTime, RecoveryTime, TargetTime;
             public bool Recovering;
+            public int FootprintStart, FootprintEnd, LaneAtImpact;
         }
 
         private readonly PlayerCar player;
@@ -50,9 +51,16 @@ namespace Commute.Gameplay
             foreach (var view in views.Values)
             {
                 if (!view.Car.Displaced) continue;
-                int ownStart = obstacles.Count;
+                view.FootprintStart = obstacles.Count;
                 var body = view.Body;
-                int lane = AddFootprint(body.position, body.rotation, body.linearVelocity);
+                view.LaneAtImpact = AddFootprint(body.position, body.rotation, body.linearVelocity);
+                view.FootprintEnd = obstacles.Count;
+            }
+            foreach (var view in views.Values)
+            {
+                if (!view.Car.Displaced) continue;
+                var body = view.Body;
+                int lane = view.LaneAtImpact;
                 if (lane < 0 || time - view.ImpactTime < 2 || body.linearVelocity.magnitude > 1.2f)
                     continue;
                 var road = traffic.Network.Lanes[lane];
@@ -63,13 +71,9 @@ namespace Commute.Gameplay
                     Vector3.Dot(body.rotation * Vector3.forward, CityGeometry.Unity(forward)) < .55f ||
                     Vector3.Dot(body.rotation * Vector3.up, Vector3.up) < .85f) continue;
                 recoveryObstacles.Clear();
-                for (int i = 0; i < ownStart; i++) recoveryObstacles.Add(obstacles[i]);
-                foreach (var other in views.Values)
-                {
-                    if (other != view && other.Car.Displaced &&
-                        (other.Body.position - body.position).sqrMagnitude < 100)
-                        recoveryObstacles.Add(new Obstacle(lane, along - 1, along + 1, 0));
-                }
+                for (int i = 0; i < obstacles.Count; i++)
+                    if (i < view.FootprintStart || i >= view.FootprintEnd)
+                        recoveryObstacles.Add(obstacles[i]);
                 Vector3 motion = body.linearVelocity;
                 Vector3 angularMotion = body.angularVelocity;
                 if (!traffic.Rejoin(view.Car, lane, along,
@@ -225,9 +229,9 @@ namespace Commute.Gameplay
                 var separation = player.Body.position + Vector3.up * .45f - body.position;
                 var relative = player.Body.linearVelocity - view.Velocity;
                 bool impact = Mathf.Abs(separation.y) < 1.3f && separation.sqrMagnitude < 120 &&
-                    Vector3.Dot(separation, relative) < -.75f && relative.sqrMagnitude > 3 &&
-                    (ForecastContact(separation + relative * .09f, player.Body.rotation, body.rotation) ||
-                     ForecastContact(separation + relative * .17f, player.Body.rotation, body.rotation));
+                    Vector3.Dot(separation, relative) < -1.2f && relative.sqrMagnitude > 6 &&
+                    (ForecastContact(separation + relative * .06f, player.Body.rotation, body.rotation) ||
+                     ForecastContact(separation + relative * .115f, player.Body.rotation, body.rotation));
                 if (impact)
                 {
                     EnterPhysics(view);

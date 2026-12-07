@@ -195,6 +195,24 @@ namespace Commute.Tests
         }
 
         [Test]
+        public void SettledIncidentCanRejoinNearItsDestinationJunction()
+        {
+            var graph = City.FirstCommute().Bake();
+            var traffic = new Traffic(graph, 197, 0);
+            var lane = graph.Lanes[0];
+            var car = new Driver { Id = 1, Lane = lane.Id, Destination = lane.To,
+                Along = lane.Length - 8, Desired = 1, Headway = 1.2f, Route = Array.Empty<int>() };
+            traffic.Drivers.Add(car);
+            traffic.Displace(car);
+            Assert.That(traffic.Rejoin(car, lane.Id, car.Along, 0,
+                new[] { new Obstacle(lane.Id, car.Along - 1, car.Along + 1, 0) }), Is.False);
+            Assert.That(traffic.Rejoin(car, lane.Id, car.Along, 0, Array.Empty<Obstacle>()), Is.True);
+            for (int i = 0; i < 140; i++) traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(traffic.Recoveries, Is.EqualTo(1));
+            Assert.That(traffic.Active, Is.Zero);
+        }
+
+        [Test]
         public void CommuteRequiresSlowArrivalAndStopsTheClock()
         {
             var commute = new CommuteRun();

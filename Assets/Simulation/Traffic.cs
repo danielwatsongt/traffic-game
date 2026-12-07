@@ -57,6 +57,8 @@ namespace Commute.Simulation
         public int Target { get; set; }
         public int Active => Drivers.Count;
         public int CompletedMovements { get; private set; }
+        public int Incidents { get; private set; }
+        public int Recoveries { get; private set; }
         public float CorridorDemand = .72f;
         public bool InitialFill = true;
         public readonly RoadNetwork Network;
@@ -519,20 +521,22 @@ namespace Commute.Simulation
             if (car.InJunction) crossings[Network.Lanes[car.Lane].To].Remove(car);
             car.Displaced = true;
             car.Decision = "Incident";
+            Incidents++;
         }
 
         public bool Rejoin(Driver car, int laneId, float along, float speed, IReadOnlyList<Obstacle> currentObstacles)
         {
             var lane = Network.Lanes[laneId];
-            if (currentObstacles.Any(item => item.Lane == laneId && item.End > along - 7 && item.Start < along + 7) ||
-                occupancy[laneId].Any(other => Math.Abs(other.Along - along) < 10) ||
-                along > lane.Length - 22) return false;
+            if (currentObstacles.Any(item => item.Lane == laneId && item.End > along - 3.1f && item.Start < along + 3.1f) ||
+                occupancy[laneId].Any(other => Math.Abs(Station(other, laneId) - along) < CarLength + .65f) ||
+                along > lane.Length - 4.5f) return false;
             var path = GetRoute(lane.To, car.Destination);
-            if (path.Length == 0) return false;
+            if (path.Length == 0 && lane.To != car.Destination) return false;
             car.Lane = laneId; car.Along = along; car.Speed = speed;
             car.Route = path; car.RouteIndex = 0; car.Next = -1;
             car.Displaced = false; car.InJunction = false; car.PreviousLane = -1;
             car.WaitTicks = 0; car.Decision = "Recovered";
+            Recoveries++;
             return true;
         }
 

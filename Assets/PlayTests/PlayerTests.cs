@@ -24,7 +24,12 @@ namespace Commute.Tests
                 AssertSupport(lane.At(0, out _), $"lane {lane.Id} start");
                 AssertSupport(lane.At(lane.Length - .4f, out _), $"lane {lane.Id} end");
                 for (float along = 3; along < lane.Length; along += 13)
-                    AssertClearance(lane.At(along, out var roadHeading), roadHeading, $"lane {lane.Id} at {along}");
+                {
+                    var point = lane.At(along, out var roadHeading);
+                    string label = $"lane {lane.Id} at {along}";
+                    AssertClearance(point, roadHeading, label);
+                    AssertSupport(point, label);
+                }
                 foreach (int outgoing in graph.Outgoing[lane.To])
                 {
                     if (graph.Lanes[outgoing].To == lane.From) continue;
@@ -42,7 +47,8 @@ namespace Commute.Tests
         private static void AssertSupport(System.Numerics.Vector3 point, string name)
         {
             var start = CityGeometry.Unity(point) + Vector3.up * 1.6f;
-            Assert.That(Physics.Raycast(start, Vector3.down, out var hit, 3.2f, 1 << 9), Is.True, name);
+            Assert.That(Physics.Raycast(start, Vector3.down, out var hit, 3.2f, (1 << 8) | (1 << 9)), Is.True, name);
+            Assert.That(hit.collider.gameObject.layer, Is.EqualTo(9), name + " has terrain above the pavement");
             Assert.That(Mathf.Abs(hit.point.y - point.Y - City.RoadHeight), Is.LessThan(.85f), name);
         }
 

@@ -24,9 +24,9 @@ namespace Commute.Gameplay
         public float Speed => Body.linearVelocity.magnitude;
         public bool Scripted { get; set; }
         public int TiresOnGrass { get; private set; }
-        public void DriveForSmokeTest(float drive, float stopping, float steering)
+        public void DriveForSmokeTest(float drive, float stopping, float steering, bool reverse = false)
         {
-            direction = 1;
+            direction = reverse ? -1 : 1;
             throttle = drive;
             brake = stopping;
             steer = steering;
