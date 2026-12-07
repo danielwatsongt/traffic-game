@@ -1,3 +1,4 @@
+using System.Linq;
 
 using System.Collections.Generic;
 using Commute.Simulation;
@@ -13,9 +14,12 @@ namespace Commute.Gameplay
 
         private readonly Transform root;
         private readonly List<Mesh> meshes = new();
+        private readonly List<Vector3> pavementVertices = new();
+        private readonly List<int> pavementTriangles = new();
+        private readonly List<Texture2D> textures = new();
         public readonly Material Road, Stripe, Grass, Paint, Dark, Concrete;
         private readonly Material[] buildings;
-        private readonly Material green, red;
+        private readonly Material green, red, signBlue, white, roof;
         private readonly List<(Lane lane, Renderer light)> signs = new();
         private bool[] currentSignals;
         public CityGeometry(Transform parent, Material template)
@@ -24,12 +28,18 @@ namespace Commute.Gameplay
             root.SetParent(parent, false);
             Road = Tint(template, new Color(.20f, .23f, .25f));
             Stripe = Tint(template, new Color(.95f, .86f, .49f));
-            Grass = Tint(template, new Color(.28f, .43f, .33f));
+            Grass = Tint(template, new Color(.20f, .35f, .20f));
             Paint = Tint(template, new Color(.15f, .65f, .78f));
             Dark = Tint(template, new Color(.10f, .16f, .19f));
             Concrete = Tint(template, new Color(.55f, .57f, .54f));
             green = Tint(template, new Color(.15f, .91f, .25f));
             red = Tint(template, new Color(.93f, .13f, .08f));
+            signBlue = Tint(template, new Color(.07f, .32f, .45f));
+            white = Tint(template, new Color(.92f, .94f, .91f));
+            roof = Tint(template, new Color(.36f, .24f, .23f));
+            Pattern(Road, 25, .10f);
+            Pattern(Grass, 41, .20f);
+            Pattern(Concrete, 37, .08f);
             buildings = new[] { Concrete, Tint(template, new Color(.65f, .40f, .31f)),
                 Tint(template, new Color(.40f, .50f, .57f)), Tint(template, new Color(.60f, .58f, .44f)) };
         }
@@ -43,63 +53,70 @@ namespace Commute.Gameplay
 
         public void Build(City city, RoadNetwork network)
         {
+            junctionOutlines = city.JunctionEdges;
             Ground();
             foreach (var street in city.Streets)
             {
-                float half = street.Width * street.Lanes * (street.OneWay ? .5f : 1);
-                Strip(street.Center, -half - 1.15f, half + 1.15f, .24f, Road, true);
-                if (!street.OneWay) Strip(street.Center, -.09f, .09f, .26f, Stripe, false);
-                for (int edge = -1; edge <= 1; edge += 2)
+                var deck = street.Pavement;
+                float half = street.HalfPavement;
+                foreach (int i in new[] { 0, deck.Length - 1 })
                 {
-                    float side = edge * (half + 1.05f);
-                    Strip(street.Center, side - .06f, side + .06f, .26f, Stripe, false);
-                    if (!street.Freeway)
-                    {
-                        float outer = side + edge * 1.8f;
-                        Strip(street.Center, Mathf.Min(side, outer), Mathf.Max(side, outer), .35f, Concrete, true);
-                    }
+                    mouths.Add((City.DeckPoint(street, i, -half), City.DeckPoint(street, i, half)));
+                }
+                Strip(deck, -half, half, City.RoadHeight, Road, true, grade: street.CrossGrade);
+                if (!street.OneWay)
+                {
+                    Strip(deck, -.21f, -.08f, City.RoadHeight + .018f, Stripe, false, grade: street.CrossGrade);
+                    Strip(deck, .08f, .21f, City.RoadHeight + .018f, Stripe, false, grade: street.CrossGrade);
+                }
+                for (int direction = -1; direction <= 1; direction += 2)
+                {
+                    float edge = direction * (half - .35f);
+                    Strip(deck, edge - .075f, edge + .075f, City.RoadHeight + .019f, white, false, grade: street.CrossGrade);
+                    if (street.Elevated)
+                        Guardrail(deck, direction * (half - .10f));
                     else
+                        Sidewalk(street, direction, half);
+                    for (int line = 1; line < street.Lanes; line++)
                     {
-                        for (int i = 2; i < street.Center.Length - 2; i++)
-                        {
-                            Vector3 a = Unity(street.Center[i]), b = Unity(street.Center[i + 1]);
-                            Vector3 tangent = b - a;
-                            Vector3 normal = Vector3.Cross(Vector3.up, tangent.normalized);
-                            var barrier = Box("Freeway barrier", (a + b) * .5f + normal * (side + edge * .5f)
-                                + Vector3.up * .68f, new Vector3(.38f, .85f, tangent.magnitude + .12f), Concrete);
-                            barrier.transform.rotation = Quaternion.LookRotation(tangent);
-                        }
+                        float offset = street.OneWay ? street.Width * (line - street.Lanes * .5f) :
+                            direction * line * street.Width;
+                        if (street.OneWay && direction < 0) continue;
+                        Strip(deck, offset - .07f, offset + .07f, City.RoadHeight + .019f, white, false, true, street.CrossGrade);
                     }
                 }
-                for (int line = 1; line < street.Lanes; line++)
-                for (int side = -1; side <= 1; side += 2)
-                    Strip(street.Center, side * line * street.Width - .05f,
-                        side * line * street.Width + .05f, .265f, Stripe, false, true);
+                AddFrontage(street, city, network);
             }
             for (int node = 0; node < network.Nodes.Length; node++)
-            {
-                float radius = 7;
-                foreach (int exit in network.Outgoing[node])
-                {
-                    var lane = network.Lanes[exit];
-                    radius = Mathf.Max(radius, lane.Width * (lane.Side + 1) + 2.8f);
-                }
-                Pad(Unity(network.Nodes[node]), radius);
-            }
+                Junction(Unity(network.Nodes[node]), city.JunctionEdges[node], network.Controls[node] == Control.Merge, network);
+            MakePavementCollider();
             foreach (var lane in network.Lanes)
             {
                 var control = network.Controls[lane.To];
-                if (lane.Side != 0 || control == Control.Yield || control == Control.Merge) continue;
-                Vector3 end = Unity(lane.At(lane.Length, out var tangent));
-                Vector3 forward = Unity(tangent);
-                Vector3 lateral = Vector3.Cross(Vector3.up, forward).normalized;
-                Vector3 side = end + lateral * (control == Control.Signal ? 7 : 4) - forward * 1.4f;
-                float height = control == Control.Signal ? 4 : 2.4f;
+                if (control == Control.Yield || control == Control.Merge) continue;
+                Vector3 end = Unity(lane.At(lane.Length - 1.9f, out var tangent));
+                var forward = Unity(tangent);
+                var lateral = Vector3.Cross(Vector3.up, forward).normalized;
+                var line = new[] { Numeric(end - forward * .23f), Numeric(end + forward * .23f) };
+                Strip(line, -lane.Width * .49f, lane.Width * .49f, City.RoadHeight + .023f, white, false);
+                var parallel = network.Incoming[lane.To].Count(id => network.Lanes[id].Road == lane.Road);
+                if (lane.Side != parallel - 1) continue;
+                Vector3 side = end + lateral * (lane.Width * .5f + 2) - forward * 3;
+                float height = control == Control.Signal ? 4.7f : 2.3f;
                 Box("Control post", side + Vector3.up * height * .5f,
-                    new Vector3(.12f, height, .12f), Dark);
-                var head = Box(control.ToString(), side + Vector3.up * height,
-                    new Vector3(.65f, .65f, .45f), red);
-                if (control == Control.Signal) signs.Add((lane, head.GetComponent<Renderer>()));
+                    new Vector3(.14f, height, .14f), Dark);
+                if (control == Control.Stop)
+                {
+                    Sign("STOP", side + Vector3.up * height, forward, red, .85f, network);
+                    continue;
+                }
+                var head = Box("Signal housing", side + Vector3.up * height,
+                    new Vector3(.40f, 1.05f, .37f), Dark);
+                head.transform.rotation = Quaternion.LookRotation(forward);
+                var lamp = Box("Signal aspect", side + Vector3.up * height - forward * .22f,
+                    new Vector3(.29f, .29f, .095f), red);
+                lamp.transform.rotation = head.transform.rotation;
+                signs.Add((lane, lamp.GetComponent<Renderer>()));
             }
             currentSignals = new bool[signs.Count];
             Populate(city, network);
@@ -131,7 +148,7 @@ namespace Commute.Gameplay
                 {
                     float px = (tileX * cells + x) * spacing, pz = (tileZ * cells + z) * spacing;
                     int i = z * (cells + 1) + x;
-                    vertices[i] = new Vector3(px, City.Ground(px, pz) - .19f, pz);
+                    vertices[i] = new Vector3(px, City.Ground(px, pz) - .035f, pz);
                     if (z < cells && x < cells) Quad(indices, i, i + cells + 1, i + 1, i + cells + 2);
                 }
                 MakeMesh("Terrain", vertices, indices, Grass, true).layer = 8;
@@ -139,35 +156,148 @@ namespace Commute.Gameplay
         }
 
         private void Strip(N3[] points, float left, float right, float height,
-            Material material, bool collision, bool dashed = false)
+            Material material, bool collision, bool dashed = false, float[] grade = null)
         {
             var vertices = new Vector3[points.Length * 2];
             var indices = new List<int>();
             for (int i = 0; i < points.Length; i++)
             {
                 Vector3 point = Unity(points[i]) + Vector3.up * height;
-                Vector3 tangent = Unity(points[Mathf.Min(i + 1, points.Length - 1)] - points[Mathf.Max(i - 1, 0)]);
-                Vector3 lateral = Vector3.Cross(Vector3.up, tangent.normalized);
-                vertices[i * 2] = point + lateral * left;
-                vertices[i * 2 + 1] = point + lateral * right;
-                if (i + 1 < points.Length && (!dashed || i % 2 == 0))
+                Vector3 lateral = Unity(City.Right(points, i));
+                float tilt = grade == null ? 0 : grade[i];
+                vertices[i * 2] = point + lateral * left + Vector3.up * (tilt * left);
+                vertices[i * 2 + 1] = point + lateral * right + Vector3.up * (tilt * right);
+                if (i + 1 < points.Length && (!dashed || (i > 1 && i < points.Length - 3 && i % 3 != 2)))
                     Quad(indices, i * 2 + 1, i * 2, i * 2 + 3, i * 2 + 2);
             }
-            MakeMesh("Road strip", vertices, indices, material, collision);
+            Surface("Road strip", vertices, indices, material, collision);
         }
 
-        private void Pad(Vector3 position, float radius)
+        private void Junction(Vector3 center, N3[] edges, bool elevated, RoadNetwork network)
         {
-            var vertices = new Vector3[33];
+            if (edges.Length < 3) return;
+            var vertices = new Vector3[edges.Length + 1];
             var triangles = new List<int>();
-            vertices[0] = position + Vector3.up * .22f;
-            for (int i = 0; i < 32; i++)
+            vertices[0] = center + Vector3.up * City.RoadHeight;
+            for (int i = 0; i < edges.Length; i++)
             {
-                float angle = 2 * Mathf.PI * i / 32;
-                vertices[i + 1] = vertices[0] + new Vector3(Mathf.Sin(angle), 0, Mathf.Cos(angle)) * radius;
-                triangles.Add(0); triangles.Add(i + 1); triangles.Add((i + 1) % 32 + 1);
+                vertices[i + 1] = Unity(edges[i]) + Vector3.up * City.RoadHeight;
+                triangles.Add(0);
+                triangles.Add(i + 1);
+                triangles.Add((i + 1) % edges.Length + 1);
             }
-            MakeMesh("Junction apron", vertices, triangles, Road, true);
+            Surface("Shared junction", vertices, triangles, Road, true);
+            if (elevated)
+            {
+                Support(center, 3.5f, network);
+                return;
+            }
+            for (int i = 0; i < edges.Length; i++)
+            {
+                Vector3 a = vertices[i + 1], b = vertices[(i + 1) % edges.Length + 1];
+                // Same-mouth endpoints have equal radius and a chord centered on their approach.
+                // The exact mouth edges are excluded by matching their original two endpoints.
+                if (mouths.Contains((edges[i], edges[(i + 1) % edges.Length])) ||
+                    mouths.Contains((edges[(i + 1) % edges.Length], edges[i]))) continue;
+                var outward = Vector3.Cross(Vector3.up, (a - b).normalized);
+                if (Vector3.Dot(outward, (a + b) * .5f - center) < 0) outward = -outward;
+                var sidewalk = new[] { a, b, a + outward * 1.65f, b + outward * 1.65f };
+                var corner = new List<int>();
+                Quad(corner, 1, 0, 3, 2);
+                Surface("Flush corner sidewalk", sidewalk, corner, Concrete, true);
+            }
+        }
+
+        private readonly HashSet<(N3, N3)> mouths = new();
+        private readonly HashSet<int> frontageCandidates = new();
+        private N3[][] junctionOutlines;
+
+        private void Surface(string label, Vector3[] vertices, List<int> indices, Material material, bool collision)
+        {
+            MakeMesh(label, vertices, indices, material, false);
+            if (!collision) return;
+            int offset = pavementVertices.Count;
+            pavementVertices.AddRange(vertices);
+            foreach (int i in indices) pavementTriangles.Add(i + offset);
+        }
+
+        private void MakePavementCollider()
+        {
+            var obj = new GameObject("Welded road, junction and sidewalk collision");
+            obj.transform.SetParent(root, false);
+            obj.layer = 9;
+            var mesh = new Mesh { name = obj.name, indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+            mesh.SetVertices(pavementVertices);
+            mesh.SetTriangles(pavementTriangles, 0);
+            meshes.Add(mesh);
+            obj.AddComponent<MeshCollider>().sharedMesh = mesh;
+        }
+
+        private void Sidewalk(City.Street street, int direction, float half)
+        {
+            var points = street.Pavement;
+            var offset = new[] { half, half + .38f, half + 1.9f, half + 2.45f };
+            var vertices = new Vector3[points.Length * offset.Length];
+            var indices = new List<int>();
+            for (int i = 0; i < points.Length; i++)
+            {
+                float taper = Mathf.Clamp01(Mathf.Min(i, points.Length - 1 - i) / 2f);
+                for (int j = 0; j < offset.Length; j++)
+                {
+                    var q = Unity(City.DeckPoint(street, i, direction * offset[j]));
+                    q.y = j == 0 ? q.y + City.RoadHeight :
+                        j == offset.Length - 1 ? City.Ground(q.x, q.z) - .045f :
+                        q.y + City.RoadHeight + taper * .075f;
+                    vertices[i * offset.Length + j] = q;
+                    if (i + 1 == points.Length || j + 1 == offset.Length) continue;
+                    int a = i * offset.Length + j, b = a + 1, c = a + offset.Length, d = c + 1;
+                    if (direction > 0) Quad(indices, b, a, d, c);
+                    else Quad(indices, a, b, c, d);
+                }
+            }
+            Surface("Beveled curb and sidewalk", vertices, indices, Concrete, true);
+        }
+
+        private void Guardrail(N3[] deck, float side)
+        {
+            // Keep both merge mouths clear. The outside edge can overlap the
+            // shared pavement at an oblique approach.
+            for (int i = 3; i < deck.Length - 4; i++)
+            {
+                Vector3 a = Unity(deck[i] + City.Right(deck, i) * side);
+                Vector3 b = Unity(deck[i + 1] + City.Right(deck, i + 1) * side);
+                var barrier = Box("Deck guardrail", (a + b) * .5f + Vector3.up * .48f,
+                    new Vector3(.32f, .73f, Vector3.Distance(a, b) + .08f), Concrete);
+                barrier.transform.rotation = Quaternion.LookRotation(b - a);
+            }
+        }
+
+        private void Support(Vector3 deck, float width, RoadNetwork network)
+        {
+            float ground = City.Ground(deck.x, deck.z);
+            float height = deck.y - ground;
+            if (height < 2.6f ||
+                !ClearOfRoads(network, new Vector3(deck.x, ground, deck.z), width * .73f, height - 3.25f))
+                return;
+            Box("Viaduct pier", new Vector3(deck.x, ground + height * .49f, deck.z),
+                new Vector3(width, height + .2f, width), Concrete);
+            Box("Pier cap", deck - Vector3.up * .65f, new Vector3(width * 2.3f, 1.25f, width * 1.6f), Concrete);
+        }
+
+        private void Pattern(Material material, int seed, float variation)
+        {
+            var texture = new Texture2D(16, 16, TextureFormat.RGBA32, true);
+            var pixels = new Color[256];
+            var random = new System.Random(seed);
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                float value = 1 - (float)random.NextDouble() * variation;
+                pixels[i] = new Color(value, value, value, 1);
+            }
+            texture.SetPixels(pixels);
+            texture.Apply(true, true);
+            textures.Add(texture);
+            material.mainTexture = texture;
         }
 
         private static void Quad(List<int> triangles, int a, int b, int c, int d)
@@ -183,6 +313,7 @@ namespace Commute.Gameplay
             obj.transform.SetParent(root, false);
             var mesh = new Mesh { name = label, vertices = vertices };
             meshes.Add(mesh);
+            mesh.uv = vertices.Select(p => new Vector2(p.x, p.z) * .4f).ToArray();
             mesh.SetTriangles(indices, 0);
             mesh.RecalculateNormals();
             obj.AddComponent<MeshFilter>().sharedMesh = mesh;
@@ -194,6 +325,10 @@ namespace Commute.Gameplay
         public void Dispose()
         {
             foreach (var mesh in meshes) Object.Destroy(mesh);
+            foreach (var texture in textures) Object.Destroy(texture);
+            Object.Destroy(signBlue);
+            Object.Destroy(white);
+            Object.Destroy(roof);
             foreach (var material in buildings) Object.Destroy(material);
             Object.Destroy(Road);
             Object.Destroy(Stripe);
@@ -202,6 +337,167 @@ namespace Commute.Gameplay
             Object.Destroy(Dark);
             Object.Destroy(green);
             Object.Destroy(red);
+        }
+
+        private void AddFrontage(City.Street street, City city, RoadNetwork network)
+        {
+            var points = street.Pavement;
+            bool arterial = street.Speed >= 17;
+            for (int i = 6; i < points.Length - 5; i += street.Elevated ? 15 : 7)
+            {
+                var loc = Unity(points[i]);
+                if (street.Elevated)
+                {
+                    Support(loc, street.Freeway ? 3.1f : 2.1f, network);
+                    continue;
+                }
+                var side = Unity(City.Right(points, i));
+                var forward = Unity(points[i + 1] - points[i]).normalized;
+                float offset = street.HalfPavement + 3.5f;
+                bool homeVerge = street.From == city.Home && i < 44;
+                var verge = loc + side * offset * (homeVerge ? -1 : 1);
+                verge.y = City.Ground(verge.x, verge.z);
+                if ((arterial || i % 2 == 0) && ClearOfRoads(network, verge, 1, 6.3f))
+                {
+                    Box("Streetlight", verge + Vector3.up * 3, new Vector3(.13f, 6, .13f), Dark);
+                    var light = Box("Streetlight head", verge + Vector3.up * 6 - side * .68f,
+                        new Vector3(1.5f, .18f, .28f), white);
+                    light.transform.rotation = Quaternion.LookRotation(forward);
+                }
+                bool employment = loc.x > 1080 && loc.z > -650 && loc.z < 430;
+                bool commercial = arterial && Mathf.Abs(loc.x) < 650;
+                for (int direction = -1; direction <= 1; direction += 2)
+                {
+                    float setback = homeVerge && direction > 0 ? 7 : 0;
+                    var place = loc + side * direction * (offset + (employment ? 14 : 9) + setback);
+                    place.y = City.Ground(place.x, place.z);
+                    if (!arterial && i % 3 == 0)
+                    {
+                        if (ClearOfRoads(network, place, 2.1f, 6)) Tree(place, 5.8f);
+                        continue;
+                    }
+                    float height = employment ? 15 + i % 18 :
+                        commercial ? 5 + (i + street.From) % 4 : 3.7f + (i + street.From) % 4 * .33f;
+                    bool district = employment || commercial;
+                    if (ClearOfRoads(network, place, district ? 10.1f : 7.2f, height + 2.2f))
+                        Building(place, -side * direction, height, district,
+                            buildings[(i + street.From) % buildings.Length]);
+                }
+            }
+            if (street.Elevated && !street.Freeway)
+            {
+                int setback = Mathf.Min(6, points.Length / 3);
+                bool fromHighway = city.Controls[street.From] == Control.Merge;
+                int entryIndex = fromHighway ? points.Length - 1 - setback : setback;
+                int exitIndex = fromHighway ? setback : points.Length - 1 - setback;
+                Vector3 entry = Unity(points[entryIndex]);
+                Vector3 exit = Unity(points[exitIndex]);
+                Vector3 forward = Unity(points[entryIndex + (fromHighway ? -1 : 1)] - points[entryIndex]).normalized;
+                Vector3 exitForward = Unity(points[exitIndex + (fromHighway ? 1 : -1)] - points[exitIndex]).normalized;
+                var side = Vector3.Cross(Vector3.up, forward);
+                var exitSide = Vector3.Cross(Vector3.up, exitForward);
+                Sign("I-5  ENTRANCE", entry + side * (street.HalfPavement + 3) + Vector3.up * 3.5f,
+                    forward, signBlue, 3.7f, network);
+                Sign("EXIT  /  CITY", exit + exitSide * (street.HalfPavement + 3) + Vector3.up * 3.5f,
+                    exitForward, signBlue, 3.5f, network);
+            }
+        }
+
+        private void Building(Vector3 at, Vector3 heading, float height, bool block, Material paint)
+        {
+            var rotation = Quaternion.LookRotation(new Vector3(heading.x, 0, heading.z));
+            var size = new Vector3(block ? 11 : 8, height, block ? 15 : 10);
+            var building = Box(block ? "Commercial frontage" : "House", at + Vector3.up * height * .49f, size, paint);
+            building.transform.rotation = rotation;
+            Vector3 front = rotation * Vector3.forward;
+            Vector3 side = rotation * Vector3.right;
+            for (float y = 2; y < height - .2f; y += block ? 3.15f : height)
+            {
+                var facade = Box("Window band", at + Vector3.up * y + front * (size.z * .5f + .06f),
+                    new Vector3(size.x * .76f, block ? 1.1f : .88f, .10f), Dark);
+                facade.transform.rotation = rotation;
+                Object.Destroy(facade.GetComponent<Collider>());
+            }
+            if (block)
+            {
+                var top = Box("Parapet", at + Vector3.up * (height + .20f),
+                    new Vector3(size.x + .7f, .45f, size.z + .85f), Concrete);
+                top.transform.rotation = rotation;
+            }
+            else
+            {
+                var porch = Box("Front porch", at + front * 5.4f + side * .9f + Vector3.up * .14f,
+                    new Vector3(2.2f, .25f, 1.4f), Concrete);
+                porch.transform.rotation = rotation;
+                var door = Box("Front door", at + front * 5.03f + side * .9f + Vector3.up * 1.1f,
+                    new Vector3(.96f, 2, .12f), roof);
+                door.transform.rotation = rotation;
+                Object.Destroy(door.GetComponent<Collider>());
+                var origin = at + Vector3.up * (height - .10f);
+                var vertices = new[] {
+                    origin + rotation * new Vector3(-4.35f, 0, -5.45f),
+                    origin + rotation * new Vector3(4.35f, 0, -5.45f),
+                    origin + rotation * new Vector3(0, 1.8f, -5.45f),
+                    origin + rotation * new Vector3(-4.35f, 0, 5.45f),
+                    origin + rotation * new Vector3(4.35f, 0, 5.45f),
+                    origin + rotation * new Vector3(0, 1.8f, 5.45f)
+                };
+                MakeMesh("Gable roof", vertices, new List<int> { 2, 1, 0, 3, 4, 5,
+                    0, 3, 2, 3, 5, 2, 2, 5, 1, 5, 4, 1 }, roof, false);
+            }
+        }
+
+        private void Sign(string label, Vector3 position, Vector3 forward, Material material, float width, RoadNetwork network)
+        {
+            var plate = Box(label, position, new Vector3(width, width < 1 ? .75f : 1.05f, .12f), material);
+            plate.transform.rotation = Quaternion.LookRotation(forward);
+            Object.Destroy(plate.GetComponent<Collider>());
+            var lettering = new GameObject(label + " lettering");
+            lettering.transform.SetParent(root, false);
+            lettering.transform.SetPositionAndRotation(position - forward * .08f, plate.transform.rotation);
+            var text = lettering.AddComponent<TextMesh>();
+            text.text = label;
+            text.alignment = TextAlignment.Center;
+            text.anchor = TextAnchor.MiddleCenter;
+            text.characterSize = Mathf.Min(.11f, width / Mathf.Max(5, label.Length) * .42f);
+            text.fontSize = 32;
+            text.color = Color.white;
+            if (width > 1)
+            {
+                var across = Vector3.Cross(Vector3.up, forward) * width * .34f;
+                bool supported = false;
+                foreach (var support in new[] { position - across, position + across })
+                    supported |= PlaceSignPost(network, support, position);
+                if (!supported)
+                {
+                    for (int i = 0; i < 24 && !supported; i++)
+                    {
+                        var shift = Quaternion.Euler(0, 45 * i, 0) * Vector3.forward * (6 + 4 * (i / 8));
+                        supported = PlaceSignPost(network, position + shift, position);
+                    }
+                }
+
+            }
+        }
+
+        private bool PlaceSignPost(RoadNetwork network, Vector3 support, Vector3 sign)
+        {
+            float ground = City.Ground(support.x, support.z);
+            float height = support.y - ground;
+            var basePoint = new Vector3(support.x, ground, support.z);
+            if (height < .4f || !ClearOfRoads(network, basePoint, .2f, height)) return false;
+            var post = Box("Wayfinding sign post", basePoint + Vector3.up * height * .49f,
+                new Vector3(.11f, height, .11f), Dark);
+            Object.Destroy(post.GetComponent<Collider>());
+            var span = sign - support;
+            if (span.sqrMagnitude > 2.5f)
+            {
+                var arm = Box("Wayfinding cantilever", support + span * .5f,
+                    new Vector3(.12f, .12f, span.magnitude), Dark);
+                arm.transform.rotation = Quaternion.LookRotation(span);
+                Object.Destroy(arm.GetComponent<Collider>());
+            }
+            return true;
         }
 
         private void Populate(City city, RoadNetwork network)
@@ -223,16 +519,62 @@ namespace Commute.Gameplay
                 if (nearest > 150 || nearest < 19) continue;
                 if (i % 3 == 0 || nearest > 76)
                 {
-                    if (i % 2 == 0) Tree(Unity(location), random.Next(4, 8));
+                    if (i % 2 == 0 && ClearOfRoads(network, Unity(location), 2.6f, 8))
+                        Tree(Unity(location), random.Next(4, 8));
                     continue;
                 }
                 bool office = x > 950 && z > -570 && z < 500;
                 float height = office ? random.Next(12, 32) : random.Next(4, 9);
+                if (!ClearOfRoads(network, Unity(location), 11, height + 1)) continue;
                 var house = Box(office ? "Office module" : "Low rise", Unity(location) +
                     Vector3.up * (height * .5f), new Vector3(random.Next(8, 16), height, random.Next(8, 14)),
                     buildings[random.Next(buildings.Length)]);
                 house.isStatic = true;
             }
+        }
+
+        private bool ClearOfRoads(RoadNetwork graph, Vector3 ground, float radius, float height)
+        {
+            var center = Numeric(ground);
+            graph.Nearby(center, radius + 22, frontageCandidates);
+            foreach (int id in frontageCandidates)
+            {
+                var lane = graph.Lanes[id];
+                lane.Project(center, out var closest);
+                // Include deck depth and a vehicle envelope above a road.
+                if (closest.Y - .8f > center.Y + height || closest.Y + 2.1f < center.Y) continue;
+                float dx = closest.X - center.X, dz = closest.Z - center.Z;
+                float clearance = radius + lane.Width * .5f + 1.4f;
+                if (dx * dx + dz * dz < clearance * clearance) return false;
+            }
+            for (int i = 0; i < graph.Nodes.Length; i++)
+            {
+                var junction = graph.Nodes[i];
+                float dx = junction.X - center.X, dz = junction.Z - center.Z;
+                if (dx * dx + dz * dz > (radius + 100) * (radius + 100)) continue;
+                var outline = junctionOutlines[i];
+                if (outline.Length < 3) continue;
+                float bottom = junction.Y, top = junction.Y;
+                foreach (var edge in outline)
+                {
+                    bottom = Mathf.Min(bottom, edge.Y);
+                    top = Mathf.Max(top, edge.Y);
+                }
+                if (bottom - .7f > center.Y + height || top + 2.1f < center.Y) continue;
+                bool inside = true;
+                for (int j = 0; j < outline.Length; j++)
+                {
+                    var a = outline[j]; var b = outline[(j + 1) % outline.Length];
+                    var pa = new Vector2(center.X - a.X, center.Z - a.Z);
+                    var span = new Vector2(b.X - a.X, b.Z - a.Z);
+                    if (span.sqrMagnitude < .001f) continue;
+                    if (span.x * pa.y - span.y * pa.x > 0) inside = false;
+                    float t = Mathf.Clamp01(Vector2.Dot(pa, span) / span.sqrMagnitude);
+                    if ((pa - span * t).sqrMagnitude < (radius + .9f) * (radius + .9f)) return false;
+                }
+                if (inside) return false;
+            }
+            return true;
         }
 
         private void Tree(Vector3 position, float size)

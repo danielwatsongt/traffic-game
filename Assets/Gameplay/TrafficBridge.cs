@@ -19,7 +19,7 @@ namespace Commute.Gameplay
         {
             public Rigidbody Body;
             public Driver Car;
-            public Vector3 Target, Velocity, Motion, AngularMotion;
+            public Vector3 Target, PreviousTarget, Velocity, Motion, AngularMotion;
             public Quaternion Rotation;
             public float ImpactTime, RecoveryTime, TargetTime;
             public bool Recovering;
@@ -44,7 +44,7 @@ namespace Commute.Gameplay
 
         public void Tick()
         {
-            traffic.BlockedJunctions.Clear();
+            traffic.PhysicalFootprints.Clear();
             obstacles.Clear();
             PlayerLane = AddFootprint(player.Body.position, player.Body.rotation, player.Body.linearVelocity);
             foreach (var view in views.Values)
@@ -58,7 +58,7 @@ namespace Commute.Gameplay
                 var road = traffic.Network.Lanes[lane];
                 float along = road.Project(CityGeometry.Numeric(body.position), out _);
                 road.At(along, out var forward);
-                Vector3 ideal = CityGeometry.Unity(road.At(along, out _)) + Vector3.up * .87f;
+                Vector3 ideal = CityGeometry.Unity(road.At(along, out _)) + Vector3.up * (City.RoadHeight + .54f);
                 if (Vector3.Distance(ideal, body.position) > 2.2f ||
                     Vector3.Dot(body.rotation * Vector3.forward, CityGeometry.Unity(forward)) < .55f ||
                     Vector3.Dot(body.rotation * Vector3.up, Vector3.up) < .85f) continue;
@@ -114,12 +114,8 @@ namespace Commute.Gameplay
                 float candidate = lateral + (1 - Vector3.Dot(rotation * Vector3.forward, forward)) * .8f;
                 if (candidate < score || candidate == score && id < best) { best = id; score = candidate; }
             }
-            for (int i = 0; i < network.Nodes.Length; i++)
-            {
-                Vector3 delta = position - CityGeometry.Unity(network.Nodes[i]);
-                if (Mathf.Abs(delta.y) < 2.1f && delta.sqrMagnitude < 12 * 12)
-                    traffic.BlockedJunctions.Add(i);
-            }
+            traffic.PhysicalFootprints.Add(new PhysicalFootprint(numeric,
+                CityGeometry.Numeric(rotation * Vector3.forward)));
             return best;
         }
 
@@ -129,7 +125,7 @@ namespace Commute.Gameplay
             foreach (var car in traffic.Drivers)
             {
                 traffic.Pose(car, out var location, out var heading);
-                Vector3 position = CityGeometry.Unity(location) + Vector3.up * .87f;
+                Vector3 position = CityGeometry.Unity(location) + Vector3.up * (City.RoadHeight + .54f);
                 float distance = Vector3.Distance(position, player.Body.position);
                 if (views.TryGetValue(car.Id, out var view) && car.Displaced)
                 {
@@ -148,6 +144,10 @@ namespace Commute.Gameplay
                     views.Add(car.Id, view);
                 }
                 seen.Add(car.Id);
+                if (Physics.Raycast(position + Vector3.up * 1.2f, Vector3.down, out var surface, 2.25f, 1 << 9) &&
+                    Mathf.Abs(surface.point.y + .54f - position.y) < .32f)
+                    position.y = surface.point.y + .54f;
+                view.PreviousTarget = view.Target;
                 view.Target = position;
                 view.TargetTime = time;
                 view.Rotation = rotation;
@@ -169,8 +169,27 @@ namespace Commute.Gameplay
         {
             if (!pool.TryPop(out var view))
             {
-                var obj = geometry.Box("Traffic vehicle", position, new Vector3(1.85f, 1.28f, 4.4f),
+                var obj = geometry.Box("Traffic vehicle", position, new Vector3(1.85f, 1.08f, Traffic.CarLength),
                     car.Id % 3 == 0 ? geometry.Concrete : car.Id % 2 == 0 ? geometry.Dark : geometry.Paint);
+                var roof = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                UnityEngine.Object.Destroy(roof.GetComponent<Collider>());
+                roof.name = "Cabin";
+                roof.transform.SetParent(obj.transform, false);
+                roof.transform.localPosition = new Vector3(0, .61f, -.075f);
+                roof.transform.localScale = new Vector3(.82f, .36f, .49f);
+                roof.GetComponent<Renderer>().sharedMaterial = geometry.Dark;
+                for (int i = 0; i < 4; i++)
+                {
+                    var tire = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                    tire.name = "Traffic tire";
+                    UnityEngine.Object.Destroy(tire.GetComponent<Collider>());
+                    tire.transform.SetParent(obj.transform, false);
+                    tire.transform.localPosition = new Vector3(i % 2 == 0 ? -.49f : .49f, -.33f,
+                        i < 2 ? .32f : -.32f);
+                    tire.transform.localRotation = Quaternion.Euler(0, 0, 90);
+                    tire.transform.localScale = new Vector3(.43f, .075f, .145f);
+                    tire.GetComponent<Renderer>().sharedMaterial = geometry.Dark;
+                }
                 var body = obj.AddComponent<Rigidbody>();
                 body.mass = 1350;
                 body.interpolation = RigidbodyInterpolation.Interpolate;
@@ -188,6 +207,7 @@ namespace Commute.Gameplay
             view.Body.position = position;
             view.Body.rotation = rotation;
             view.Body.gameObject.SetActive(true);
+            view.Target = view.PreviousTarget = position;
             view.Car = car;
             view.Recovering = false;
             view.Motion = Vector3.zero;
@@ -204,11 +224,10 @@ namespace Commute.Gameplay
                 var body = view.Body;
                 var separation = player.Body.position + Vector3.up * .45f - body.position;
                 var relative = player.Body.linearVelocity - view.Velocity;
-                float lookAhead = Mathf.Clamp(-Vector3.Dot(separation, relative) / Mathf.Max(1, relative.sqrMagnitude),
-                    0, .18f);
-                bool impact = Mathf.Abs(separation.y) < 1.55f &&
-                    (separation + relative * lookAhead).sqrMagnitude < 3.8f * 3.8f &&
-                    Vector3.Dot(separation, relative) < -1.7f && relative.sqrMagnitude > 16;
+                bool impact = Mathf.Abs(separation.y) < 1.3f && separation.sqrMagnitude < 120 &&
+                    Vector3.Dot(separation, relative) < -.75f && relative.sqrMagnitude > 3 &&
+                    (ForecastContact(separation + relative * .09f, player.Body.rotation, body.rotation) ||
+                     ForecastContact(separation + relative * .17f, player.Body.rotation, body.rotation));
                 if (impact)
                 {
                     EnterPhysics(view);
@@ -217,8 +236,8 @@ namespace Commute.Gameplay
                 float dt = Time.fixedDeltaTime;
                 float blend = view.Recovering ? Mathf.SmoothStep(0, 1, (time - view.RecoveryTime) / .85f) : 1;
                 float maxSpeed = Mathf.Max(4, view.Velocity.magnitude + 2.3f);
-                Vector3 predicted = view.Target + view.Velocity * Mathf.Clamp(time - view.TargetTime, 0, Traffic.Dt);
-                Vector3 tracked = Vector3.MoveTowards(body.position, predicted, maxSpeed * dt);
+                Vector3 target = Vector3.Lerp(view.PreviousTarget, view.Target, Mathf.Clamp01((time - view.TargetTime) / Traffic.Dt));
+                Vector3 tracked = Vector3.MoveTowards(body.position, target, maxSpeed * dt);
                 Vector3 next = Vector3.Lerp(body.position + view.Motion * dt, tracked, blend);
                 Quaternion trackedRotation = Quaternion.RotateTowards(body.rotation, view.Rotation,
                     dt * (view.Recovering ? 50 : 170));
@@ -236,6 +255,25 @@ namespace Commute.Gameplay
                     Quaternion.Angle(body.rotation, view.Rotation) < 4) view.Recovering = false;
             }
         }
+        private static bool ForecastContact(Vector3 delta, Quaternion playerHeading, Quaternion npcHeading)
+        {
+            var playerForward = Vector3.ProjectOnPlane(playerHeading * Vector3.forward, Vector3.up).normalized;
+            var npcForward = Vector3.ProjectOnPlane(npcHeading * Vector3.forward, Vector3.up).normalized;
+            var playerRight = Vector3.Cross(Vector3.up, playerForward);
+            var npcRight = Vector3.Cross(Vector3.up, npcForward);
+            return AxisOverlaps(playerForward) && AxisOverlaps(playerRight) &&
+                AxisOverlaps(npcForward) && AxisOverlaps(npcRight);
+
+            bool AxisOverlaps(Vector3 axis)
+            {
+                float extent = Mathf.Abs(Vector3.Dot(axis, playerForward)) * 2.05f +
+                    Mathf.Abs(Vector3.Dot(axis, playerRight)) * .94f +
+                    Mathf.Abs(Vector3.Dot(axis, npcForward)) * 2.24f +
+                    Mathf.Abs(Vector3.Dot(axis, npcRight)) * .96f;
+                return Mathf.Abs(Vector3.Dot(axis, delta)) <= extent;
+            }
+        }
+
         private void EnterPhysics(View view)
         {
             var body = view.Body;

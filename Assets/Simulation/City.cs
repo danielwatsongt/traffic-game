@@ -13,7 +13,10 @@ namespace Commute.Simulation
             public int From, To, Lanes;
             public float Width, Speed, Bend;
             public bool Freeway, OneWay;
-            public Vector3[] Center;
+            public Vector3[] Center, Pavement;
+            public float[] CrossGrade;
+            public float HalfPavement => Width * Lanes * (OneWay ? .5f : 1) + 1.15f;
+            public bool Elevated;
         }
 
         public readonly List<Vector3> Nodes = new();
@@ -21,6 +24,21 @@ namespace Commute.Simulation
         public readonly List<Street> Streets = new();
         public int Home, Work;
         public const float HalfSize = 2000;
+        public const float RoadHeight = .10f;
+        public Vector3[][] JunctionEdges { get; private set; }
+
+        public static Vector3 Right(Vector3[] points, int i)
+        {
+            Vector3 tangent = points[Math.Min(i + 1, points.Length - 1)] - points[Math.Max(i - 1, 0)];
+            return Vector3.Normalize(new Vector3(tangent.Z, 0, -tangent.X));
+        }
+
+        public static Vector3 DeckPoint(Street road, int i, float offset)
+        {
+            var p = road.Pavement[i] + Right(road.Pavement, i) * offset;
+            p.Y += road.CrossGrade[i] * offset;
+            return p;
+        }
 
         public int Junction(float x, float z, Control control, float elevation = 0)
         {
@@ -44,29 +62,98 @@ namespace Commute.Simulation
         public RoadNetwork Bake()
         {
             var lanes = new List<Lane>();
-            float[] trims = Enumerable.Repeat(6f, Nodes.Count).ToArray();
+            var approaches = Nodes.Select(_ => new List<(Street road, Vector3 direction)>()).ToArray();
             foreach (var road in Streets)
             {
-                float radius = road.Width * road.Lanes + (road.Freeway ? 3 : 2);
-                trims[road.From] = Math.Max(trims[road.From], radius);
-                trims[road.To] = Math.Max(trims[road.To], radius);
+                var delta = Nodes[road.To] - Nodes[road.From];
+                var lateral = Vector3.Normalize(new Vector3(delta.Z, 0, -delta.X));
+                var bend = lateral * (MathF.PI * road.Bend);
+                delta.Y = 0;
+                bool uphillRamp = Controls[road.From] != Control.Merge && Controls[road.To] == Control.Merge;
+                approaches[road.From].Add((road, Vector3.Normalize(uphillRamp ? delta : delta + bend)));
+                approaches[road.To].Add((road, Vector3.Normalize(-delta + bend)));
+            }
+            var trims = new float[Nodes.Count];
+            for (int node = 0; node < Nodes.Count; node++)
+            {
+                var mouths = approaches[node];
+                trims[node] = mouths.Count == 0 ? 0 : mouths.Max(item => item.road.HalfPavement + 3);
+                for (int i = 0; i < mouths.Count; i++)
+                for (int j = i + 1; j < mouths.Count; j++)
+                {
+                    float angle = MathF.Acos(Math.Clamp(Vector3.Dot(mouths[i].direction, mouths[j].direction), -1, 1));
+                    if (angle > MathF.PI * .55f) continue;
+                    float required = (mouths[i].road.HalfPavement + mouths[j].road.HalfPavement + 2) /
+                        (2 * MathF.Tan(Math.Max(.12f, angle * .5f)));
+                    trims[node] = Math.Max(trims[node], Math.Min(required, 78));
+                }
+            }
+            var edges = Nodes.Select(_ => new List<Vector3>()).ToArray();
+            var grades = Nodes.Select(node => new Vector3(
+                (Ground(node.X + 1, node.Z) - Ground(node.X - 1, node.Z)) * .5f, 0,
+                (Ground(node.X, node.Z + 1) - Ground(node.X, node.Z - 1)) * .5f)).ToArray();
+            var junctions = Nodes.ToArray();
+            for (int node = 0; node < junctions.Length; node++)
+            {
+                var center = junctions[node];
+                float lift = 0;
+                for (int angle = 0; angle < 12; angle++)
+                {
+                    float bearing = angle * MathF.PI / 6;
+                    var sample = new Vector3(MathF.Cos(bearing), 0, MathF.Sin(bearing)) * trims[node];
+                    lift = Math.Max(lift, Ground(center.X + sample.X, center.Z + sample.Z) -
+                        (center.Y + Vector3.Dot(grades[node], sample)));
+                }
+                junctions[node].Y += Math.Min(.8f, lift);
             }
             for (int roadId = 0; roadId < Streets.Count; roadId++)
             {
                 var road = Streets[roadId];
                 Vector3 a = Nodes[road.From], b = Nodes[road.To], difference = b - a;
                 var normal = Vector3.Normalize(new Vector3(difference.Z, 0, -difference.X));
-                int segments = Math.Clamp((int)(difference.Length() / 12), 8, 350);
+                int segments = Math.Clamp((int)(difference.Length() / 5), 8, 350);
                 var center = new Vector3[segments + 1];
+                bool uphillRamp = Controls[road.From] != Control.Merge && Controls[road.To] == Control.Merge;
                 for (int i = 0; i <= segments; i++)
                 {
                     float t = (float)i / segments;
-                    var point = Vector3.Lerp(a, b, t) + normal * (road.Bend * MathF.Sin(MathF.PI * t));
+                    float curve = uphillRamp ? MathF.PI * t * t * (1 - t) : MathF.Sin(MathF.PI * t);
+                    var point = Vector3.Lerp(a, b, t) + normal * (road.Bend * curve);
                     point.Y = Ground(point.X, point.Z) + (a.Y - Ground(a.X, a.Z)) * (1 - t)
                         + (b.Y - Ground(b.X, b.Z)) * t;
                     center[i] = point;
                 }
                 road.Center = center;
+                road.Elevated = Controls[road.From] == Control.Merge || Controls[road.To] == Control.Merge;
+                var firstPoint = Trim(center, trims[road.From], false, out int first);
+                var lastPoint = Trim(center, trims[road.To], true, out int last);
+                var deck = new List<Vector3> { firstPoint };
+                for (int i = first; i <= last; i++)
+                    if (Vector3.DistanceSquared(deck[deck.Count - 1], center[i]) > .0001f &&
+                        Vector3.DistanceSquared(center[i], lastPoint) > .0001f)
+                        deck.Add(center[i]);
+                deck.Add(lastPoint);
+                road.Pavement = deck.ToArray();
+                road.CrossGrade = new float[deck.Count];
+                for (int i = 0; i < deck.Count; i++)
+                {
+                    Vector3 p = road.Pavement[i];
+                    Vector3 right = Right(road.Pavement, i);
+                    float start = Fade(Vector3.Distance(p, firstPoint));
+                    float finish = Fade(Vector3.Distance(p, lastPoint));
+                    float startPlane = junctions[road.From].Y + Vector3.Dot(grades[road.From], p - junctions[road.From]);
+                    float finishPlane = junctions[road.To].Y + Vector3.Dot(grades[road.To], p - junctions[road.To]);
+                    p.Y += (startPlane - p.Y) * start + (finishPlane - p.Y) * finish;
+                    road.Pavement[i] = p;
+                    road.CrossGrade[i] = Vector3.Dot(grades[road.From] * start + grades[road.To] * finish, right);
+                }
+                int finishIndex = road.Pavement.Length - 1;
+                edges[road.From].Add(DeckPoint(road, 0, -road.HalfPavement));
+                edges[road.From].Add(DeckPoint(road, 0, road.HalfPavement));
+                edges[road.To].Add(DeckPoint(road, finishIndex, -road.HalfPavement));
+                edges[road.To].Add(DeckPoint(road, finishIndex, road.HalfPavement));
+                center = road.Pavement;
+                segments = center.Length - 1;
 
                 for (int direction = 1; direction >= (road.OneWay ? 1 : -1); direction -= 2)
                 {
@@ -77,25 +164,60 @@ namespace Commute.Simulation
                         for (int i = 0; i < points.Length; i++)
                         {
                             int source = direction > 0 ? i : points.Length - 1 - i;
-                            var tangent = center[Math.Min(source + 1, segments)] - center[Math.Max(source - 1, 0)];
-                            var lateral = Vector3.Normalize(new Vector3(tangent.Z, 0, -tangent.X));
                             float offset = road.OneWay ? lane - (road.Lanes - 1) * .5f : lane + .5f;
-                            points[i] = center[source] + lateral * (direction * road.Width * offset);
+                            points[i] = DeckPoint(road, source, direction * road.Width * offset);
                         }
                         int from = direction > 0 ? road.From : road.To;
                         int to = direction > 0 ? road.To : road.From;
-                        points[0] = Trim(points, trims[from], false, out int first);
-                        points[points.Length - 1] = Trim(points, trims[to], true, out int last);
-                        var interior = new List<Vector3> { points[0] };
-                        for (int i = first; i <= last; i++) interior.Add(points[i]);
-                        interior.Add(points[points.Length - 1]);
                         lanes.Add(new Lane(lanes.Count, from, to, roadId,
                             lane > 0 ? startId + lane - 1 : -1, lane,
-                            interior.ToArray(), road.Width, road.Speed, road.Freeway));
+                            points, road.Width, road.Speed, road.Freeway));
                     }
                 }
             }
-            return new RoadNetwork(Nodes.ToArray(), lanes.ToArray(), Controls.ToArray(), Home, Work);
+            JunctionEdges = edges.Select((edge, index) =>
+            {
+                if (edge.Count == 2)
+                {
+                    var node = junctions[index];
+                    var lateral = (edge[1] - edge[0]) * .85f;
+                    var approach = Vector3.Normalize((edge[0] + edge[1]) * .5f - node);
+                    edge.Add(node - approach * 4 + lateral);
+                    edge.Add(node - approach * 4 - lateral);
+                }
+                var origin = junctions[index];
+                return ConvexOutline(edge, origin);
+            }).ToArray();
+            return new RoadNetwork(junctions, lanes.ToArray(), Controls.ToArray(), Home, Work, JunctionEdges);
+        }
+
+        private static float Fade(float distance)
+        {
+            float value = Math.Clamp(1 - distance / 35, 0, 1);
+            return value * value * (3 - 2 * value);
+        }
+
+        private static Vector3[] ConvexOutline(List<Vector3> points, Vector3 origin)
+        {
+            if (points.Count < 3) return points.ToArray();
+            var sorted = points.OrderBy(p => p.X).ThenBy(p => p.Z).ToArray();
+            var chain = new List<Vector3>();
+            void Push(Vector3 point, int minimum)
+            {
+                while (chain.Count >= minimum + 2)
+                {
+                    var a = chain[chain.Count - 1] - chain[chain.Count - 2];
+                    var b = point - chain[chain.Count - 1];
+                    if (a.X * b.Z - a.Z * b.X > .00001f) break;
+                    chain.RemoveAt(chain.Count - 1);
+                }
+                chain.Add(point);
+            }
+            foreach (var point in sorted) Push(point, 0);
+            int boundary = chain.Count - 1;
+            for (int i = sorted.Length - 2; i >= 0; i--) Push(sorted[i], boundary);
+            chain.RemoveAt(chain.Count - 1);
+            return chain.OrderBy(p => MathF.Atan2(p.X - origin.X, p.Z - origin.Z)).ToArray();
         }
 
         private static Vector3 Trim(Vector3[] points, float distance, bool reverse, out int boundary)
@@ -154,9 +276,16 @@ namespace Commute.Simulation
                 city.Road(highway[i - 1], highway[i], 32, 3, MathF.Sin(i * .7f) * 140, true);
             city.Road(nodes[0, 3], highway[0], 21, bend: 50);
             city.Road(nodes[1, 3], highway[1], 21, bend: 45);
-            city.Road(nodes[4, 4], highway[3], 21, bend: 45);
+            city.Road(nodes[4, 4], highway[3], 21, bend: -155);
             city.Road(nodes[5, 3], highway[4], 21, bend: -60);
-            city.Road(nodes[6, 3], highway[5], 21, bend: -60);
+            int eastExit = city.Junction(1940, -190, Control.Yield);
+            city.Road(eastExit, highway[5], 21, bend: 38);
+            city.Road(nodes[6, 2], eastExit, 14, bend: 10);
+            var civic = city.Nodes[nodes[3, 2]];
+            int northCourt = city.Junction(civic.X + 12, civic.Z + 95, Control.Stop);
+            int southCourt = city.Junction(civic.X - 13, civic.Z - 115, Control.Stop);
+            city.Road(nodes[3, 2], northCourt, 10);
+            city.Road(nodes[3, 2], southCourt, 10);
             city.Home = nodes[0, 2];
             city.Work = nodes[6, 2];
             return city;

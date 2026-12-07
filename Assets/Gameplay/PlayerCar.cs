@@ -1,6 +1,7 @@
 
 using System;
 using System.IO;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -10,7 +11,7 @@ namespace Commute.Gameplay
     public sealed class Handling
     {
         public float Steering = 32, FastSteering = 10, Torque = 1250, Brake = 2800;
-        public float Grip = 1.1f, Spring = 34000, Damper = 4800, Travel = .24f;
+        public float Grip = 1.1f, Spring = 34000, Damper = 4800, Travel = .30f;
         public float ChaseDistance = 6.5f, ChaseHeight = 2.7f, CameraResponse = 7, FieldOfView = 67;
     }
 
@@ -22,6 +23,7 @@ namespace Commute.Gameplay
         public bool Tuning { get; private set; }
         public float Speed => Body.linearVelocity.magnitude;
         public bool Scripted { get; set; }
+        public int TiresOnGrass { get; private set; }
         public void DriveForSmokeTest(float drive, float stopping, float steering)
         {
             direction = 1;
@@ -49,14 +51,16 @@ namespace Commute.Gameplay
         {
             Body = gameObject.AddComponent<Rigidbody>();
             Body.mass = 1320;
-            Body.centerOfMass = new Vector3(0, .02f, -.13f);
+            Body.centerOfMass = new Vector3(0, -.16f, -.12f);
+            Body.solverIterations = 12;
+            Body.solverVelocityIterations = 5;
             Body.interpolation = RigidbodyInterpolation.Interpolate;
             Body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
 
             var chassis = gameObject.AddComponent<BoxCollider>();
-            chassis.center = new Vector3(0, .38f, 0);
-            chassis.size = new Vector3(1.8f, .58f, 4.15f);
-            Visual("Body", new Vector3(0, .38f, 0), chassis.size, paint);
+            chassis.center = new Vector3(0, .48f, 0);
+            chassis.size = new Vector3(1.78f, .54f, 4.0f);
+            Visual("Body", new Vector3(0, .44f, 0), chassis.size, paint);
             Visual("Cabin", new Vector3(0, .90f, -.22f), new Vector3(1.52f, .55f, 2.05f), dark);
 
             for (int i = 0; i < 4; i++)
@@ -67,7 +71,7 @@ namespace Commute.Gameplay
                 holder.transform.SetParent(transform, false);
                 holder.transform.localPosition = new Vector3(x, .24f, z);
                 var wheel = holder.AddComponent<WheelCollider>();
-                wheel.radius = .34f;
+                wheel.radius = .36f;
                 wheel.mass = 24;
                 wheel.wheelDampingRate = .45f;
                 wheel.forceAppPointDistance = .12f;
@@ -80,7 +84,7 @@ namespace Commute.Gameplay
                 Destroy(visual.GetComponent<Collider>());
                 visual.transform.SetParent(pivot, false);
                 visual.transform.localRotation = Quaternion.Euler(0, 0, 90);
-                visual.transform.localScale = new Vector3(.68f, .13f, .68f);
+                visual.transform.localScale = new Vector3(.72f, .135f, .72f);
                 visual.GetComponent<Renderer>().sharedMaterial = dark;
                 meshes[i] = pivot;
             }
@@ -156,20 +160,23 @@ namespace Commute.Gameplay
             tire.volume = Mathf.Clamp01(Speed / 16) * (handbrake ? .40f : brake * .20f);
         }
 
-        private void FixedUpdate()
+        public void PhysicsStep()
         {
             Body.linearDamping = .075f;
             float angle = Mathf.Lerp(Settings.Steering, Settings.FastSteering, Mathf.Clamp01(Speed / 28));
+            TiresOnGrass = 0;
             for (int i = 0; i < wheels.Length; i++)
             {
                 var wheel = wheels[i];
                 bool front = i < 2;
                 wheel.steerAngle = front ? angle * steer : 0;
-                wheel.motorTorque = front ? direction * Settings.Torque * throttle /
-                    (1 + Mathf.Pow(Speed / 25, 3)) : 0;
+                wheel.motorTorque = (front ? .74f : .37f) * direction * Settings.Torque * throttle /
+                    (1 + Mathf.Pow(Speed / 27, 3));
                 wheel.brakeTorque = Settings.Brake * (brake + (throttle < .01f && Speed < .45f ? .12f : 0)
                     + (!front && handbrake ? 1.4f : 0));
-                float surface = wheel.GetGroundHit(out var hit) && hit.collider.gameObject.layer == 8 ? .61f : 1;
+                bool grass = wheel.GetGroundHit(out var hit) && hit.collider.gameObject.layer == 8;
+                if (grass) TiresOnGrass++;
+                float surface = grass ? .68f : 1;
                 var longitudinal = wheel.forwardFriction;
                 longitudinal.stiffness = Settings.Grip * surface;
                 wheel.forwardFriction = longitudinal;
@@ -177,6 +184,63 @@ namespace Commute.Gameplay
                 lateral.stiffness = Settings.Grip * surface * (!front && handbrake ? .48f : 1);
                 wheel.sidewaysFriction = lateral;
             }
+            AntiRoll(wheels[0], wheels[1]);
+            AntiRoll(wheels[2], wheels[3]);
+        }
+
+        private void AntiRoll(WheelCollider left, WheelCollider right)
+        {
+            bool leftGrounded = left.GetGroundHit(out var leftHit);
+            bool rightGrounded = right.GetGroundHit(out var rightHit);
+            float leftTravel = leftGrounded ? Travel(left, leftHit.point) : 1;
+            float rightTravel = rightGrounded ? Travel(right, rightHit.point) : 1;
+            float force = Mathf.Clamp((leftTravel - rightTravel) * 4400, -3400, 3400);
+            if (leftGrounded) Body.AddForceAtPosition(-left.transform.up * force, left.transform.position);
+            if (rightGrounded) Body.AddForceAtPosition(right.transform.up * force, right.transform.position);
+        }
+
+        private static float Travel(WheelCollider wheel, Vector3 point) =>
+            Mathf.Clamp01((-wheel.transform.InverseTransformPoint(point).y - wheel.radius) /
+                Mathf.Max(.01f, wheel.suspensionDistance));
+
+        public void SetCameraForValidation(bool cockpit) => Cockpit = cockpit;
+
+        public bool RecoverToGround()
+        {
+            var position = Body.position;
+            var forward = Vector3.ProjectOnPlane(transform.forward, Vector3.up);
+            if (forward.sqrMagnitude < .1f) forward = Vector3.forward;
+            var rotation = Quaternion.LookRotation(forward.normalized);
+            int surfaces = (1 << 8) | (1 << 9);
+            foreach (float radius in new[] { 0, 3, 6, 10, 16 })
+            for (int i = 0; i < (radius == 0 ? 1 : 12); i++)
+            {
+                var offset = Quaternion.Euler(0, i * 30, 0) * Vector3.forward * radius;
+                var ray = position + offset + Vector3.up * 1.8f;
+                if (!Physics.Raycast(ray, Vector3.down, out var ground, 8, surfaces) || ground.normal.y < .85f)
+                    continue;
+                var candidate = ground.point + Vector3.up * .53f;
+                if (Physics.OverlapBox(candidate + Vector3.up * .41f, new Vector3(1.05f, .60f, 2.2f),
+                    rotation, ~surfaces, QueryTriggerInteraction.Ignore).Any(c => c.attachedRigidbody != Body))
+                    continue;
+                if (!HasWheelSupport(candidate, rotation, ground.point.y, surfaces)) continue;
+                Body.position = candidate;
+                Body.rotation = rotation;
+                Body.linearVelocity = Body.angularVelocity = Vector3.zero;
+                return true;
+            }
+            return false;
+        }
+
+        private static bool HasWheelSupport(Vector3 center, Quaternion rotation, float height, int surfaces)
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                var sample = center + rotation * new Vector3(i % 2 == 0 ? -.8f : .8f, .2f, i < 2 ? 1.3f : -1.3f);
+                if (!Physics.Raycast(sample, Vector3.down, out var hit, 1.25f, surfaces) ||
+                    Mathf.Abs(hit.point.y - height) > .32f) return false;
+            }
+            return true;
         }
 
         private void LateUpdate()

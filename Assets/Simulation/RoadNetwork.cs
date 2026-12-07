@@ -65,8 +65,13 @@ namespace Commute.Simulation
         public readonly int[][] Outgoing, Incoming;
         public readonly int Home, Work;
         private readonly float secondsPerMeter;
+        private readonly Dictionary<(int, int), Lane> movements = new();
+        private readonly Dictionary<(int, int, int, int), bool> conflicts = new();
 
-        public RoadNetwork(Vector3[] nodes, Lane[] lanes, Control[] controls, int home, int work)
+        // Sampled, arc-length parameterized movement between two actual lane mouths.
+        public Lane Movement(int incoming, int outgoing) => movements[(incoming, outgoing)];
+
+        public RoadNetwork(Vector3[] nodes, Lane[] lanes, Control[] controls, int home, int work, Vector3[][] edges = null)
         {
             Nodes = nodes; Lanes = lanes; Controls = controls; Home = home; Work = work;
             var outgoing = Enumerable.Range(0, nodes.Length).Select(_ => new List<int>()).ToArray();
@@ -93,8 +98,84 @@ namespace Commute.Simulation
             var incoming = Enumerable.Range(0, nodes.Length).Select(_ => new List<int>()).ToArray();
             foreach (var lane in lanes) incoming[lane.To].Add(lane.Id);
             Incoming = incoming.Select(group => group.ToArray()).ToArray();
+            foreach (var lane in lanes)
+            foreach (int next in Outgoing[lane.To])
+            {
+                var target = lanes[next];
+                var start = lane.At(lane.Length, out var startHeading);
+                var end = target.At(0, out var endHeading);
+                float span = Vector3.Distance(start, end);
+                float handle = Math.Clamp(span * .43f, 2, 45);
+                var outline = edges?[lane.To];
+                var a = start + startHeading * handle;
+                var b = end - endHeading * handle;
+                while (outline != null && handle > .15f &&
+                    (!SurfaceHeight(a, nodes[lane.To], outline, out _) || !SurfaceHeight(b, nodes[lane.To], outline, out _)))
+                {
+                    handle *= .68f;
+                    a = start + startHeading * handle;
+                    b = end - endHeading * handle;
+                }
+                var points = new Vector3[Math.Clamp((int)(span * 2), 16, 140)];
+                for (int i = 0; i < points.Length; i++)
+                {
+                    float t = (1 - MathF.Cos(MathF.PI * i / (points.Length - 1))) * .5f, u = 1 - t;
+                    points[i] = start * (u * u * u) + a * (3 * u * u * t)
+                        + b * (3 * u * t * t) + end * (t * t * t);
+                    if (outline != null && i > 0 && i < points.Length - 1 &&
+                        SurfaceHeight(points[i], nodes[lane.To], outline, out float y))
+                    {
+                        // Blend into the deck just inside the mouth. The first and last samples
+                        // retain the approach slope, so pitch does not kink at the seam.
+                        float blend = Math.Clamp(Math.Min(t, 1 - t) * 9, 0, 1);
+                        blend = blend * blend * (3 - 2 * blend);
+                        points[i].Y += (y - points[i].Y) * blend;
+                    }
+                }
+                movements[(lane.Id, next)] = new Lane(-1, lane.To, lane.To, lane.Road, -1, 0,
+                    points, lane.Width, lane.Speed, lane.Freeway && target.Freeway);
+            }
             secondsPerMeter = lanes.Min(lane => lane.Length / lane.Speed /
                 Vector3.Distance(Nodes[lane.From], Nodes[lane.To]));
+        }
+
+        private static bool SurfaceHeight(Vector3 position, Vector3 center, Vector3[] outline, out float y)
+        {
+            var p = position - center;
+            for (int i = 0; i < outline.Length; i++)
+            {
+                var a = outline[i] - center;
+                var b = outline[(i + 1) % outline.Length] - center;
+                float det = a.X * b.Z - a.Z * b.X;
+                if (Math.Abs(det) < .00001f) continue;
+                float u = (p.X * b.Z - p.Z * b.X) / det;
+                float v = (a.X * p.Z - a.Z * p.X) / det;
+                if (u < -.0001f || v < -.0001f || u + v > 1.0001f) continue;
+                y = center.Y + u * a.Y + v * b.Y;
+                return true;
+            }
+            y = position.Y;
+            return false;
+        }
+
+        public bool MovementsConflict(int incoming, int outgoing, int otherIncoming, int otherOutgoing)
+        {
+            if (incoming == otherIncoming || outgoing == otherOutgoing) return true;
+            var key = incoming < otherIncoming ? (incoming, outgoing, otherIncoming, otherOutgoing) :
+                (otherIncoming, otherOutgoing, incoming, outgoing);
+            if (conflicts.TryGetValue(key, out bool cached)) return cached;
+            var one = Movement(incoming, outgoing);
+            var two = Movement(otherIncoming, otherOutgoing);
+            foreach (var a in one.Points)
+            foreach (var b in two.Points)
+            {
+                float x = a.X - b.X, z = a.Z - b.Z;
+                if (x * x + z * z >= 3.05f * 3.05f) continue;
+                conflicts[key] = true;
+                return true;
+            }
+            conflicts[key] = false;
+            return false;
         }
 
         private static int Cell(float value) => (int)Math.Floor(value / TileSize);

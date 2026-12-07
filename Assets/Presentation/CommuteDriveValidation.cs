@@ -1,0 +1,365 @@
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Commute.Gameplay;
+using Commute.Simulation;
+using UnityEngine;
+
+namespace Commute.Presentation
+{
+    // Opt-in standalone validation. Every maneuver is produced by steering, braking and throttle.
+    internal sealed class CommuteDriveValidation
+    {
+        private readonly RoadNetwork graph;
+        private readonly Traffic traffic;
+        private readonly PlayerCar car;
+        private readonly CommuteRun run;
+        private readonly int choice;
+        private readonly string captures;
+        private readonly Action<string> renderCapture;
+        private readonly List<Station> path = new();
+        private readonly HashSet<string> photographed = new();
+        private readonly RaycastHit[] obstacles = new RaycastHit[24];
+        private int at, screenshotDelay, sequence;
+        private Vector3 previous;
+        private float meters, stalled, elapsed, maxDeviation, grassSeconds;
+        private float nextLog = 35;
+        private bool cameraToggle, mapToggle, recoveryChecked;
+        private int initialMovements;
+        private float nextSequence;
+        private readonly bool curbExercise;
+        private bool secondLap, finished;
+        private float curbOffset;
+        private float completedAt;
+        private int exitCode;
+        private readonly int requestedRate;
+        private readonly bool manual;
+        private int physicsSteps;
+        private readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+        public bool Finished => finished;
+
+        private readonly struct Station
+        {
+            public readonly Vector3 Position;
+            public readonly float Distance, Speed;
+            public readonly Lane Lane;
+            public readonly bool Crossing;
+            public Station(Vector3 position, float distance, Lane lane, bool crossing, float speed)
+            {
+                Position = position; Distance = distance; Lane = lane; Crossing = crossing; Speed = speed;
+            }
+        }
+
+        public CommuteDriveValidation(RoadNetwork graph, Traffic traffic, PlayerCar car, CommuteRun run,
+            int choice, string captures, bool curbExercise, Action<string> renderCapture, int requestedRate, bool manual)
+        {
+            this.graph = graph; this.traffic = traffic; this.car = car; this.run = run;
+            this.choice = choice; this.captures = captures; this.curbExercise = curbExercise;
+            this.renderCapture = renderCapture;
+            this.requestedRate = requestedRate; this.manual = manual;
+            if (!string.IsNullOrEmpty(captures)) Directory.CreateDirectory(captures);
+            previous = car.Body.position;
+            car.Scripted = true;
+            initialMovements = traffic.CompletedMovements;
+        }
+
+        private void Add(Vector3 point, Lane lane, bool crossing, float target)
+        {
+            float step = path.Count == 0 ? 0 : Vector3.Distance(point, path[path.Count - 1].Position);
+            if (path.Count > 0 && step < .025f) return;
+            float distance = step + (path.Count == 0 ? 0 : path[path.Count - 1].Distance);
+            path.Add(new Station(point, distance, lane, crossing, target));
+        }
+
+        private void Build(Navigation gps)
+        {
+            int incoming = gps.MatchedLane;
+            var first = graph.Lanes[incoming];
+            var position = CityGeometry.Numeric(car.Body.position);
+            float along = first.Project(position, out _);
+            if (!curbExercise)
+                Add(CityGeometry.Unity(first.At(along, out _)), first, false, first.Speed);
+            else
+            {
+                int parallel = 0;
+                foreach (int id in graph.Outgoing[first.From])
+                    if (graph.Lanes[id].Road == first.Road) parallel++;
+                curbOffset = (parallel - first.Side - .5f) * first.Width + 1.15f + 2.45f + 1.4f;
+                int transition = 12;
+                for (int candidate = 12; candidate <= 96; candidate += 6)
+                {
+                    bool clear = true;
+                    for (int measure = candidate; measure <= candidate + 62 && clear; measure += 2)
+                    {
+                        var sample = CurbPoint(first, along, measure, candidate);
+                        clear = !Physics.CheckSphere(sample + Vector3.up * .6f, 1.12f,
+                            ~((1 << 8) | (1 << 9)), QueryTriggerInteraction.Ignore);
+                    }
+                    if (!clear) continue;
+                    transition = candidate;
+                    break;
+                }
+                for (int distance = 0; distance <= 194; distance += 2)
+                    Add(CurbPoint(first, along, distance, transition), first, false, 6.5f);
+                return;
+            }
+            foreach (var point in first.Points)
+            {
+                if (first.Project(point, out _) > along + .15f)
+                    Add(CityGeometry.Unity(point), first, false, first.Speed);
+            }
+            foreach (int id in gps.Routes[choice])
+            {
+                var lane = graph.Lanes[id];
+                var movement = graph.Movement(incoming, id);
+                var prior = graph.Lanes[incoming];
+                foreach (var point in movement.Points)
+                    Add(CityGeometry.Unity(point), prior, true,
+                        movement.Freeway ? 18 : graph.Controls[prior.To] == Control.Merge ? 8 : 9);
+                foreach (var point in lane.Points)
+                    Add(CityGeometry.Unity(point), lane, false, lane.Speed);
+                incoming = id;
+            }
+            Add(CityGeometry.Unity(graph.Nodes[graph.Work]), graph.Lanes[incoming], true, 4);
+            Debug.Log($"DRIVE start route={choice} target={traffic.Target} routeMeters={path[path.Count - 1].Distance:F0} " +
+                $"roads={string.Join(",", gps.Routes[choice])}");
+        }
+
+        private Vector3 CurbPoint(Lane lane, float along, float travel, int transition)
+        {
+            var position = CityGeometry.Unity(lane.At(along + travel, out var heading));
+            float t = Mathf.Clamp01(Mathf.Min(travel - transition, transition + 60 - travel) / 15);
+            position += Vector3.Cross(Vector3.up, CityGeometry.Unity(heading)).normalized *
+                Mathf.SmoothStep(0, curbOffset, t);
+            if (t > .6f) position.y = City.Ground(position.x, position.z);
+            return position;
+        }
+
+        public void Step(Navigation gps, Action<bool> map, Func<bool> recover, float dt)
+        {
+            if (finished) return;
+            physicsSteps++;
+            if (path.Count == 0)
+            {
+                car.DriveForSmokeTest(0, 1, 0);
+                if (gps.MatchedLane < 0 || gps.Routes.Length <= choice) return;
+                Build(gps);
+            }
+
+            elapsed += dt;
+            if (car.TiresOnGrass >= 2) grassSeconds += dt;
+            var position = car.Body.position;
+            meters += Vector3.Distance(previous, position);
+            previous = position;
+
+            float close = float.PositiveInfinity;
+            float station = path[at].Distance;
+            int nearest = at;
+            for (int i = Mathf.Max(0, at - 2); i < Mathf.Min(path.Count - 1, at + 34); i++)
+            {
+                Vector3 a = path[i].Position, b = path[i + 1].Position;
+                var span = b - a;
+                float t = Mathf.Clamp01(Vector3.Dot(position - a, span) / span.sqrMagnitude);
+                float square = (position - a - span * t).sqrMagnitude;
+                if (square >= close) continue;
+                nearest = i;
+                close = square;
+                station = Mathf.Lerp(path[i].Distance, path[i + 1].Distance, t);
+            }
+            at = Mathf.Max(at, nearest);
+            maxDeviation = Mathf.Max(maxDeviation, Mathf.Sqrt(close));
+            var current = path[at];
+            float remaining = path[path.Count - 1].Distance - station;
+            if ((curbExercise && remaining < 3 && car.Speed < 2.3f) || run.Arrival >= 0)
+            {
+                car.DriveForSmokeTest(0, 1, 0);
+                float penaltyStart = run.Elapsed;
+                if (curbExercise && !recoveryChecked)
+                {
+                    recoveryChecked = true;
+                    bool upright = recover();
+                    Debug.Log($"DRIVE recovery={upright} penalty={run.Elapsed - penaltyStart:F1} " +
+                        $"grassSeconds={grassSeconds:F1}");
+                    if (!upright || grassSeconds < .7f || car.TiresOnGrass > 1)
+                    {
+                        Finish(false);
+                        return;
+                    }
+                }
+                Capture("arrival");
+                Finish(true);
+                return;
+            }
+
+            if (car.Speed < .65f) stalled += dt;
+            else stalled = 0;
+            if (elapsed > 1100 || stalled > 105 || Mathf.Sqrt(close) > 35)
+            {
+                foreach (var nearby in traffic.Drivers)
+                {
+                    traffic.Pose(nearby, out var near, out _);
+                    if (Vector3.Distance(position, CityGeometry.Unity(near)) > 20) continue;
+                    Debug.Log($"DRIVE nearby id={nearby.Id} lane={nearby.Lane} next={nearby.Next} " +
+                        $"station={nearby.Along:F1} crossing={nearby.InJunction} speed={nearby.Speed:F1} " +
+                        $"wait={nearby.WaitTicks} decision={nearby.Decision}");
+                }
+                foreach (var collider in Physics.OverlapSphere(position, 3, ~((1 << 8) | (1 << 9))))
+                    if (collider.attachedRigidbody != car.Body) Debug.Log("DRIVE contact-near " + collider.name);
+                Debug.LogError($"DRIVE blocked at lane={current.Lane.Id} station={station:F1} offset={Mathf.Sqrt(close):F1} " +
+                    $"ground={position.y:F1} speed={car.Speed:F1} guidance={gps.Guidance(choice)}");
+                Capture("blocked");
+                Finish(false);
+                return;
+            }
+
+            float lookAhead = curbExercise ? 5.5f : current.Crossing
+                ? Mathf.Clamp(3.2f + car.Speed * .43f, 3.8f, 10)
+                : Mathf.Clamp(5 + car.Speed * .60f, 5, 20);
+            int look = at + 1;
+            while (look < path.Count - 1 && path[look].Distance < station + lookAhead) look++;
+            Vector3 target = path[look].Position;
+            Vector3 local = Quaternion.Inverse(car.Body.rotation) * (target - position);
+            float request = Mathf.Atan2(2 * 2.58f * local.x, Mathf.Max(6, local.x * local.x + local.z * local.z));
+            var tune = car.Settings;
+            float physicalLimit = Mathf.Lerp(tune.Steering, tune.FastSteering, Mathf.Clamp01(car.Speed / 28));
+            float steer = Mathf.Clamp(request * Mathf.Rad2Deg / physicalLimit, -1, 1);
+            float desired = Mathf.Min(current.Speed * .90f, curbExercise ? 7 : 25);
+            for (int i = at + 1; i < path.Count && path[i].Distance - station < 48; i++)
+            {
+                float ahead = Mathf.Max(0, path[i].Distance - station - 3);
+                desired = Mathf.Min(desired, Mathf.Sqrt(path[i].Speed * path[i].Speed + 2 * 3.0f * ahead));
+            }
+            desired *= Mathf.Lerp(1, .50f, Mathf.Abs(steer) * Mathf.Abs(steer));
+            desired = Mathf.Min(desired, Mathf.Sqrt(Mathf.Max(0, remaining - 1) * 5));
+
+            if (!curbExercise && !current.Crossing)
+            {
+                var lane = current.Lane;
+                float left = lane.Length - lane.Project(CityGeometry.Numeric(position), out _);
+                if (left > 3.8f && left < 90 && graph.Controls[lane.To] == Control.Signal && !traffic.Green(lane))
+                    desired = Mathf.Min(desired, Mathf.Sqrt(Mathf.Max(0, left - 4.2f) * 5.6f));
+            }
+
+            var front = car.Body.rotation * Vector3.forward;
+            float reach = Mathf.Clamp(car.Speed * 1.75f + 5, 6, 47);
+            int hits = Physics.SphereCastNonAlloc(position + front * 2.18f + Vector3.up * .39f,
+                .50f, front, obstacles, reach, ~((1 << 8) | (1 << 9)), QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < hits; i++)
+                if (obstacles[i].rigidbody != car.Body && obstacles[i].rigidbody != null)
+                    desired = Mathf.Min(desired, Mathf.Sqrt(Mathf.Max(0, obstacles[i].distance - 3.0f) * 5.8f));
+
+            if (!curbExercise && traffic.Active > 0)
+            {
+                float reachOnPath = Mathf.Min(52, 11 + car.Speed * 2);
+                foreach (var other in traffic.Drivers)
+                {
+                    if (other.Displaced) continue;
+                    traffic.Pose(other, out var p, out var heading);
+                    var body = CityGeometry.Unity(p);
+                    if ((body - position).sqrMagnitude > (reachOnPath + 5) * (reachOnPath + 5)) continue;
+                    desired = LimitForTraffic(body, station, reachOnPath, desired);
+                    if (other.InJunction || other.PreviousLane >= 0)
+                        desired = LimitForTraffic(body + CityGeometry.Unity(heading) *
+                            Mathf.Min(4, other.Speed * .24f), station, reachOnPath, desired);
+                }
+            }
+
+            float speedError = desired - car.Speed;
+            float throttle = Mathf.Clamp01(speedError * .28f + (desired > 3 ? .035f : 0));
+            float brake = speedError < -.25f || desired < .3f ? Mathf.Clamp01(-speedError * .30f + .18f) : 0;
+            car.DriveForSmokeTest(throttle, brake, steer);
+            if (elapsed > 1 && photographed.Add("start")) Capture("residential-chase");
+            if (elapsed > 12 && !mapToggle)
+            {
+                mapToggle = true;
+                map(true);
+                Capture("expanded-map");
+            }
+            if (elapsed > 16 && !secondLap)
+            {
+                secondLap = true;
+                map(false);
+            }
+            if (elapsed > 25 && !cameraToggle)
+            {
+                cameraToggle = true;
+                car.SetCameraForValidation(true);
+                Capture("cockpit");
+            }
+            if (elapsed > 32 && elapsed < 33) car.SetCameraForValidation(false);
+            if (current.Crossing && graph.Controls[current.Lane.To] == Control.Signal && photographed.Add("junction"))
+                Capture("signal-crossing");
+            if (current.Crossing && graph.Outgoing[current.Lane.To].Length >= 4 &&
+                graph.Outgoing[current.Lane.To].Select(id => graph.Lanes[id].To).Distinct().Count() >= 4 &&
+                photographed.Add("four-way"))
+                Capture("four-way");
+            if (current.Lane.Speed >= 20 && !current.Lane.Freeway && photographed.Add("ramp"))
+                Capture("freeway-ramp");
+            if (current.Lane.Freeway && photographed.Add("freeway"))
+                Capture("freeway-driving");
+            if (position.x > 1100 && photographed.Add("work"))
+                Capture("employment-district");
+            if (desired < 2.5f && car.Speed < 5 && hits > 1 && photographed.Add("queue"))
+            {
+                Capture("queue");
+                nextSequence = elapsed + .45f;
+            }
+            if (nextSequence > 0 && elapsed >= nextSequence && sequence < 3)
+            {
+                Capture("queue-sequence-" + ++sequence);
+                nextSequence += .45f;
+            }
+            if (elapsed >= nextLog)
+            {
+                Debug.Log($"DRIVE progress t={elapsed:F0} lane={current.Lane.Id} dist={meters:F0} " +
+                    $"remaining={remaining:F0} speed={car.Speed:F1} offset={Mathf.Sqrt(close):F1} " +
+                    $"traffic={traffic.Active} crossings={traffic.CompletedMovements - initialMovements}");
+                nextLog += 35;
+            }
+        }
+
+        private float LimitForTraffic(Vector3 point, float station, float reach, float desired)
+        {
+            for (int i = at; i < path.Count - 1 && path[i].Distance - station < reach; i++)
+            {
+                var a = path[i].Position;
+                var span = path[i + 1].Position - a;
+                float t = Mathf.Clamp01(Vector3.Dot(point - a, span) / span.sqrMagnitude);
+                float gap = Mathf.Lerp(path[i].Distance, path[i + 1].Distance, t) - station;
+                if (gap < .9f || gap >= reach) continue;
+                var delta = point - (a + span * t);
+                if (Mathf.Abs(delta.y) > 1.7f || delta.x * delta.x + delta.z * delta.z > 1.95f * 1.95f) continue;
+                desired = Mathf.Min(desired, Mathf.Sqrt(Mathf.Max(0, gap - 5.1f) * 4.9f));
+            }
+            return desired;
+        }
+
+        private void Capture(string key)
+        {
+            if (string.IsNullOrEmpty(captures)) return;
+            if (screenshotDelay++ >= 18) return;
+            renderCapture(Path.Combine(captures, key + ".png"));
+        }
+
+        public void TryQuit(bool capturesComplete)
+        {
+            if (finished && capturesComplete && Time.unscaledTime - completedAt > .35f)
+                Application.Quit(exitCode);
+        }
+
+        private void Finish(bool success)
+        {
+            Debug.Log($"DRIVE result success={success} route={choice} traffic={traffic.Target} distance={meters:F1} " +
+                $"elapsed={elapsed:F1} arrival={run.Arrival:F1} maxOffset={maxDeviation:F1} " +
+                $"crossings={traffic.CompletedMovements - initialMovements} wallSeconds={clock.Elapsed.TotalSeconds:F2} " +
+                $"achieved={elapsed / Math.Max(.001, clock.Elapsed.TotalSeconds):F2}x requested={requestedRate}x " +
+                $"mode={(manual ? "manual" : "unity")} steps={physicsSteps}");
+            car.DriveForSmokeTest(0, 1, 0);
+            finished = true;
+            completedAt = Time.unscaledTime;
+            exitCode = success ? 0 : 5;
+        }
+    }
+}

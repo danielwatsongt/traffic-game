@@ -1,7 +1,7 @@
 {
   "name": "Commute.PlayTests",
   "references": [
-    "Commute.Gameplay",
+    "Commute.Gameplay", "Commute.Simulation",
     "Commute.Presentation"
   ],
   "optionalUnityReferences": [

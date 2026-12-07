@@ -1,6 +1,7 @@
 
 using System.Collections;
 using Commute.Gameplay;
+using Commute.Simulation;
 using Commute.Presentation;
 using NUnit.Framework;
 using UnityEngine;
@@ -11,6 +12,52 @@ namespace Commute.Tests
 {
     public sealed class PlayerTests
     {
+        [UnityTest]
+        public IEnumerator BakedRoadsAndJunctionsHavePhysicalSupportAtLaneMouths()
+        {
+            yield return SceneManager.LoadSceneAsync(0);
+            yield return new WaitForFixedUpdate();
+            var definition = Resources.Load<TextAsset>("FirstCommuteWorld");
+            var graph = JsonUtility.FromJson<WorldDefinition>(definition.text).Materialize().Bake();
+            foreach (var lane in graph.Lanes)
+            {
+                AssertSupport(lane.At(0, out _), $"lane {lane.Id} start");
+                AssertSupport(lane.At(lane.Length - .4f, out _), $"lane {lane.Id} end");
+                for (float along = 3; along < lane.Length; along += 13)
+                    AssertClearance(lane.At(along, out var roadHeading), roadHeading, $"lane {lane.Id} at {along}");
+                foreach (int outgoing in graph.Outgoing[lane.To])
+                {
+                    if (graph.Lanes[outgoing].To == lane.From) continue;
+                    var movement = graph.Movement(lane.Id, outgoing);
+                    for (int fraction = 1; fraction < 8; fraction++)
+                    {
+                        var point = movement.At(movement.Length * fraction / 8, out var forward);
+                        AssertSupport(point, $"movement {lane.Id}->{outgoing}");
+                        AssertClearance(point, forward, $"movement {lane.Id}->{outgoing}");
+                    }
+                }
+            }
+        }
+
+        private static void AssertSupport(System.Numerics.Vector3 point, string name)
+        {
+            var start = CityGeometry.Unity(point) + Vector3.up * 1.6f;
+            Assert.That(Physics.Raycast(start, Vector3.down, out var hit, 3.2f, 1 << 9), Is.True, name);
+            Assert.That(Mathf.Abs(hit.point.y - point.Y - City.RoadHeight), Is.LessThan(.85f), name);
+        }
+
+        private static readonly Collider[] Nearby = new Collider[24];
+
+        private static void AssertClearance(System.Numerics.Vector3 point, System.Numerics.Vector3 forward, string name)
+        {
+            var position = CityGeometry.Unity(point) + Vector3.up * 1.10f;
+            var direction = CityGeometry.Unity(forward);
+            int hit = Physics.OverlapBoxNonAlloc(position, new Vector3(.8f, .45f, .65f), Nearby,
+                Quaternion.LookRotation(direction), ~((1 << 8) | (1 << 9)), QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < hit; i++)
+                Assert.That(Nearby[i].attachedRigidbody, Is.Not.Null, name + " obstructed by " + Nearby[i].name);
+        }
+
         [UnityTest]
         public IEnumerator SceneRestartsAndPlayerRespondsToThrottle()
         {
