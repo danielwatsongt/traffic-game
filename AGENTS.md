@@ -38,6 +38,12 @@ Only interrupt the human when:
 
 ### Local Windows build handoff
 
+- As soon as a playable build is available, notify the owner and give them the
+  executable path. Enable human QA while automated validation is still running.
+- Preserve the build handed to the owner while development and testing continue.
+  Put subsequent builds in a separate directory.
+- After the PR is merged, delete superseded builds for that PR and retain the
+  latest verified build. Preserve previous sprint regression fixtures.
 - Prefer a 2564 x 990 game window for builds handed to the user when feasible.
 - Keep QA and benchmark launch settings consistent with their comparison runs.
 - Point the user to the latest executable in its build directory. Create a ZIP only when requested.
