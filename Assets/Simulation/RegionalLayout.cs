@@ -236,6 +236,11 @@ namespace Commute.Simulation
                 Local("EastValley", "Foothills", "Pasture");
                 MakeShared(city.Streets[city.Streets.Count - 1]);
 
+                string freightLink = Midpoint("D1", "FreightWest");
+                At("Mesa Descent Upper", 150, 643, height: 56);
+                At("Mesa Descent Lower", 172, 661, height: 43);
+                Collector("SouthShelf", "Mesa Descent Upper", "Mesa Descent Lower", freightLink);
+
                 string southAccess = Midpoint("SouthValley", "EastValley");
                 At("SouthWestGate", 535, 593, Control.Priority);
                 At("SouthWest", 540, 635, Control.Stop);

@@ -156,7 +156,7 @@ namespace Commute.Gameplay
                     lane.Class != RoadClass.Arterial && lane.Class != RoadClass.Collector;
                 bool yield = control == Control.Roundabout && lane.Class != RoadClass.Circulating;
                 if (!stop && !yield && control != Control.Signal) continue;
-                Vector3 end = Unity(lane.At(lane.Length - 1.9f, out var tangent));
+                Vector3 end = Unity(lane.At(lane.Length - (city.IsFreewayRevolution ? Traffic.RegionalStopSetback : 1.9f), out var tangent));
                 var forward = Unity(tangent);
                 var lateral = Vector3.Cross(Vector3.up, forward).normalized;
                 var line = new[] { Numeric(end - forward * .23f), Numeric(end + forward * .23f) };

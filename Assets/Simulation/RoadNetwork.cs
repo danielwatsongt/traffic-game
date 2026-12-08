@@ -222,7 +222,7 @@ namespace Commute.Simulation
             var entry = Lanes[incoming];
             var movement = Movement(incoming, outgoing);
             var exit = Lanes[outgoing];
-            float extension = Trips != null && Controls[entry.To] == Control.Merge ? 14 : 5;
+            float extension = Trips == null ? 5 : Controls[entry.To] == Control.Merge ? 14 : 11;
             int samples = (int)MathF.Ceiling(movement.Length + 2 * extension);
             var path = new (Vector3 point, Vector2 heading)[samples + 1];
             for (int i = 0; i <= samples; i++)

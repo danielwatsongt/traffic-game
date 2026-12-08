@@ -44,6 +44,7 @@ namespace Commute.Simulation
     {
         public const float Dt = .05f;
         public const float CarLength = 4.4f;
+        public const float RegionalStopSetback = 5.5f;
         private readonly Random random;
         private readonly List<Driver>[] occupancy;
         private readonly Comparison<Driver>[] stationOrder;
@@ -615,7 +616,8 @@ namespace Commute.Simulation
             return car.WaitTicks + lane.Speed * 1.4f - left + (committed ? 1000000 : 0);
         }
 
-        private float StopSetback(Lane lane) => Network.Controls[lane.To] == Control.Merge ? 7.5f : 2.25f;
+        private float StopSetback(Lane lane) => Network.Controls[lane.To] == Control.Merge ? 7.5f :
+            Network.Trips == null ? 2.25f : RegionalStopSetback;
 
         private string AdmissionBlock(Driver car, Lane lane)
         {
