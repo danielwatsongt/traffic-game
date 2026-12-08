@@ -25,6 +25,9 @@ namespace Commute.Gameplay
         private City city;
         private RoadNetwork roads;
         private readonly HashSet<int> railCandidates = new();
+        private readonly Dictionary<(int X, int Z), List<N3>> connectorRailClearance = new();
+        private const float RailClearance = 2.55f;
+        private const int RailCellSize = 12;
         private bool generatedCity;
         private bool buildingCity;
         private readonly List<GameObject> sceneryBoxes = new();
@@ -78,6 +81,7 @@ namespace Commute.Gameplay
             generatedCity = city.WorldSeed.HasValue;
             buildingCity = generatedCity;
             junctionOutlines = city.JunctionEdges;
+            if (city.IsFreewayRevolution) IndexConnectorRailClearance(network);
             foreach (string stage in Ground()) yield return stage;
             var stageTimer = System.Diagnostics.Stopwatch.StartNew();
             if (city.IsFreewayRevolution)
@@ -623,7 +627,8 @@ namespace Commute.Gameplay
                 foreach (int exitId in network.Outgoing[approach.To])
                 {
                     var exit = network.Lanes[exitId];
-                    if (!exit.Freeway || exit.Side != approach.Side || exit.Adjacent < 0 || exit.To == approach.From)
+                    if (!exit.Freeway || exit.Side != approach.Side || exit.Adjacent < 0 || exit.To == approach.From ||
+                        !network.AllowsMovement(approach.Id, exit.Id) || !network.AllowsMovement(inner.Id, exit.Adjacent))
                         continue;
                     var outsidePath = network.Movement(approach.Id, exit.Id);
                     var insidePath = network.Movement(inner.Id, exit.Adjacent);
@@ -681,6 +686,10 @@ namespace Commute.Gameplay
                     network.Outgoing[lane.To].Any(id => network.Lanes[id].Distributor))
                     Mark(lane, "CLOVERLEAF TRANSFERS →");
 
+            foreach (var lane in network.Lanes.Where(lane => lane.Freeway && lane.Auxiliary &&
+                network.LegalMovements[lane.Id].Any(id => network.PlayerOnly(network.Lanes[id]))))
+                Mark(lane, "PLAYER RETURN →");
+
             void Mark(Lane approach, string label)
             {
                 float station = Mathf.Clamp(approach.Length - 92, approach.Length * .32f, approach.Length * .78f);
@@ -705,7 +714,7 @@ namespace Commute.Gameplay
                 var openings = network.Incoming[node].Select(id => network.Lanes[id].Points[^1])
                     .Concat(network.Outgoing[node].Select(id => network.Lanes[id].Points[0])).ToArray();
                 var connectorPoints = network.Incoming[node]
-                    .SelectMany(incoming => network.Outgoing[node]
+                    .SelectMany(incoming => network.LegalMovements[incoming]
                         .SelectMany(outgoing => network.Movement(incoming, outgoing).Points)).ToArray();
                 for (int i = 0; i < outline.Length; i++)
                 {
@@ -769,10 +778,49 @@ namespace Commute.Gameplay
             }
         }
 
+        private static int RailCell(float coordinate) => Mathf.FloorToInt(coordinate / RailCellSize);
+
+        private void IndexConnectorRailClearance(RoadNetwork network)
+        {
+            foreach (var lane in network.Lanes)
+            {
+                if (network.Controls[lane.To] != Control.Merge) continue;
+                foreach (int next in network.LegalMovements[lane.Id])
+                foreach (var point in network.Movement(lane.Id, next).Points)
+                {
+                    var cell = (RailCell(point.X), RailCell(point.Z));
+                    if (!connectorRailClearance.TryGetValue(cell, out var samples))
+                        connectorRailClearance[cell] = samples = new List<N3>();
+                    samples.Add(point);
+                }
+            }
+        }
+
+        private bool RailCrossesConnector(N3 start, N3 end)
+        {
+            var span = end - start;
+            float square = span.LengthSquared();
+            if (square < .001f) return false;
+            for (int x = RailCell(Mathf.Min(start.X, end.X) - RailClearance);
+                x <= RailCell(Mathf.Max(start.X, end.X) + RailClearance); x++)
+            for (int z = RailCell(Mathf.Min(start.Z, end.Z) - RailClearance);
+                z <= RailCell(Mathf.Max(start.Z, end.Z) + RailClearance); z++)
+            {
+                if (!connectorRailClearance.TryGetValue((x, z), out var samples)) continue;
+                foreach (var point in samples)
+                {
+                    float t = Mathf.Clamp01(N3.Dot(point - start, span) / square);
+                    if (N3.DistanceSquared(point, start + span * t) < RailClearance * RailClearance) return true;
+                }
+            }
+            return false;
+        }
+
         private void GuardrailSegment(Vector3 a, Vector3 b)
         {
             if (city.IsFreewayRevolution)
             {
+                if (RailCrossesConnector(Numeric(a), Numeric(b))) return;
                 var center = Numeric((a + b) * .5f);
                 roads.Nearby(center, Vector3.Distance(a, b) * .5f + 5, railCandidates);
                 foreach (int id in railCandidates)
@@ -784,7 +832,7 @@ namespace Commute.Gameplay
                         var p = Numeric(Vector3.Lerp(a, b, (float)i / steps));
                         lane.Project(p, out var closest);
                         var delta = closest - p;
-                        if (Mathf.Abs(delta.Y) < 2.5f && delta.X * delta.X + delta.Z * delta.Z < 2.55f * 2.55f)
+                        if (Mathf.Abs(delta.Y) < 2.5f && delta.X * delta.X + delta.Z * delta.Z < RailClearance * RailClearance)
                             return;
                     }
                 }

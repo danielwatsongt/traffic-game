@@ -141,7 +141,7 @@ namespace Commute.Presentation
                 if (previous >= 0) Path(graph.Lanes[previous].Points, 3, color);
                 foreach (int id in route)
                 {
-                    if (previous >= 0 && graph.Lanes[previous].To == graph.Lanes[id].From)
+                    if (previous >= 0 && graph.AllowsMovement(previous, id))
                         Path(graph.Movement(previous, id).Points, 4, color);
                     Path(graph.Lanes[id].Points, 4, color);
                     previous = id;

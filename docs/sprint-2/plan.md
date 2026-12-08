@@ -188,3 +188,9 @@ Verify sign legibility and route choices without GPS, turning and driveway acces
 The final Windows player is `Builds/Sprint2RemediationFinal/BeThereInFive.exe`. It passed both rendered Medium smoke phases. The earlier remediation handoffs remain available.
 
 Launch in windowed mode at 2564 × 990 if practical. Press Backspace to recover. Use F3 for demand presets and diagnostics, and close it before pressing R for a same-world restart. At Light or Empty, turn around at home, cross a paved edge and return on both sides of a hill and a shared street, and try a driveway and intersection crossing. Verify that Backspace clears a roadside vehicle, places it facing a usable lane, and adds time only on success. Follow A and B signs through an interchange with the map closed. Switch to Medium, confirm freeway queues move once receiving space opens, and restart several times.
+
+## Continuous freeway flow
+
+The owner approved the lane continuity and merge plan in the [geometry audit](freeway-engineering-audit.html). The implementation preserves the master plan, adds separate speed-change lanes and staged two-stream tapers, and uses moving gap acceptance and zipper service at actual merges. Independent external source and sink lanes carry NPC traffic. The elevated boundary returns serve player navigation.
+
+The [built lane atlas](freeway-geometry-after.html) and [validation record](freeway-flow-validation.md) cover the default-world ports and equivalent baseline and revised demand. The current Windows build is `Builds/Sprint2ContinuousFlowFinal/BeThereInFive.exe`. The build passed smoke and the focused D1 northeast and stack A northeast to B east drives. Human driving review at Light and Medium demand remains open on PR #33.

@@ -368,21 +368,23 @@ namespace Commute.Tests
         public void RegionalMergeDischargesAQueueAfterReceivingLaneOpens()
         {
             var graph = City.FreewayRevolution().Bake();
-            var route = graph.MovementRoute(graph.Trips.Movements[2]);
-            var incoming = graph.Lanes[route[1]];
-            var receiving = graph.Lanes[route[2]];
+            int node = graph.Trips.MergeNames.Single(pair => pair.Value == "D3 A northeast entrance").Key;
+            var incoming = graph.Incoming[node].Select(id => graph.Lanes[id]).Single(lane => lane.Auxiliary);
+            var receiving = graph.Lanes[graph.LegalMovements[incoming.Id].Single()];
             Assert.That(graph.FreewayDiverge[incoming.To], Is.False);
             var traffic = new Traffic(graph, 197, 0);
             const int count = 7;
             for (int i = 0; i < count; i++)
                 traffic.Drivers.Add(new Driver { Id = i + 1, Lane = incoming.Id,
                     Along = incoming.Length - 8 - i * 7.2f, Desired = 1, Headway = 1.2f,
+                    ChangeTick = int.MaxValue / 2,
                     Route = new[] { receiving.Id }, Destination = receiving.To });
 
             var closure = new[] { new Obstacle(receiving.Id, 0, 12, 0) };
-            for (int tick = 0; tick < 120; tick++) traffic.Step(closure);
+            for (int tick = 0; tick < 420; tick++) traffic.Step(closure);
             Assert.That(traffic.CompletedMovements, Is.Zero);
-            Assert.That(traffic.Drivers[0].StopReason, Is.EqualTo("Downstream obstruction"));
+            Assert.That(traffic.Drivers.Any(driver => driver.StopReason == "Downstream obstruction" ||
+                driver.BrakeReason == "Downstream obstruction"), Is.True);
             var exits = new System.Collections.Generic.List<int>();
             for (int tick = 0; tick < 800 && exits.Count < count; tick++)
             {
@@ -398,6 +400,48 @@ namespace Commute.Tests
             Assert.That(exits, Has.Count.EqualTo(count));
             Assert.That(exits.Skip(1).Zip(exits, (one, previous) => (one - previous) * Traffic.Dt).Max(),
                 Is.LessThan(5.5f), "A queue held with clear downstream storage");
+        }
+
+        [Test]
+        public void RegionalFreewayPortsKeepIndependentLegalThroughLanes()
+        {
+            var graph = City.FreewayRevolution().Bake();
+            foreach (int node in graph.Trips.FreewayPorts)
+            {
+                var legal = graph.Incoming[node].SelectMany(from =>
+                    graph.LegalMovements[from].Select(to => (from, to))).ToArray();
+                Assert.That(legal.GroupBy(move => move.to).All(group => group.Count() <= 2), $"N{node}");
+                foreach (var a in legal)
+                foreach (var b in legal)
+                {
+                    if (a.from >= b.from || a.to == b.to) continue;
+                    Assert.That(graph.MovementsConflict(a.from, a.to, b.from, b.to), Is.False,
+                        $"N{node} L{a.from}→L{a.to} and L{b.from}→L{b.to}");
+                }
+                var through = legal.Where(move => graph.Lanes[move.from].Freeway &&
+                    graph.Lanes[move.to].Freeway && graph.Lanes[move.from].Side < 2 &&
+                    graph.Lanes[move.from].Side == graph.Lanes[move.to].Side).ToArray();
+                if (graph.Incoming[node].Any(id => graph.Lanes[id].Freeway))
+                    Assert.That(through, Has.Length.EqualTo(2), $"N{node}");
+            }
+        }
+
+        [Test]
+        public void RegionalExternalTrafficDoesNotUsePlayerReturnRamps()
+        {
+            var graph = City.FreewayRevolution().Bake();
+            foreach (var source in graph.Trips.Gateways)
+            {
+                Assert.That(graph.Incoming[source.Outbound], Has.Length.EqualTo(2));
+                Assert.That(graph.Outgoing[source.Inbound], Has.Length.EqualTo(2));
+                foreach (var sink in graph.Trips.Gateways.Where(gate => gate != source))
+                {
+                    var route = graph.Route(source.Inbound, sink.Outbound, lane => lane.Length / lane.Speed,
+                        includePlayerReturns: false);
+                    Assert.That(route, Is.Not.Empty);
+                    Assert.That(route.All(id => !graph.PlayerOnly(graph.Lanes[id])), Is.True);
+                }
+            }
         }
 
         [Test]

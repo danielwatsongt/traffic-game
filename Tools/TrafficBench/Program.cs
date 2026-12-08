@@ -12,6 +12,12 @@ var city = args.Contains("--sprint-0") ? City.FirstCommute()
     : args.Contains("--sprint-2") ? City.FreewayRevolution(Option("--seed", City.DefaultWorldSeed))
     : City.BuildingTheCity(Option("--seed", City.DefaultWorldSeed), Option("--blocks", 13));
 var graph = city.Bake();
+int review = Array.IndexOf(args, "--freeway-review");
+if (city.IsFreewayRevolution && review >= 0 && review + 1 < args.Length)
+{
+    FreewayReview.Run(graph, args[review + 1]);
+    return;
+}
 int mapFile = Array.IndexOf(args, "--map");
 if (city.IsFreewayRevolution && mapFile >= 0 && mapFile + 1 < args.Length)
 {

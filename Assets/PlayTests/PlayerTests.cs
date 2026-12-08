@@ -34,7 +34,7 @@ namespace Commute.Tests
                     AssertClearance(point, roadHeading, label);
                     AssertSupport(point, label);
                 }
-                foreach (int outgoing in graph.Outgoing[lane.To])
+                foreach (int outgoing in graph.LegalMovements[lane.Id])
                 {
                     if (graph.Lanes[outgoing].To == lane.From) continue;
                     var movement = graph.Movement(lane.Id, outgoing);

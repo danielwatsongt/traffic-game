@@ -12,7 +12,7 @@ namespace Commute.Simulation
         {
             public int From, To, Lanes;
             public float Width, Speed, Bend;
-            public bool Freeway, OneWay;
+            public bool Freeway, OneWay, Distributor;
             public RoadClass Class;
             public int PocketAt = -1;
             public Vector3[] Center, Pavement;
@@ -113,6 +113,18 @@ namespace Commute.Simulation
                     trims[node] = Math.Max(trims[node], Math.Min(required, Terrain != null ? 115 : 78));
                 }
             }
+            if (Trips?.MergeNames != null)
+            {
+                foreach (int node in Trips.MergeNames.Keys.Concat(Trips.ExitPocketStarts))
+                    trims[node] = Math.Max(trims[node], 43);
+                foreach (int node in Trips.FreewayPorts)
+                {
+                    var incoming = approaches[node].Where(mouth => mouth.road.To == node).ToArray();
+                    if (incoming.Any(m => m.road.Freeway) && incoming.Any(m => !m.road.Freeway))
+                        trims[node] = Math.Min(trims[node], 24);
+                }
+            }
+
             foreach (var road in Streets)
             {
                 if (road.Alignment == null) continue;
@@ -240,8 +252,8 @@ namespace Commute.Simulation
                             lane > 0 ? startId + lane - 1 : -1, lane,
                             points, road.Width, road.Speed, road.Freeway, road.Class,
                             (road.HasParkingChicane || road.Shared) ? (direction == 1 ? center.Length / 2 :
-                                center.Length - 1 - center.Length / 2) : -1, road.PocketAt == to && lane == 0, Terrain != null && road.Class == RoadClass.Ramp && road.Lanes == 2,
-                            Terrain != null && road.Freeway && road.Lanes == 3 && lane == 2));
+                                center.Length - 1 - center.Length / 2) : -1, road.PocketAt == to && lane == 0, road.Distributor,
+                            Terrain != null && (road.Freeway && lane >= 2 || road.Distributor && lane >= 1)));
                     }
                 }
             }

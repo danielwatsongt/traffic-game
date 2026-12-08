@@ -1,0 +1,235 @@
+using System;
+using System.Linq;
+
+namespace Commute.Simulation
+{
+    public sealed partial class Traffic
+    {
+        private int FreewayNext(Driver car, Lane approach, Lane planned)
+        {
+            int sameRoad = -1;
+            foreach (int id in Network.LegalMovements[approach.Id])
+            {
+                var departure = Network.Lanes[id];
+                if (Network.PlayerOnly(departure)) continue;
+                if (departure.Road != planned.Road || departure.To != planned.To) continue;
+                if (!departure.Auxiliary || !Network.Trips.ExitPocketStarts.Contains(approach.To))
+                {
+                    sameRoad = id;
+                    continue;
+                }
+                if (car.RouteIndex + 1 < car.Route.Length &&
+                    LeavesCarriageway(departure, Network.Lanes[car.Route[car.RouteIndex + 1]]))
+                    return id;
+            }
+            if (sameRoad >= 0 || approach.Length - car.Along > 43) return sameRoad;
+
+            // Missed the pocket or remained on an exit-only lane. Follow the legal
+            // pavement and recover the trip downstream instead of crossing the gore.
+            foreach (int id in Network.LegalMovements[approach.Id])
+            {
+                var departure = Network.Lanes[id];
+                if (Network.PlayerOnly(departure)) continue;
+                var continuation = TrafficRoute(departure.To, car.Destination, Cost, approach.To);
+                if (continuation.Length == 0 && departure.To != car.Destination) continue;
+                car.Route = new[] { id }.Concat(continuation).ToArray();
+                car.RouteIndex = 0;
+                car.Decision = "Missed exit, rerouting";
+                RouteRepairs++;
+                return id;
+            }
+            return -1;
+        }
+
+        private static bool LeavesCarriageway(Lane current, Lane next) =>
+            current.Freeway != next.Freeway || current.Distributor != next.Distributor;
+
+        private int FreewayPreparation(Driver car, Lane lane)
+        {
+            float distance = lane.Length - car.Along;
+            var road = lane;
+            for (int i = car.RouteIndex; i < car.Route.Length && distance < 430; i++)
+            {
+                var next = Network.Lanes[car.Route[i]];
+                if (road.To != next.From) break;
+                if (Network.Trips.ExitOnlyPorts.Contains(road.To))
+                {
+                    int outside = Network.OutsideLane[lane.Id];
+                    bool exiting = LeavesCarriageway(road, next);
+                    if (exiting)
+                    {
+                        if (road.Id == lane.Id || !Network.Lanes[outside].Auxiliary) return outside;
+                        return Network.Lanes[outside].Adjacent;
+                    }
+                    if (lane.Auxiliary && Network.Trips.ExitOnlyPorts.Contains(lane.To))
+                        return lane.Adjacent;
+                    if (lane.Auxiliary && road.Id != lane.Id && lane.Freeway &&
+                        !Network.Trips.ExitPocketStarts.Contains(lane.To))
+                        return lane.Adjacent;
+                    return -1;
+                }
+                if (LeavesCarriageway(road, next)) break;
+                distance += next.Length;
+                road = next;
+            }
+            return -1;
+        }
+
+        private float FreewayApproachSpeed(Lane lane, float remaining)
+        {
+            if (lane.Freeway || lane.Distributor || !Network.IsFreewayPort(lane.To) || remaining > 125)
+                return lane.Speed;
+            foreach (int id in Network.LegalMovements[lane.Id])
+            {
+                var next = Network.Lanes[id];
+                if (!next.Freeway || !next.Auxiliary) continue;
+                // Increase speed only as the ramp straightens into its own lane.
+                lane.At(lane.Length - remaining, out var heading);
+                next.At(0, out var receiver);
+                if (System.Numerics.Vector3.Dot(heading, receiver) < .985f) return lane.Speed;
+                return lane.Speed + (next.Speed - lane.Speed) * (.38f * (1 - remaining / 125));
+            }
+            return lane.Speed;
+        }
+
+        private float FreewayExitApproach(Driver car, Lane lane, float acceleration, float remaining)
+        {
+            if (!lane.Auxiliary || !Network.Trips.ExitOnlyPorts.Contains(lane.To) ||
+                lane.Id != Network.OutsideLane[lane.Id]) return acceleration;
+            if (Network.LegalMovements[lane.Id].Length == 0) return acceleration;
+            int next = Network.LegalMovements[lane.Id][0];
+            float target = Network.Lanes[next].Speed * car.Desired;
+            float approachSpeed = MathF.Sqrt(target * target + 3.6f * remaining);
+            float braking = (approachSpeed - car.Speed) / Dt;
+            if (braking >= acceleration) return acceleration;
+            car.BrakeReason = "Decelerating in exit lane";
+            return Math.Max(-4, braking);
+        }
+
+        private Driver CompetingFeeder(Driver car, Lane approach, float distance)
+        {
+            if (!Network.Trips.MergeNames.ContainsKey(approach.To)) return null;
+            float eta = distance / Math.Max(5, car.Speed);
+            if (eta > 3.5f) return null;
+            foreach (int id in Network.FeederLanes[car.Next])
+            {
+                if (id == approach.Id || occupancy[id].Count == 0) continue;
+                var other = occupancy[id][occupancy[id].Count - 1];
+                if (other.Lane != id || other.Next != car.Next || other.InJunction) continue;
+                float remaining = Network.Lanes[id].Length - Station(other, id);
+                float otherEta = remaining / Math.Max(5, other.ObservedSpeed);
+                if (otherEta > 3.5f || otherEta > eta + 1.65f) continue;
+                if (eta > otherEta + 1.65f || lastMergeFeeder[car.Next] == approach.Id ||
+                    lastMergeFeeder[car.Next] < 0 &&
+                    (otherEta < eta || otherEta == eta && other.Id < car.Id))
+                    return other;
+            }
+            return null;
+        }
+
+        private (float Gap, float Speed, string Reason) FreewayLead(Driver car, Lane approach,
+            Lane movement, float station)
+        {
+            float tail = movement.Length - station;
+            float gap = PhysicalClearance(movement, Math.Max(0, station)) + Math.Max(0, -station);
+            float speed = 0;
+            string reason = "Physical obstacle";
+            if (BlockedJunctions.Contains(approach.To)) gap = Math.Max(0, -station);
+            foreach (var other in crossings[approach.To])
+            {
+                if (other == car || other.Next != car.Next) continue;
+                var otherMovement = Network.Movement(other.Lane, other.Next);
+                float otherTail = otherMovement.Length - other.ConnectorT;
+                if (station >= 0 && otherTail >= tail) continue;
+                float room = tail - otherTail - CarLength - .65f;
+                if (room >= gap) continue;
+                gap = room;
+                speed = other.Speed;
+                reason = "Following through taper";
+            }
+            var target = occupancy[car.Next];
+            if (target.Count > 0)
+            {
+                var leader = target[0];
+                float room = tail + Station(leader, car.Next) - CarLength - .65f;
+                if (room < gap)
+                {
+                    gap = room;
+                    speed = leader.ObservedSpeed;
+                    reason = "Receiving lane traffic";
+                }
+            }
+            foreach (var obstacle in obstructions[car.Next])
+            {
+                float room = tail + obstacle.Start - CarLength * .5f;
+                if (room >= gap) continue;
+                gap = room;
+                speed = obstacle.Speed;
+                reason = "Downstream obstruction";
+            }
+            return (gap, speed, reason);
+        }
+
+        private float FollowFreewayPort(Driver car, Lane lane, float desired, float acceleration, float distance)
+        {
+            var movement = Network.Movement(lane.Id, car.Next);
+            var lead = FreewayLead(car, lane, movement, -distance);
+            float following = Follow(car, desired, lead.Gap, lead.Speed);
+            if (following < acceleration - .05f && following < -.3f) car.BrakeReason = lead.Reason;
+            acceleration = Math.Min(acceleration, following);
+
+            if (CompetingFeeder(car, lane, distance) != null)
+            {
+                // Open a moving slot for the other feeder. Braking increases only
+                // as the remaining distance becomes too short to yield gradually.
+                float yield = Math.Max(-1.7f, (MathF.Sqrt(3.4f * distance) - car.Speed) / Dt);
+                if (yield < acceleration)
+                {
+                    acceleration = yield;
+                    car.BrakeReason = "Making room for zipper merge";
+                }
+            }
+            return acceleration;
+        }
+
+        private bool FreewayCanAdvance(Driver car, Lane lane)
+        {
+            if (BlockedJunctions.Contains(lane.To)) return false;
+            var movement = Network.Movement(lane.Id, car.Next);
+            var lead = FreewayLead(car, lane, movement, 0);
+            float closing = Math.Max(0, car.Speed - lead.Speed);
+            float minimumGap = 1.5f + closing * closing / 7f;
+            return lead.Gap > minimumGap && CompetingFeeder(car, lane, 0) == null;
+        }
+
+        private string FreewayStopReason(Driver car, Lane lane)
+        {
+            if (CompetingFeeder(car, lane, 0) != null) return "Yielding at congested merge";
+            var lead = FreewayLead(car, lane, Network.Movement(lane.Id, car.Next), 0);
+            return float.IsPositiveInfinity(lead.Gap) ? "Accelerating" : lead.Reason;
+        }
+
+        private void AdvanceFreewayConnector(Driver car, Lane lane, Lane movement)
+        {
+            var next = Network.Lanes[car.Next];
+            var lead = FreewayLead(car, lane, movement, car.ConnectorT);
+            float rampSpeed = FreewayApproachSpeed(lane, 0);
+            float fraction = Math.Clamp(car.ConnectorT / movement.Length, 0, 1);
+            float limit = next.Auxiliary && next.Freeway && !lane.Freeway
+                ? rampSpeed + (next.Speed - rampSpeed) * fraction : Math.Min(lane.Speed, next.Speed);
+            float desired = limit * car.Desired;
+            if (car.Id == SlowDriver) desired *= .65f;
+            if (car.Id == FastDriver) desired *= 1.12f;
+            float acceleration = Follow(car, desired, lead.Gap, lead.Speed);
+            car.BrakeReason = acceleration < -.3f ? (float.IsPositiveInfinity(lead.Gap) ? "Ramp curve speed" : lead.Reason) : "";
+            car.Speed = Math.Max(0, car.Speed + acceleration * Dt);
+            float progress = Math.Min(car.Speed * Dt, Math.Max(0, lead.Gap));
+            if (progress < car.Speed * Dt) car.Speed = progress / Dt;
+            car.ConnectorT += progress;
+            car.StoppedTicks = progress < .25f * Dt ? car.StoppedTicks + 1 : 0;
+            car.StopReason = car.StoppedTicks == 0 ? "" : lead.Reason;
+            if (car.ConnectorT < movement.Length) return;
+            CompleteConnector(car, lane, car.ConnectorT - movement.Length);
+        }
+    }
+}

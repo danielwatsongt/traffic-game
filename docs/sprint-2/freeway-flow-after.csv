@@ -1,0 +1,382 @@
+site,phase,stream,approach,receiver,offered,admitted,discharged_per_minute,mean_approach_vehicles,mean_receiving_vehicles,approach_occupied_pct,receiving_occupied_pct,max_queue_vehicles,max_queue_tail_m,max_wait_s,mean_kmh,min_kmh,stop_events,end_queue_vehicles,end_pending,last_20s_mean_kmh
+Stack A northeast to B east,moving,receiving approach,662,664,6,6,6.7,0.77,0.47,77.2,46.7,0,0.0,0.00,89.95,89.76,0,0,0,89.93
+Stack A northeast to B east,moving,ramp 1,322,665,6,6,6.7,0.95,0.46,94.6,45.7,0,0.0,0.00,71.97,67.97,0,0,0,72.22
+Stack A northeast to B east,moving,independent inner,661,663,6,6,6.7,0.70,0.43,69.6,42.6,0,0.0,0.00,89.95,89.77,0,0,0,89.94
+Stack A northeast to B east,sustained,receiving approach,662,664,51,51,24.0,2.62,1.81,98.3,95.4,0,0.0,0.00,81.08,77.97,0,0,0,80.48
+Stack A northeast to B east,sustained,ramp 1,322,665,51,51,23.5,3.42,1.90,100.0,96.3,0,0.0,0.00,67.68,61.54,0,0,0,67.51
+Stack A northeast to B east,sustained,independent inner,661,663,51,51,24.0,2.67,1.84,100.0,97.0,0,0.0,0.00,81.07,77.97,0,0,0,80.52
+Stack A northeast to B east,recovery,receiving approach,662,664,21,21,4.9,0.44,0.36,42.4,32.8,0,0.0,0.00,88.51,77.97,0,0,0,90.00
+Stack A northeast to B east,recovery,ramp 1,322,665,21,21,5.1,0.58,0.41,55.1,36.6,0,0.0,0.00,72.30,61.54,0,0,0,74.14
+Stack A northeast to B east,recovery,independent inner,661,663,21,21,4.9,0.42,0.36,40.7,32.5,0,0.0,0.00,88.66,77.97,0,0,0,90.00
+Stack B east to A northeast,moving,receiving approach,509,512,6,6,6.7,0.77,0.91,77.2,70.4,0,0.0,0.00,89.36,88.11,0,0,0,89.21
+Stack B east to A northeast,moving,ramp 1,510,512,6,6,6.7,0.76,0.91,75.6,70.4,0,0.0,0.00,85.83,82.77,0,0,0,85.69
+Stack B east to A northeast,moving,independent inner,508,511,6,6,6.7,0.70,0.39,69.6,39.2,0,0.0,0.00,89.89,89.54,0,0,0,89.85
+Stack B east to A northeast,sustained,receiving approach,509,512,51,36,10.0,11.54,1.65,98.3,96.7,16,137.5,4.95,17.79,0.00,33,13,15,12.20
+Stack B east to A northeast,sustained,ramp 1,510,512,51,36,10.0,11.83,1.65,100.0,96.7,16,137.5,5.00,17.18,0.00,37,16,15,12.02
+Stack B east to A northeast,sustained,independent inner,508,511,51,51,24.0,2.67,1.82,100.0,97.0,0,0.0,0.00,80.82,77.94,0,0,0,80.22
+Stack B east to A northeast,recovery,receiving approach,509,512,21,21,7.5,3.83,1.22,68.1,74.7,15,134.1,6.55,25.75,0.00,26,0,0,90.00
+Stack B east to A northeast,recovery,ramp 1,510,512,21,21,7.5,4.00,1.22,68.7,74.7,16,137.2,6.60,25.03,0.00,26,0,0,86.31
+Stack B east to A northeast,recovery,independent inner,508,511,21,21,4.9,0.42,0.37,40.8,33.1,0,0.0,0.00,88.46,77.94,0,0,0,90.00
+Stack A northeast to B south,moving,receiving approach,731,734,6,6,6.7,0.77,0.91,77.2,70.4,0,0.0,0.00,89.36,88.11,0,0,0,89.21
+Stack A northeast to B south,moving,ramp 1,732,734,6,6,6.7,0.76,0.91,75.6,70.4,0,0.0,0.00,85.83,82.78,0,0,0,85.69
+Stack A northeast to B south,moving,independent inner,730,733,6,6,6.7,0.70,0.40,69.6,39.6,0,0.0,0.00,89.89,89.54,0,0,0,89.85
+Stack A northeast to B south,sustained,receiving approach,731,734,51,36,10.0,11.54,1.65,98.3,96.7,16,137.5,4.95,17.79,0.00,33,13,15,12.22
+Stack A northeast to B south,sustained,ramp 1,732,734,51,36,10.0,11.83,1.65,100.0,96.7,16,137.5,5.00,17.15,0.00,37,16,15,11.96
+Stack A northeast to B south,sustained,independent inner,730,733,51,51,24.0,2.67,1.82,100.0,97.1,0,0.0,0.00,80.82,77.94,0,0,0,80.22
+Stack A northeast to B south,recovery,receiving approach,731,734,21,21,7.5,3.85,1.22,68.2,74.8,15,134.2,6.55,25.71,0.00,26,0,0,90.00
+Stack A northeast to B south,recovery,ramp 1,732,734,21,21,7.5,4.01,1.22,68.8,74.8,16,137.2,6.55,25.00,0.00,26,0,0,86.31
+Stack A northeast to B south,recovery,independent inner,730,733,21,21,4.9,0.42,0.37,40.8,33.1,0,0.0,0.00,88.46,77.94,0,0,0,90.00
+Stack B south to A northeast,moving,receiving approach,504,507,6,6,6.7,0.77,0.25,77.2,25.2,0,0.0,0.00,89.73,88.98,0,0,0,89.65
+Stack B south to A northeast,moving,ramp 1,505,507,6,6,6.7,0.75,0.25,75.1,25.2,0,0.0,0.00,86.51,83.26,0,0,0,86.52
+Stack B south to A northeast,moving,independent inner,503,506,6,6,6.7,0.69,0.12,69.1,12.2,0,0.0,0.00,90.00,90.00,0,0,0,90.00
+Stack B south to A northeast,sustained,receiving approach,504,507,51,36,10.0,11.54,0.47,98.3,47.0,16,137.5,4.95,15.05,0.00,33,13,15,9.62
+Stack B south to A northeast,sustained,ramp 1,505,507,51,36,10.0,11.83,0.47,100.0,47.0,16,137.5,5.00,14.49,0.00,37,16,15,9.75
+Stack B south to A northeast,sustained,independent inner,503,506,51,51,24.0,2.67,0.47,100.0,47.4,0,0.0,0.00,81.56,78.43,0,0,0,81.08
+Stack B south to A northeast,recovery,receiving approach,504,507,21,21,7.5,3.83,0.34,68.1,34.1,15,134.1,6.55,20.87,0.00,26,0,0,90.00
+Stack B south to A northeast,recovery,ramp 1,505,507,21,21,7.5,4.00,0.34,68.7,34.1,16,137.2,6.60,20.24,0.00,26,0,0,87.01
+Stack B south to A northeast,recovery,independent inner,503,506,21,21,4.9,0.42,0.10,40.7,9.7,0,0.0,0.00,88.90,78.43,0,0,0,90.00
+Stack A southwest to B east,moving,receiving approach,668,672,6,6,6.7,0.77,0.95,77.2,72.2,0,0.0,0.00,88.16,75.59,0,0,0,87.73
+Stack A southwest to B east,moving,ramp 1,669,672,6,6,6.7,0.76,0.95,75.6,72.2,0,0.0,0.00,84.99,75.85,0,0,0,84.81
+Stack A southwest to B east,moving,independent inner,666,670,6,6,6.7,0.70,0.39,69.6,39.2,0,0.0,0.00,89.89,89.54,0,0,0,89.85
+Stack A southwest to B east,sustained,receiving approach,668,672,51,36,10.0,11.54,1.67,98.3,97.2,16,137.5,4.95,17.76,0.00,33,13,15,12.17
+Stack A southwest to B east,sustained,ramp 1,669,672,51,36,10.0,11.83,1.67,100.0,97.2,16,137.5,5.00,17.19,0.00,37,16,15,12.01
+Stack A southwest to B east,sustained,independent inner,666,670,51,51,24.0,2.67,1.82,100.0,97.0,0,0.0,0.00,80.82,77.94,0,0,0,80.22
+Stack A southwest to B east,recovery,receiving approach,668,672,21,21,7.5,3.85,1.24,68.2,75.4,15,134.2,6.55,25.66,0.00,26,0,0,88.44
+Stack A southwest to B east,recovery,ramp 1,669,672,21,21,7.5,4.01,1.24,68.8,75.4,16,137.2,6.55,24.90,0.00,26,0,0,84.96
+Stack A southwest to B east,recovery,independent inner,666,670,21,21,4.9,0.42,0.37,40.8,33.1,0,0.0,0.00,88.46,77.94,0,0,0,90.00
+Stack B east to A southwest,moving,receiving approach,569,572,6,6,6.7,0.77,0.25,77.2,25.2,0,0.0,0.00,89.73,88.98,0,0,0,89.65
+Stack B east to A southwest,moving,ramp 1,570,572,6,6,6.7,0.75,0.25,75.1,25.2,0,0.0,0.00,86.51,83.26,0,0,0,86.52
+Stack B east to A southwest,moving,independent inner,568,571,6,6,6.7,0.69,0.12,69.1,12.2,0,0.0,0.00,90.00,90.00,0,0,0,90.00
+Stack B east to A southwest,sustained,receiving approach,569,572,51,36,10.0,11.54,0.47,98.3,47.0,16,137.5,4.95,15.05,0.00,33,13,15,9.62
+Stack B east to A southwest,sustained,ramp 1,570,572,51,36,10.0,11.83,0.47,100.0,47.0,16,137.5,5.00,14.49,0.00,37,16,15,9.75
+Stack B east to A southwest,sustained,independent inner,568,571,51,51,24.0,2.67,0.47,100.0,47.4,0,0.0,0.00,81.56,78.43,0,0,0,81.08
+Stack B east to A southwest,recovery,receiving approach,569,572,21,21,7.5,3.83,0.34,68.1,34.1,15,134.1,6.55,20.87,0.00,26,0,0,90.00
+Stack B east to A southwest,recovery,ramp 1,570,572,21,21,7.5,4.00,0.34,68.7,34.1,16,137.2,6.60,20.24,0.00,26,0,0,87.01
+Stack B east to A southwest,recovery,independent inner,568,571,21,21,4.9,0.42,0.10,40.7,9.7,0,0.0,0.00,88.90,78.43,0,0,0,90.00
+Stack A southwest to B south,moving,receiving approach,726,729,6,6,6.7,0.77,0.25,77.2,25.2,0,0.0,0.00,89.73,88.98,0,0,0,89.65
+Stack A southwest to B south,moving,ramp 1,727,729,6,6,6.7,0.75,0.25,75.1,25.2,0,0.0,0.00,86.51,83.26,0,0,0,86.52
+Stack A southwest to B south,moving,independent inner,725,728,6,6,6.7,0.69,0.12,69.1,12.2,0,0.0,0.00,90.00,90.00,0,0,0,90.00
+Stack A southwest to B south,sustained,receiving approach,726,729,51,36,10.0,11.54,0.47,98.3,47.0,16,137.5,4.95,15.05,0.00,33,13,15,9.62
+Stack A southwest to B south,sustained,ramp 1,727,729,51,36,10.0,11.83,0.47,100.0,47.0,16,137.5,5.00,14.49,0.00,37,16,15,9.75
+Stack A southwest to B south,sustained,independent inner,725,728,51,51,24.0,2.67,0.47,100.0,47.4,0,0.0,0.00,81.56,78.43,0,0,0,81.08
+Stack A southwest to B south,recovery,receiving approach,726,729,21,21,7.5,3.83,0.34,68.1,34.1,15,134.1,6.55,20.87,0.00,26,0,0,90.00
+Stack A southwest to B south,recovery,ramp 1,727,729,21,21,7.5,4.00,0.34,68.7,34.1,16,137.2,6.60,20.24,0.00,26,0,0,87.01
+Stack A southwest to B south,recovery,independent inner,725,728,21,21,4.9,0.42,0.10,40.7,9.7,0,0.0,0.00,88.90,78.43,0,0,0,90.00
+Stack B south to A southwest,moving,receiving approach,574,577,6,6,6.7,0.77,0.65,77.2,58.6,0,0.0,0.00,89.50,88.39,0,0,0,89.38
+Stack B south to A southwest,moving,ramp 1,575,577,6,6,6.7,0.75,0.65,75.1,58.6,0,0.0,0.00,86.01,82.91,0,0,0,85.90
+Stack B south to A southwest,moving,independent inner,573,576,6,6,6.7,0.70,0.28,69.6,27.7,0,0.0,0.00,89.94,89.73,0,0,0,89.93
+Stack B south to A southwest,sustained,receiving approach,574,577,51,36,10.0,11.54,1.17,98.3,93.3,16,137.5,4.95,16.66,0.00,33,13,15,11.04
+Stack B south to A southwest,sustained,ramp 1,575,577,51,36,10.0,11.83,1.17,100.0,93.3,16,137.5,5.00,16.05,0.00,37,16,15,11.16
+Stack B south to A southwest,sustained,independent inner,573,576,51,51,24.0,2.67,1.26,100.0,95.2,0,0.0,0.00,81.09,78.08,0,0,0,80.54
+Stack B south to A southwest,recovery,receiving approach,574,577,21,21,7.5,3.83,0.85,68.1,69.6,15,134.1,6.55,23.78,0.00,26,0,0,90.00
+Stack B south to A southwest,recovery,ramp 1,575,577,21,21,7.5,4.00,0.85,68.7,69.6,16,137.2,6.60,23.02,0.00,26,0,0,86.57
+Stack B south to A southwest,recovery,independent inner,573,576,21,21,4.9,0.42,0.25,40.7,23.8,0,0.0,0.00,88.65,78.08,0,0,0,90.00
+D1 A northeast off-ramp,moving,outside through,464,467,6,6,8.0,0.32,0.47,32.0,47.1,0,0.0,0.00,89.84,89.53,0,0,0,89.80
+D1 A northeast off-ramp,moving,exit,465,348,6,6,6.7,0.42,0.68,42.0,67.8,0,0.0,0.00,58.38,54.50,0,0,0,58.24
+D1 A northeast off-ramp,moving,independent inner,463,466,6,6,6.7,0.32,0.46,31.9,46.3,0,0.0,0.00,89.84,89.54,0,0,0,89.82
+D1 A northeast off-ramp,sustained,outside through,464,467,51,51,24.0,1.06,1.86,98.3,96.6,0,0.0,0.00,81.70,78.69,0,0,0,81.22
+D1 A northeast off-ramp,sustained,exit,465,348,51,51,24.0,1.32,2.94,98.7,99.3,0,0.0,0.00,52.59,45.51,0,0,0,52.03
+D1 A northeast off-ramp,sustained,independent inner,463,466,51,51,24.5,1.07,1.87,99.0,97.0,0,0.0,0.00,81.68,78.69,0,0,0,81.24
+D1 A northeast off-ramp,recovery,outside through,464,467,21,21,4.7,0.18,0.35,17.8,32.2,0,0.0,0.00,88.79,78.69,0,0,0,90.00
+D1 A northeast off-ramp,recovery,exit,465,348,21,21,4.9,0.23,0.62,22.8,52.2,0,0.0,0.00,56.47,45.51,0,0,0,58.79
+D1 A northeast off-ramp,recovery,independent inner,463,466,21,21,4.7,0.17,0.34,16.7,31.9,0,0.0,0.00,88.92,78.69,0,0,0,90.00
+D1 A northeast entrance,moving,receiving approach,469,472,6,6,6.7,0.77,0.00,76.7,0.0,0,0.0,0.00,90.00,90.00,0,0,0,90.00
+D1 A northeast entrance,moving,ramp 1,470,472,6,6,6.7,0.75,0.00,75.1,0.0,0,0.0,0.00,87.93,84.38,0,0,0,88.12
+D1 A northeast entrance,moving,independent inner,468,471,6,6,6.7,0.69,0.00,69.1,0.0,0,0.0,0.00,90.00,90.00,0,0,0,90.00
+D1 A northeast entrance,sustained,receiving approach,469,472,51,36,10.5,11.53,0.01,98.3,0.6,16,137.5,4.95,11.97,0.00,33,13,15,6.94
+D1 A northeast entrance,sustained,ramp 1,470,472,51,36,10.5,11.82,0.01,100.0,0.6,16,137.6,5.00,11.54,0.00,37,16,15,7.03
+D1 A northeast entrance,sustained,independent inner,468,471,51,51,24.5,2.63,0.00,100.0,0.0,0,0.0,0.00,83.20,80.51,0,0,0,82.91
+D1 A northeast entrance,recovery,receiving approach,469,472,21,21,7.3,3.83,0.00,68.0,0.5,15,134.2,6.60,15.12,0.00,26,0,0,90.00
+D1 A northeast entrance,recovery,ramp 1,470,472,21,21,7.3,3.99,0.00,68.7,0.5,16,137.1,6.55,14.59,0.00,26,0,0,88.23
+D1 A northeast entrance,recovery,independent inner,468,471,21,21,4.7,0.42,0.00,40.7,0.0,0,0.0,0.00,89.40,80.51,0,0,0,90.00
+D3 A northeast off-ramp,moving,outside through,484,487,6,6,8.0,0.32,0.47,32.0,47.1,0,0.0,0.00,89.84,89.53,0,0,0,89.80
+D3 A northeast off-ramp,moving,exit,485,362,6,6,6.7,0.42,0.68,42.0,67.8,0,0.0,0.00,58.38,54.50,0,0,0,58.24
+D3 A northeast off-ramp,moving,independent inner,483,486,6,6,6.7,0.32,0.46,31.9,46.3,0,0.0,0.00,89.84,89.54,0,0,0,89.82
+D3 A northeast off-ramp,sustained,outside through,484,487,51,51,24.0,1.06,1.86,98.3,96.6,0,0.0,0.00,81.70,78.69,0,0,0,81.22
+D3 A northeast off-ramp,sustained,exit,485,362,51,51,24.0,1.32,2.94,98.7,99.3,0,0.0,0.00,52.59,45.51,0,0,0,52.03
+D3 A northeast off-ramp,sustained,independent inner,483,486,51,51,24.5,1.07,1.87,99.0,97.0,0,0.0,0.00,81.68,78.69,0,0,0,81.24
+D3 A northeast off-ramp,recovery,outside through,484,487,21,21,4.7,0.18,0.35,17.8,32.2,0,0.0,0.00,88.79,78.69,0,0,0,90.00
+D3 A northeast off-ramp,recovery,exit,485,362,21,21,4.9,0.23,0.62,22.8,52.2,0,0.0,0.00,56.47,45.51,0,0,0,58.79
+D3 A northeast off-ramp,recovery,independent inner,483,486,21,21,4.7,0.17,0.34,16.7,31.9,0,0.0,0.00,88.92,78.69,0,0,0,90.00
+D3 A northeast entrance,moving,receiving approach,489,492,6,6,6.7,0.77,0.91,77.2,70.4,0,0.0,0.00,89.36,88.11,0,0,0,89.21
+D3 A northeast entrance,moving,ramp 1,490,492,6,6,6.7,0.76,0.91,75.6,70.4,0,0.0,0.00,85.83,82.77,0,0,0,85.69
+D3 A northeast entrance,moving,independent inner,488,491,6,6,6.7,0.70,0.39,69.6,39.2,0,0.0,0.00,89.89,89.54,0,0,0,89.85
+D3 A northeast entrance,sustained,receiving approach,489,492,51,36,10.0,11.54,1.65,98.3,96.7,16,137.5,4.95,17.79,0.00,33,13,15,12.20
+D3 A northeast entrance,sustained,ramp 1,490,492,51,36,10.0,11.83,1.65,100.0,96.7,16,137.5,5.00,17.18,0.00,37,16,15,12.02
+D3 A northeast entrance,sustained,independent inner,488,491,51,51,24.0,2.67,1.82,100.0,97.0,0,0.0,0.00,80.82,77.94,0,0,0,80.22
+D3 A northeast entrance,recovery,receiving approach,489,492,21,21,7.5,3.83,1.22,68.1,74.7,15,134.1,6.55,25.75,0.00,26,0,0,90.00
+D3 A northeast entrance,recovery,ramp 1,490,492,21,21,7.5,4.00,1.22,68.7,74.7,16,137.2,6.60,25.03,0.00,26,0,0,86.31
+D3 A northeast entrance,recovery,independent inner,488,491,21,21,4.9,0.42,0.37,40.8,33.1,0,0.0,0.00,88.46,77.94,0,0,0,90.00
+D3 A northeast entrance,blocked_moving,receiving approach,489,492,6,6,6.7,0.77,0.91,77.2,70.4,0,0.0,0.00,89.36,88.11,0,0,0,89.21
+D3 A northeast entrance,blocked_moving,ramp 1,490,492,6,6,6.7,0.76,0.91,75.6,70.4,0,0.0,0.00,85.83,82.77,0,0,0,85.69
+D3 A northeast entrance,blocked_moving,independent inner,488,491,6,6,6.7,0.70,0.39,69.6,39.2,0,0.0,0.00,89.89,89.54,0,0,0,89.85
+D3 A northeast entrance,blocked_sustained,receiving approach,489,492,35,27,0.0,11.60,0.02,97.8,1.8,21,136.0,111.80,4.51,0.00,30,21,8,0.00
+D3 A northeast entrance,blocked_sustained,ramp 1,490,492,35,27,0.0,12.67,0.02,100.0,1.8,22,136.2,109.50,4.51,0.00,34,22,8,0.00
+D3 A northeast entrance,blocked_sustained,independent inner,488,491,35,35,16.5,1.73,1.20,100.0,96.0,0,0.0,0.00,86.79,85.40,0,0,0,86.57
+D3 A northeast entrance,blocked_recovery,receiving approach,489,492,21,21,9.8,8.95,1.72,85.8,89.9,21,137.5,112.00,14.68,0.00,48,0,0,90.00
+D3 A northeast entrance,blocked_recovery,ramp 1,490,492,21,21,9.8,9.22,1.72,86.2,89.9,22,137.5,110.55,14.34,0.00,44,0,0,86.31
+D3 A northeast entrance,blocked_recovery,independent inner,488,491,21,21,4.7,0.41,0.34,40.6,32.8,0,0.0,0.00,89.64,85.40,0,0,0,90.00
+D4 A northeast off-ramp,moving,outside through,514,517,6,6,8.0,0.32,0.47,32.0,47.1,0,0.0,0.00,89.84,89.53,0,0,0,89.80
+D4 A northeast off-ramp,moving,exit,515,376,6,6,6.7,0.42,0.68,42.0,67.9,0,0.0,0.00,58.38,54.50,0,0,0,58.24
+D4 A northeast off-ramp,moving,independent inner,513,516,6,6,6.7,0.32,0.46,31.9,46.3,0,0.0,0.00,89.84,89.54,0,0,0,89.82
+D4 A northeast off-ramp,sustained,outside through,514,517,51,51,24.0,1.06,1.86,98.3,96.6,0,0.0,0.00,81.70,78.69,0,0,0,81.22
+D4 A northeast off-ramp,sustained,exit,515,376,51,51,24.0,1.32,2.94,98.7,99.3,0,0.0,0.00,52.60,45.51,0,0,0,52.03
+D4 A northeast off-ramp,sustained,independent inner,513,516,51,51,24.5,1.07,1.87,99.0,97.0,0,0.0,0.00,81.68,78.69,0,0,0,81.24
+D4 A northeast off-ramp,recovery,outside through,514,517,21,21,4.7,0.18,0.35,17.8,32.2,0,0.0,0.00,88.79,78.69,0,0,0,90.00
+D4 A northeast off-ramp,recovery,exit,515,376,21,21,4.9,0.23,0.62,22.8,52.5,0,0.0,0.00,56.47,45.51,0,0,0,58.79
+D4 A northeast off-ramp,recovery,independent inner,513,516,21,21,4.7,0.17,0.34,16.7,31.9,0,0.0,0.00,88.92,78.69,0,0,0,90.00
+D4 A northeast entrance,moving,receiving approach,519,522,6,6,6.7,0.77,0.91,77.2,70.4,0,0.0,0.00,89.36,88.11,0,0,0,89.21
+D4 A northeast entrance,moving,ramp 1,520,522,6,6,6.7,0.76,0.91,75.6,70.4,0,0.0,0.00,85.83,82.77,0,0,0,85.69
+D4 A northeast entrance,moving,independent inner,518,521,6,6,6.7,0.70,0.39,69.6,39.2,0,0.0,0.00,89.89,89.54,0,0,0,89.85
+D4 A northeast entrance,sustained,receiving approach,519,522,51,36,10.0,11.54,1.65,98.3,96.7,16,137.5,4.95,17.79,0.00,33,13,15,12.20
+D4 A northeast entrance,sustained,ramp 1,520,522,51,36,10.0,11.83,1.65,100.0,96.7,16,137.5,5.00,17.18,0.00,37,16,15,12.02
+D4 A northeast entrance,sustained,independent inner,518,521,51,51,24.0,2.67,1.82,100.0,97.0,0,0.0,0.00,80.82,77.94,0,0,0,80.22
+D4 A northeast entrance,recovery,receiving approach,519,522,21,21,7.5,3.83,1.22,68.1,74.7,15,134.1,6.55,25.75,0.00,26,0,0,90.00
+D4 A northeast entrance,recovery,ramp 1,520,522,21,21,7.5,4.00,1.22,68.7,74.7,16,137.2,6.60,25.03,0.00,26,0,0,86.31
+D4 A northeast entrance,recovery,independent inner,518,521,21,21,4.9,0.42,0.37,40.8,33.1,0,0.0,0.00,88.46,77.94,0,0,0,90.00
+D1 A southwest off-ramp,moving,outside through,599,602,6,6,6.7,0.52,0.47,52.0,46.7,0,0.0,0.00,89.85,89.51,0,0,0,89.82
+D1 A southwest off-ramp,moving,exit,600,380,6,6,6.7,0.65,0.64,64.6,63.9,0,0.0,0.00,60.50,54.50,0,0,0,60.04
+D1 A southwest off-ramp,moving,independent inner,598,601,6,6,6.7,0.49,0.43,48.6,43.0,0,0.0,0.00,89.86,89.53,0,0,0,89.84
+D1 A southwest off-ramp,sustained,outside through,599,602,51,51,24.0,1.76,1.83,98.3,95.5,0,0.0,0.00,81.22,78.25,0,0,0,80.65
+D1 A southwest off-ramp,sustained,exit,600,380,51,51,23.5,2.08,2.90,99.2,99.3,0,0.0,0.00,54.65,45.51,0,0,0,53.96
+D1 A southwest off-ramp,sustained,independent inner,598,601,51,51,24.0,1.78,1.86,100.0,97.0,0,0.0,0.00,81.21,78.25,0,0,0,80.70
+D1 A southwest off-ramp,recovery,outside through,599,602,21,21,4.9,0.30,0.36,29.1,32.8,0,0.0,0.00,88.56,78.25,0,0,0,90.00
+D1 A southwest off-ramp,recovery,exit,600,380,21,21,5.1,0.36,0.64,35.6,52.6,0,0.0,0.00,57.88,45.51,0,0,0,60.32
+D1 A southwest off-ramp,recovery,independent inner,598,601,21,21,4.9,0.28,0.36,27.5,32.5,0,0.0,0.00,88.69,78.25,0,0,0,90.00
+D1 A southwest entrance,moving,receiving approach,604,607,6,6,6.7,0.77,0.91,77.2,70.4,0,0.0,0.00,89.36,88.11,0,0,0,89.21
+D1 A southwest entrance,moving,ramp 1,605,607,6,6,6.7,0.76,0.91,75.6,70.4,0,0.0,0.00,85.83,82.77,0,0,0,85.69
+D1 A southwest entrance,moving,independent inner,603,606,6,6,6.7,0.70,0.39,69.6,39.2,0,0.0,0.00,89.89,89.54,0,0,0,89.85
+D1 A southwest entrance,sustained,receiving approach,604,607,51,36,10.0,11.54,1.65,98.3,96.7,16,137.5,4.95,17.79,0.00,33,13,15,12.20
+D1 A southwest entrance,sustained,ramp 1,605,607,51,36,10.0,11.83,1.65,100.0,96.7,16,137.5,5.00,17.18,0.00,37,16,15,12.02
+D1 A southwest entrance,sustained,independent inner,603,606,51,51,24.0,2.67,1.82,100.0,97.0,0,0.0,0.00,80.82,77.94,0,0,0,80.22
+D1 A southwest entrance,recovery,receiving approach,604,607,21,21,7.5,3.83,1.22,68.1,74.7,15,134.1,6.55,25.75,0.00,26,0,0,90.00
+D1 A southwest entrance,recovery,ramp 1,605,607,21,21,7.5,4.00,1.22,68.7,74.7,16,137.2,6.60,25.03,0.00,26,0,0,86.31
+D1 A southwest entrance,recovery,independent inner,603,606,21,21,4.9,0.42,0.37,40.8,33.1,0,0.0,0.00,88.46,77.94,0,0,0,90.00
+D3 A southwest off-ramp,moving,outside through,579,582,6,6,8.0,0.32,0.47,32.0,47.1,0,0.0,0.00,89.84,89.53,0,0,0,89.80
+D3 A southwest off-ramp,moving,exit,580,394,6,6,6.7,0.42,0.68,42.0,67.9,0,0.0,0.00,58.38,54.50,0,0,0,58.24
+D3 A southwest off-ramp,moving,independent inner,578,581,6,6,6.7,0.32,0.46,31.9,46.3,0,0.0,0.00,89.84,89.54,0,0,0,89.82
+D3 A southwest off-ramp,sustained,outside through,579,582,51,51,24.0,1.06,1.86,98.3,96.6,0,0.0,0.00,81.70,78.69,0,0,0,81.22
+D3 A southwest off-ramp,sustained,exit,580,394,51,51,24.0,1.32,2.94,98.7,99.3,0,0.0,0.00,52.59,45.51,0,0,0,52.03
+D3 A southwest off-ramp,sustained,independent inner,578,581,51,51,24.5,1.07,1.87,99.0,97.0,0,0.0,0.00,81.68,78.69,0,0,0,81.24
+D3 A southwest off-ramp,recovery,outside through,579,582,21,21,4.7,0.18,0.35,17.8,32.2,0,0.0,0.00,88.79,78.69,0,0,0,90.00
+D3 A southwest off-ramp,recovery,exit,580,394,21,21,4.9,0.23,0.62,22.8,52.5,0,0.0,0.00,56.47,45.51,0,0,0,58.79
+D3 A southwest off-ramp,recovery,independent inner,578,581,21,21,4.7,0.17,0.34,16.7,31.9,0,0.0,0.00,88.92,78.69,0,0,0,90.00
+D3 A southwest entrance,moving,receiving approach,584,587,6,6,6.7,0.77,0.91,77.2,70.4,0,0.0,0.00,89.36,88.11,0,0,0,89.21
+D3 A southwest entrance,moving,ramp 1,585,587,6,6,6.7,0.76,0.91,75.6,70.4,0,0.0,0.00,85.83,82.77,0,0,0,85.69
+D3 A southwest entrance,moving,independent inner,583,586,6,6,6.7,0.70,0.39,69.6,39.2,0,0.0,0.00,89.89,89.54,0,0,0,89.85
+D3 A southwest entrance,sustained,receiving approach,584,587,51,36,10.0,11.54,1.65,98.3,96.7,16,137.5,4.95,17.79,0.00,33,13,15,12.20
+D3 A southwest entrance,sustained,ramp 1,585,587,51,36,10.0,11.83,1.65,100.0,96.7,16,137.5,5.00,17.18,0.00,37,16,15,12.02
+D3 A southwest entrance,sustained,independent inner,583,586,51,51,24.0,2.67,1.82,100.0,97.0,0,0.0,0.00,80.82,77.94,0,0,0,80.22
+D3 A southwest entrance,recovery,receiving approach,584,587,21,21,7.5,3.83,1.22,68.1,74.7,15,134.1,6.55,25.75,0.00,26,0,0,90.00
+D3 A southwest entrance,recovery,ramp 1,585,587,21,21,7.5,4.00,1.22,68.7,74.7,16,137.2,6.60,25.03,0.00,26,0,0,86.31
+D3 A southwest entrance,recovery,independent inner,583,586,21,21,4.9,0.42,0.37,40.8,33.1,0,0.0,0.00,88.46,77.94,0,0,0,90.00
+D4 A southwest off-ramp,moving,outside through,549,552,6,6,8.0,0.32,0.47,32.0,47.1,0,0.0,0.00,89.84,89.53,0,0,0,89.80
+D4 A southwest off-ramp,moving,exit,550,398,6,6,6.7,0.42,0.68,42.0,67.9,0,0.0,0.00,58.38,54.50,0,0,0,58.24
+D4 A southwest off-ramp,moving,independent inner,548,551,6,6,6.7,0.32,0.46,31.9,46.3,0,0.0,0.00,89.84,89.54,0,0,0,89.82
+D4 A southwest off-ramp,sustained,outside through,549,552,51,51,24.0,1.06,1.86,98.3,96.6,0,0.0,0.00,81.70,78.69,0,0,0,81.22
+D4 A southwest off-ramp,sustained,exit,550,398,51,51,24.0,1.32,2.94,98.7,99.3,0,0.0,0.00,52.59,45.51,0,0,0,52.03
+D4 A southwest off-ramp,sustained,independent inner,548,551,51,51,24.5,1.07,1.87,99.0,97.0,0,0.0,0.00,81.68,78.69,0,0,0,81.24
+D4 A southwest off-ramp,recovery,outside through,549,552,21,21,4.7,0.18,0.35,17.8,32.2,0,0.0,0.00,88.79,78.69,0,0,0,90.00
+D4 A southwest off-ramp,recovery,exit,550,398,21,21,4.9,0.23,0.62,22.8,52.5,0,0.0,0.00,56.47,45.51,0,0,0,58.79
+D4 A southwest off-ramp,recovery,independent inner,548,551,21,21,4.7,0.17,0.34,16.7,31.9,0,0.0,0.00,88.92,78.69,0,0,0,90.00
+D4 A southwest entrance,moving,receiving approach,554,557,6,6,6.7,0.77,0.91,77.2,70.4,0,0.0,0.00,89.36,88.11,0,0,0,89.21
+D4 A southwest entrance,moving,ramp 1,555,557,6,6,6.7,0.76,0.91,75.6,70.4,0,0.0,0.00,85.83,82.77,0,0,0,85.69
+D4 A southwest entrance,moving,independent inner,553,556,6,6,6.7,0.70,0.39,69.6,39.2,0,0.0,0.00,89.89,89.54,0,0,0,89.85
+D4 A southwest entrance,sustained,receiving approach,554,557,51,36,10.0,11.54,1.65,98.3,96.7,16,137.5,4.95,17.79,0.00,33,13,15,12.20
+D4 A southwest entrance,sustained,ramp 1,555,557,51,36,10.0,11.83,1.65,100.0,96.7,16,137.5,5.00,17.18,0.00,37,16,15,12.02
+D4 A southwest entrance,sustained,independent inner,553,556,51,51,24.0,2.67,1.82,100.0,97.0,0,0.0,0.00,80.82,77.94,0,0,0,80.22
+D4 A southwest entrance,recovery,receiving approach,554,557,21,21,7.5,3.83,1.22,68.1,74.7,15,134.1,6.55,25.75,0.00,26,0,0,90.00
+D4 A southwest entrance,recovery,ramp 1,555,557,21,21,7.5,4.00,1.22,68.7,74.7,16,137.2,6.60,25.03,0.00,26,0,0,86.31
+D4 A southwest entrance,recovery,independent inner,553,556,21,21,4.9,0.42,0.37,40.8,33.1,0,0.0,0.00,88.46,77.94,0,0,0,90.00
+D2 B east off-ramp,moving,outside through,644,647,6,6,8.0,0.31,0.47,31.3,47.2,0,0.0,0.00,89.84,89.54,0,0,0,89.80
+D2 B east off-ramp,moving,exit,645,412,6,6,6.7,0.40,0.68,40.0,68.2,0,0.0,0.00,58.33,54.51,0,0,0,58.19
+D2 B east off-ramp,moving,independent inner,643,646,6,6,6.7,0.31,0.46,31.3,46.4,0,0.0,0.00,89.85,89.54,0,0,0,89.83
+D2 B east off-ramp,sustained,outside through,644,647,51,51,24.0,1.04,1.86,98.3,96.6,0,0.0,0.00,81.66,78.66,0,0,0,81.16
+D2 B east off-ramp,sustained,exit,645,412,51,51,24.0,1.26,2.94,98.7,99.3,0,0.0,0.00,52.52,45.53,0,0,0,51.96
+D2 B east off-ramp,sustained,independent inner,643,646,51,51,24.5,1.05,1.86,99.0,97.0,0,0.0,0.00,81.67,78.69,0,0,0,81.23
+D2 B east off-ramp,recovery,outside through,644,647,21,21,4.7,0.17,0.35,17.4,32.2,0,0.0,0.00,88.77,78.66,0,0,0,90.00
+D2 B east off-ramp,recovery,exit,645,412,21,21,4.9,0.22,0.62,21.7,52.4,0,0.0,0.00,56.46,45.53,0,0,0,58.76
+D2 B east off-ramp,recovery,independent inner,643,646,21,21,4.7,0.16,0.34,16.4,31.9,0,0.0,0.00,88.92,78.69,0,0,0,90.00
+D2 B east entrance,moving,receiving approach,649,652,6,6,6.7,0.77,0.91,77.2,70.4,0,0.0,0.00,89.36,88.11,0,0,0,89.21
+D2 B east entrance,moving,ramp 1,650,652,6,6,6.7,0.76,0.91,75.6,70.4,0,0.0,0.00,85.82,82.76,0,0,0,85.68
+D2 B east entrance,moving,independent inner,648,651,6,6,6.7,0.70,0.39,69.6,39.1,0,0.0,0.00,89.89,89.54,0,0,0,89.85
+D2 B east entrance,sustained,receiving approach,649,652,51,36,10.0,11.54,1.65,98.3,96.7,16,137.5,4.90,17.80,0.00,33,14,15,12.21
+D2 B east entrance,sustained,ramp 1,650,652,51,36,10.0,11.83,1.65,100.0,96.7,16,137.5,5.00,17.15,0.00,37,16,15,11.96
+D2 B east entrance,sustained,independent inner,648,651,51,51,24.0,2.67,1.83,100.0,97.0,0,0.0,0.00,80.82,77.93,0,0,0,80.22
+D2 B east entrance,recovery,receiving approach,649,652,21,21,7.5,3.85,1.22,68.2,74.8,15,134.1,6.45,25.69,0.00,26,0,0,90.00
+D2 B east entrance,recovery,ramp 1,650,652,21,21,7.5,4.01,1.22,68.8,74.8,16,137.2,6.55,24.98,0.00,26,0,0,86.30
+D2 B east entrance,recovery,independent inner,648,651,21,21,4.9,0.42,0.37,40.8,33.2,0,0.0,0.00,88.45,77.93,0,0,0,90.00
+D5 B east off-ramp,moving,outside through,671,674,6,6,6.7,0.77,0.47,77.2,46.7,0,0.0,0.00,89.88,89.52,0,0,0,89.85
+D5 B east off-ramp,moving,exit,672,426,6,6,5.3,0.85,0.61,85.1,61.2,0,0.0,0.00,63.97,54.51,0,0,0,62.84
+D5 B east off-ramp,moving,independent inner,670,673,6,6,6.7,0.70,0.39,69.6,38.8,0,0.0,0.00,89.88,89.51,0,0,0,89.84
+D5 B east off-ramp,sustained,outside through,671,674,51,51,23.5,2.62,1.79,98.3,94.0,0,0.0,0.00,80.80,77.93,0,0,0,80.15
+D5 B east off-ramp,sustained,exit,672,426,51,51,23.5,2.97,2.85,100.0,98.7,0,0.0,0.00,57.12,45.51,0,0,0,56.22
+D5 B east off-ramp,sustained,independent inner,670,673,51,51,24.0,2.67,1.82,100.0,97.0,0,0.0,0.00,80.80,77.94,0,0,0,80.21
+D5 B east off-ramp,recovery,outside through,671,674,21,21,5.1,0.44,0.38,42.4,33.5,0,0.0,0.00,88.28,77.93,0,0,0,90.00
+D5 B east off-ramp,recovery,exit,672,426,21,21,5.3,0.51,0.65,48.9,52.4,0,0.0,0.00,60.18,45.51,0,0,0,62.90
+D5 B east off-ramp,recovery,independent inner,670,673,21,21,4.9,0.42,0.37,40.8,33.2,0,0.0,0.00,88.45,77.94,0,0,0,90.00
+D5 B east entrance,moving,receiving approach,676,679,6,6,6.7,0.77,0.91,77.2,70.4,0,0.0,0.00,89.36,88.11,0,0,0,89.21
+D5 B east entrance,moving,ramp 1,677,679,6,6,6.7,0.76,0.91,75.6,70.4,0,0.0,0.00,85.83,82.78,0,0,0,85.69
+D5 B east entrance,moving,independent inner,675,678,6,6,6.7,0.70,0.40,69.6,39.6,0,0.0,0.00,89.89,89.54,0,0,0,89.85
+D5 B east entrance,sustained,receiving approach,676,679,51,36,10.0,11.54,1.65,98.3,96.7,16,137.5,4.95,17.80,0.00,33,13,15,12.22
+D5 B east entrance,sustained,ramp 1,677,679,51,36,10.0,11.83,1.65,100.0,96.7,16,137.5,5.00,17.15,0.00,37,16,15,11.96
+D5 B east entrance,sustained,independent inner,675,678,51,51,24.0,2.67,1.82,100.0,97.1,0,0.0,0.00,80.82,77.94,0,0,0,80.22
+D5 B east entrance,recovery,receiving approach,676,679,21,21,7.5,3.85,1.22,68.2,74.8,15,134.2,6.55,25.70,0.00,26,0,0,90.00
+D5 B east entrance,recovery,ramp 1,677,679,21,21,7.5,4.01,1.22,68.8,74.8,16,137.2,6.55,25.00,0.00,26,0,0,86.31
+D5 B east entrance,recovery,independent inner,675,678,21,21,4.9,0.42,0.37,40.8,33.1,0,0.0,0.00,88.46,77.94,0,0,0,90.00
+D2 B south off-ramp,moving,outside through,736,739,6,6,8.0,0.33,0.47,32.7,47.0,0,0.0,0.00,89.84,89.52,0,0,0,89.80
+D2 B south off-ramp,moving,exit,737,432,6,6,6.7,0.43,0.68,42.7,67.7,0,0.0,0.00,58.39,54.50,0,0,0,58.22
+D2 B south off-ramp,moving,independent inner,735,738,6,6,6.7,0.32,0.46,32.4,46.2,0,0.0,0.00,89.84,89.53,0,0,0,89.82
+D2 B south off-ramp,sustained,outside through,736,739,51,51,24.0,1.08,1.84,98.3,96.6,0,0.0,0.00,81.66,78.66,0,0,0,81.16
+D2 B south off-ramp,sustained,exit,737,432,51,51,24.0,1.34,2.94,98.7,99.3,0,0.0,0.00,52.63,45.51,0,0,0,52.07
+D2 B south off-ramp,sustained,independent inner,735,738,51,51,24.5,1.09,1.87,99.1,97.0,0,0.0,0.00,81.62,78.64,0,0,0,81.17
+D2 B south off-ramp,recovery,outside through,736,739,21,21,4.7,0.18,0.35,18.2,32.2,0,0.0,0.00,88.77,78.66,0,0,0,90.00
+D2 B south off-ramp,recovery,exit,737,432,21,21,4.9,0.23,0.62,23.2,52.2,0,0.0,0.00,56.49,45.51,0,0,0,58.82
+D2 B south off-ramp,recovery,independent inner,735,738,21,21,4.7,0.17,0.35,17.1,31.9,0,0.0,0.00,88.90,78.64,0,0,0,90.00
+D2 B south entrance,moving,receiving approach,741,744,6,6,6.7,0.77,0.92,77.2,70.7,0,0.0,0.00,89.36,88.11,0,0,0,89.21
+D2 B south entrance,moving,ramp 1,742,744,6,6,6.7,0.75,0.92,75.4,70.7,0,0.0,0.00,85.82,82.76,0,0,0,85.70
+D2 B south entrance,moving,independent inner,740,743,6,6,6.7,0.70,0.39,69.6,39.2,0,0.0,0.00,89.89,89.54,0,0,0,89.85
+D2 B south entrance,sustained,receiving approach,741,744,51,36,10.0,11.54,1.65,98.3,96.8,16,137.5,4.95,17.80,0.00,33,13,15,12.25
+D2 B south entrance,sustained,ramp 1,742,744,51,36,10.0,11.83,1.65,100.0,96.8,16,137.5,5.00,17.17,0.00,37,16,15,12.07
+D2 B south entrance,sustained,independent inner,740,743,51,51,24.0,2.67,1.82,100.0,97.0,0,0.0,0.00,80.82,77.94,0,0,0,80.22
+D2 B south entrance,recovery,receiving approach,741,744,21,21,7.5,3.84,1.22,68.1,74.7,15,134.3,6.55,25.76,0.00,26,0,0,90.00
+D2 B south entrance,recovery,ramp 1,742,744,21,21,7.5,3.99,1.22,68.7,74.7,16,137.2,6.55,25.04,0.00,26,0,0,86.32
+D2 B south entrance,recovery,independent inner,740,743,21,21,4.9,0.42,0.37,40.8,33.1,0,0.0,0.00,88.46,77.94,0,0,0,90.00
+D5 B south off-ramp,moving,outside through,706,709,6,6,8.0,0.32,0.47,32.0,47.1,0,0.0,0.00,89.84,89.52,0,0,0,89.80
+D5 B south off-ramp,moving,exit,707,446,6,6,6.7,0.41,0.68,41.3,68.0,0,0.0,0.00,58.38,54.51,0,0,0,58.24
+D5 B south off-ramp,moving,independent inner,705,708,6,6,6.7,0.32,0.46,31.9,46.3,0,0.0,0.00,89.84,89.54,0,0,0,89.82
+D5 B south off-ramp,sustained,outside through,706,709,51,51,24.0,1.06,1.84,98.3,96.6,0,0.0,0.00,81.67,78.67,0,0,0,81.18
+D5 B south off-ramp,sustained,exit,707,446,51,51,24.0,1.30,2.94,98.7,99.3,0,0.0,0.00,52.59,45.52,0,0,0,52.04
+D5 B south off-ramp,sustained,independent inner,705,708,51,51,24.5,1.07,1.86,99.0,97.0,0,0.0,0.00,81.65,78.67,0,0,0,81.21
+D5 B south off-ramp,recovery,outside through,706,709,21,21,4.7,0.18,0.35,17.8,32.2,0,0.0,0.00,88.78,78.67,0,0,0,90.00
+D5 B south off-ramp,recovery,exit,707,446,21,21,4.9,0.22,0.62,22.5,52.4,0,0.0,0.00,56.48,45.52,0,0,0,58.79
+D5 B south off-ramp,recovery,independent inner,705,708,21,21,4.7,0.17,0.34,16.7,31.9,0,0.0,0.00,88.91,78.67,0,0,0,90.00
+D5 B south entrance,moving,receiving approach,711,714,6,6,6.7,0.77,0.91,77.2,70.4,0,0.0,0.00,89.36,88.11,0,0,0,89.21
+D5 B south entrance,moving,ramp 1,712,714,6,6,6.7,0.76,0.91,75.6,70.4,0,0.0,0.00,85.82,82.76,0,0,0,85.68
+D5 B south entrance,moving,independent inner,710,713,6,6,6.7,0.70,0.39,69.6,39.1,0,0.0,0.00,89.89,89.54,0,0,0,89.85
+D5 B south entrance,sustained,receiving approach,711,714,51,36,10.0,11.54,1.65,98.3,96.7,16,137.5,4.90,17.78,0.00,33,13,15,12.14
+D5 B south entrance,sustained,ramp 1,712,714,51,36,10.0,11.83,1.65,100.0,96.7,16,137.5,5.00,17.19,0.00,37,16,15,12.05
+D5 B south entrance,sustained,independent inner,710,713,51,51,24.0,2.67,1.82,100.0,97.0,0,0.0,0.00,80.82,77.94,0,0,0,80.22
+D5 B south entrance,recovery,receiving approach,711,714,21,21,7.5,3.84,1.22,68.2,74.8,15,134.1,6.50,25.67,0.00,26,0,0,90.00
+D5 B south entrance,recovery,ramp 1,712,714,21,21,7.5,4.01,1.22,68.8,74.8,16,137.3,6.55,25.02,0.00,26,0,0,86.30
+D5 B south entrance,recovery,independent inner,710,713,21,21,4.9,0.42,0.37,40.8,33.1,0,0.0,0.00,88.46,77.94,0,0,0,90.00
+Cloverleaf A northeast return,moving,receiving approach,479,482,6,6,6.7,0.78,1.34,77.8,79.6,0,0.0,0.00,87.17,83.14,0,0,0,86.25
+Cloverleaf A northeast return,moving,ramp 1,480,482,6,6,6.7,1.51,1.34,95.7,79.6,0,0.0,0.00,84.50,80.17,0,0,0,83.90
+Cloverleaf A northeast return,moving,ramp 2,480,482,6,6,5.3,1.51,1.34,95.7,79.6,0,0.0,0.00,81.77,78.89,0,0,0,81.45
+Cloverleaf A northeast return,moving,independent inner,478,481,6,6,5.3,0.65,0.37,65.2,37.4,0,0.0,0.00,89.88,89.53,0,0,0,89.84
+Cloverleaf A northeast return,sustained,receiving approach,479,482,51,36,10.0,11.58,1.73,98.3,99.0,16,137.5,5.00,17.68,0.00,34,14,15,12.13
+Cloverleaf A northeast return,sustained,ramp 1,480,482,51,18,5.0,13.70,1.73,100.0,99.0,16,137.5,6.55,15.32,0.00,23,16,33,12.23
+Cloverleaf A northeast return,sustained,ramp 2,480,482,51,18,6.0,13.70,1.73,100.0,99.0,16,137.5,6.90,16.26,0.00,24,16,33,11.99
+Cloverleaf A northeast return,sustained,independent inner,478,481,51,51,24.5,2.71,1.84,100.0,96.1,0,0.0,0.00,80.56,77.94,0,0,0,80.19
+Cloverleaf A northeast return,recovery,receiving approach,479,482,21,21,7.5,3.89,1.57,69.6,89.3,15,134.9,6.60,25.35,0.00,26,0,0,89.95
+Cloverleaf A northeast return,recovery,ramp 1,480,482,21,21,5.9,7.23,1.57,83.9,89.3,16,137.3,3.55,23.22,0.00,20,0,0,86.17
+Cloverleaf A northeast return,recovery,ramp 2,480,482,21,21,5.7,7.23,1.57,83.9,89.3,16,137.3,4.65,23.02,0.00,18,0,0,82.60
+Cloverleaf A northeast return,recovery,independent inner,478,481,20,20,4.9,0.41,0.36,40.6,32.7,0,0.0,0.00,88.52,77.94,0,0,0,90.00
+Cloverleaf A southwest return,moving,receiving approach,594,597,6,6,8.0,0.77,0.00,76.7,0.0,0,0.0,0.00,90.00,90.00,0,0,0,90.00
+Cloverleaf A southwest return,moving,ramp 1,595,597,6,6,6.7,1.49,0.00,95.7,0.0,0,0.0,0.00,88.46,85.44,0,0,0,88.55
+Cloverleaf A southwest return,moving,ramp 2,595,597,6,6,6.7,1.49,0.00,95.7,0.0,0,0.0,0.00,84.54,82.15,0,0,0,84.72
+Cloverleaf A southwest return,moving,independent inner,593,596,6,6,6.7,0.65,0.00,64.8,0.0,0,0.0,0.00,90.00,90.00,0,0,0,90.00
+Cloverleaf A southwest return,sustained,receiving approach,594,597,51,37,10.5,11.44,0.00,98.3,0.0,16,137.5,4.80,11.41,0.00,34,16,14,6.70
+Cloverleaf A southwest return,sustained,ramp 1,595,597,51,18,5.5,13.60,0.00,100.0,0.0,16,137.4,6.30,9.55,0.00,23,14,33,6.41
+Cloverleaf A southwest return,sustained,ramp 2,595,597,51,18,5.5,13.60,0.00,100.0,0.0,16,137.4,6.65,10.03,0.00,24,14,33,6.21
+Cloverleaf A southwest return,sustained,independent inner,593,596,51,51,24.5,2.65,0.00,100.0,0.0,0,0.0,0.00,83.63,79.45,0,0,0,83.61
+Cloverleaf A southwest return,recovery,receiving approach,594,597,21,21,7.3,4.04,0.00,68.5,0.0,16,137.3,6.35,13.19,0.00,27,0,0,90.00
+Cloverleaf A southwest return,recovery,ramp 1,595,597,21,21,5.7,6.71,0.00,82.6,0.0,15,135.2,3.35,13.30,0.00,19,0,0,88.82
+Cloverleaf A southwest return,recovery,ramp 2,595,597,21,21,5.7,6.71,0.00,82.6,0.0,15,135.2,4.45,13.08,0.00,17,0,0,84.51
+Cloverleaf A southwest return,recovery,independent inner,593,596,20,20,4.7,0.41,0.00,40.5,0.0,0,0.0,0.00,89.57,81.41,0,0,0,90.00
+Cloverleaf B east return,moving,receiving approach,639,642,6,6,6.7,0.78,1.34,77.8,79.6,0,0.0,0.00,87.17,83.14,0,0,0,86.25
+Cloverleaf B east return,moving,ramp 1,640,642,6,6,6.7,1.51,1.34,95.7,79.6,0,0.0,0.00,84.50,80.16,0,0,0,83.89
+Cloverleaf B east return,moving,ramp 2,640,642,6,6,5.3,1.51,1.34,95.7,79.6,0,0.0,0.00,81.77,78.88,0,0,0,81.45
+Cloverleaf B east return,moving,independent inner,638,641,6,6,5.3,0.65,0.37,65.2,37.3,0,0.0,0.00,89.88,89.53,0,0,0,89.84
+Cloverleaf B east return,sustained,receiving approach,639,642,51,36,10.0,11.58,1.73,98.3,99.0,16,137.5,5.00,17.66,0.00,34,14,15,12.12
+Cloverleaf B east return,sustained,ramp 1,640,642,51,18,5.0,13.70,1.73,100.0,99.0,16,137.5,6.60,15.29,0.00,23,16,33,12.19
+Cloverleaf B east return,sustained,ramp 2,640,642,51,18,6.0,13.70,1.73,100.0,99.0,16,137.5,6.85,16.28,0.00,24,16,33,12.01
+Cloverleaf B east return,sustained,independent inner,638,641,51,51,24.5,2.71,1.84,100.0,96.1,0,0.0,0.00,80.56,77.94,0,0,0,80.19
+Cloverleaf B east return,recovery,receiving approach,639,642,21,21,7.5,3.90,1.58,69.7,89.3,15,135.0,6.60,25.31,0.00,26,0,0,89.95
+Cloverleaf B east return,recovery,ramp 1,640,642,21,21,5.9,7.25,1.58,83.9,89.3,16,137.3,3.55,23.12,0.00,20,0,0,86.16
+Cloverleaf B east return,recovery,ramp 2,640,642,21,21,5.7,7.25,1.58,83.9,89.3,16,137.3,4.65,23.04,0.00,18,0,0,82.59
+Cloverleaf B east return,recovery,independent inner,638,641,20,20,4.9,0.41,0.36,40.6,32.7,0,0.0,0.00,88.52,77.94,0,0,0,90.00
+Cloverleaf B south return,moving,receiving approach,751,754,6,6,6.7,0.78,1.34,77.8,79.6,0,0.0,0.00,87.17,83.14,0,0,0,86.25
+Cloverleaf B south return,moving,ramp 1,752,754,6,6,6.7,1.51,1.34,95.7,79.6,0,0.0,0.00,84.50,80.16,0,0,0,83.89
+Cloverleaf B south return,moving,ramp 2,752,754,6,6,5.3,1.51,1.34,95.7,79.6,0,0.0,0.00,81.77,78.88,0,0,0,81.45
+Cloverleaf B south return,moving,independent inner,750,753,6,6,5.3,0.65,0.37,65.2,37.3,0,0.0,0.00,89.88,89.53,0,0,0,89.84
+Cloverleaf B south return,sustained,receiving approach,751,754,51,36,10.0,11.58,1.73,98.3,99.0,16,137.5,5.00,17.66,0.00,34,14,15,12.12
+Cloverleaf B south return,sustained,ramp 1,752,754,51,18,5.0,13.70,1.73,100.0,99.0,16,137.5,6.60,15.29,0.00,23,16,33,12.19
+Cloverleaf B south return,sustained,ramp 2,752,754,51,18,6.0,13.70,1.73,100.0,99.0,16,137.5,6.85,16.28,0.00,24,16,33,12.01
+Cloverleaf B south return,sustained,independent inner,750,753,51,51,24.5,2.71,1.84,100.0,96.1,0,0.0,0.00,80.56,77.94,0,0,0,80.19
+Cloverleaf B south return,recovery,receiving approach,751,754,21,21,7.5,3.90,1.58,69.7,89.3,15,135.0,6.60,25.31,0.00,26,0,0,89.95
+Cloverleaf B south return,recovery,ramp 1,752,754,21,21,5.9,7.25,1.58,83.9,89.3,16,137.3,3.55,23.12,0.00,20,0,0,86.16
+Cloverleaf B south return,recovery,ramp 2,752,754,21,21,5.7,7.25,1.58,83.9,89.3,16,137.3,4.65,23.04,0.00,18,0,0,82.59
+Cloverleaf B south return,recovery,independent inner,750,753,20,20,4.9,0.41,0.36,40.6,32.7,0,0.0,0.00,88.52,77.94,0,0,0,90.00
+Cloverleaf B east loop arrival,moving,receiving approach,689,691,6,6,8.0,0.44,0.00,44.0,0.0,0,0.0,0.00,57.60,57.60,0,0,0,57.60
+Cloverleaf B east loop arrival,moving,ramp 1,690,691,6,6,6.7,0.49,0.00,48.7,0.0,0,0.0,0.00,52.88,49.34,0,0,0,52.80
+Cloverleaf B east loop arrival,sustained,receiving approach,689,691,51,27,10.5,5.18,0.00,98.3,0.0,6,46.2,4.65,9.27,0.00,39,5,24,7.52
+Cloverleaf B east loop arrival,sustained,ramp 1,690,691,51,27,10.5,5.29,0.00,98.7,0.0,6,45.9,4.50,8.97,0.00,40,4,24,7.82
+Cloverleaf B east loop arrival,recovery,receiving approach,689,691,21,21,5.3,0.68,0.00,35.3,0.0,5,43.5,3.65,26.41,0.00,9,0,0,57.60
+Cloverleaf B east loop arrival,recovery,ramp 1,690,691,21,21,5.5,0.75,0.00,37.7,0.0,6,45.0,3.50,23.69,0.00,10,0,0,52.78
+Cloverleaf A northeast outer arrival,moving,receiving approach,538,540,6,6,6.7,0.48,0.36,48.0,36.1,0,0.0,0.00,57.11,56.59,0,0,0,56.99
+Cloverleaf A northeast outer arrival,moving,ramp 1,539,540,6,6,6.7,0.53,0.36,53.3,36.1,0,0.0,0.00,53.33,48.49,0,0,0,53.42
+Cloverleaf A northeast outer arrival,sustained,receiving approach,538,540,51,28,10.5,5.52,0.58,98.3,58.4,7,49.7,4.65,15.64,0.00,37,5,23,13.21
+Cloverleaf A northeast outer arrival,sustained,ramp 1,539,540,51,28,10.5,5.64,0.58,98.7,58.4,7,49.8,4.50,15.16,0.00,40,7,23,13.65
+Cloverleaf A northeast outer arrival,recovery,receiving approach,538,540,21,21,5.7,0.81,0.31,38.7,31.1,6,48.8,3.55,34.36,0.00,10,0,0,57.60
+Cloverleaf A northeast outer arrival,recovery,ramp 1,539,540,21,21,5.7,0.88,0.31,41.2,31.1,7,49.6,3.65,32.09,0.00,10,0,0,53.61
+Cloverleaf B south outer arrival,moving,receiving approach,770,772,6,6,6.7,0.48,0.36,47.9,35.7,0,0.0,0.00,57.12,56.58,0,0,0,56.99
+Cloverleaf B south outer arrival,moving,ramp 1,771,772,6,6,6.7,0.53,0.36,53.2,35.7,0,0.0,0.00,53.27,48.22,0,0,0,53.35
+Cloverleaf B south outer arrival,sustained,receiving approach,770,772,51,28,10.5,5.55,0.57,98.3,56.6,7,49.4,4.25,15.30,0.00,40,7,23,13.62
+Cloverleaf B south outer arrival,sustained,ramp 1,771,772,51,27,10.0,5.65,0.57,98.7,56.6,7,49.4,4.10,14.79,0.00,40,4,24,13.08
+Cloverleaf B south outer arrival,recovery,receiving approach,770,772,21,21,5.7,0.88,0.31,39.1,31.1,7,49.2,3.60,32.77,0.00,11,0,0,57.60
+Cloverleaf B south outer arrival,recovery,ramp 1,771,772,21,21,5.7,0.78,0.31,39.6,31.1,6,47.7,3.50,33.67,0.00,10,0,0,53.60
+Cloverleaf A northeast loop arrival,moving,receiving approach,532,534,6,6,8.0,0.43,0.00,42.7,0.0,0,0.0,0.00,57.60,57.60,0,0,0,57.60
+Cloverleaf A northeast loop arrival,moving,ramp 1,533,534,6,6,6.7,0.47,0.00,46.7,0.0,0,0.0,0.00,53.10,49.75,0,0,0,53.04
+Cloverleaf A northeast loop arrival,sustained,receiving approach,532,534,51,27,10.5,5.01,0.00,98.3,0.0,6,43.5,4.35,9.22,0.00,40,5,24,7.66
+Cloverleaf A northeast loop arrival,sustained,ramp 1,533,534,51,27,10.5,5.11,0.00,98.7,0.0,6,43.5,4.10,8.90,0.00,40,4,24,7.89
+Cloverleaf A northeast loop arrival,recovery,receiving approach,532,534,21,21,5.3,0.67,0.00,34.6,0.0,5,42.9,3.70,25.91,0.00,9,0,0,57.60
+Cloverleaf A northeast loop arrival,recovery,ramp 1,533,534,21,21,5.5,0.74,0.00,36.8,0.0,6,43.3,3.65,23.28,0.00,11,0,0,52.99
+Cloverleaf B east outer arrival,moving,receiving approach,695,697,6,6,6.7,0.49,0.36,48.6,36.1,0,0.0,0.00,57.12,56.58,0,0,0,57.00
+Cloverleaf B east outer arrival,moving,ramp 1,696,697,6,6,6.7,0.54,0.36,54.0,36.1,0,0.0,0.00,53.27,48.06,0,0,0,53.34
+Cloverleaf B east outer arrival,sustained,receiving approach,695,697,51,28,10.5,5.57,0.59,98.3,59.2,7,50.3,4.80,15.65,0.00,37,5,23,13.16
+Cloverleaf B east outer arrival,sustained,ramp 1,696,697,51,28,10.5,5.70,0.59,98.7,59.2,7,50.4,4.20,15.13,0.00,40,7,23,13.59
+Cloverleaf B east outer arrival,recovery,receiving approach,695,697,21,21,5.7,0.81,0.32,38.8,31.5,6,49.0,3.60,34.37,0.00,10,0,0,57.60
+Cloverleaf B east outer arrival,recovery,ramp 1,696,697,21,21,5.7,0.89,0.32,41.5,31.5,7,50.2,3.55,32.14,0.00,10,0,0,53.66
+Cloverleaf A southwest loop arrival,moving,receiving approach,617,619,6,6,8.0,0.43,0.00,42.7,0.0,0,0.0,0.00,57.60,57.60,0,0,0,57.60
+Cloverleaf A southwest loop arrival,moving,ramp 1,618,619,6,6,6.7,0.47,0.00,47.3,0.0,0,0.0,0.00,53.12,49.75,0,0,0,53.06
+Cloverleaf A southwest loop arrival,sustained,receiving approach,617,619,51,27,10.5,5.04,0.00,98.3,0.0,6,43.9,4.20,9.22,0.00,40,5,24,7.61
+Cloverleaf A southwest loop arrival,sustained,ramp 1,618,619,51,27,10.5,5.14,0.00,98.7,0.0,6,43.9,3.90,8.90,0.00,41,4,24,7.88
+Cloverleaf A southwest loop arrival,recovery,receiving approach,617,619,21,21,5.3,0.67,0.00,34.6,0.0,5,43.0,3.65,25.92,0.00,9,0,0,57.60
+Cloverleaf A southwest loop arrival,recovery,ramp 1,618,619,21,21,5.5,0.74,0.00,37.1,0.0,6,43.6,3.65,23.30,0.00,10,0,0,53.00
+Cloverleaf B south loop arrival,moving,receiving approach,764,766,6,6,8.0,0.43,0.00,43.3,0.0,0,0.0,0.00,57.60,57.60,0,0,0,57.60
+Cloverleaf B south loop arrival,moving,ramp 1,765,766,6,6,6.7,0.48,0.00,48.0,0.0,0,0.0,0.00,52.98,49.34,0,0,0,52.92
+Cloverleaf B south loop arrival,sustained,receiving approach,764,766,51,27,10.5,5.12,0.00,98.3,0.0,6,45.1,3.95,9.14,0.00,39,5,24,7.40
+Cloverleaf B south loop arrival,sustained,ramp 1,765,766,51,27,10.5,5.22,0.00,98.7,0.0,6,45.0,3.75,8.84,0.00,40,4,24,7.68
+Cloverleaf B south loop arrival,recovery,receiving approach,764,766,21,21,5.3,0.67,0.00,34.9,0.0,5,43.3,3.70,25.89,0.00,9,0,0,57.60
+Cloverleaf B south loop arrival,recovery,ramp 1,765,766,21,21,5.5,0.74,0.00,37.4,0.0,6,44.4,3.55,23.23,0.00,10,0,0,52.86
+Cloverleaf A southwest outer arrival,moving,receiving approach,623,625,6,6,6.7,0.48,0.36,48.0,36.1,0,0.0,0.00,57.11,56.59,0,0,0,56.99
+Cloverleaf A southwest outer arrival,moving,ramp 1,624,625,6,6,6.7,0.53,0.36,53.3,36.1,0,0.0,0.00,53.33,48.49,0,0,0,53.42
+Cloverleaf A southwest outer arrival,sustained,receiving approach,623,625,51,28,10.5,5.52,0.58,98.3,58.4,7,49.7,4.65,15.64,0.00,37,5,23,13.21
+Cloverleaf A southwest outer arrival,sustained,ramp 1,624,625,51,28,10.5,5.64,0.58,98.7,58.4,7,49.8,4.50,15.16,0.00,40,7,23,13.65
+Cloverleaf A southwest outer arrival,recovery,receiving approach,623,625,21,21,5.7,0.81,0.31,38.7,31.1,6,48.8,3.55,34.36,0.00,10,0,0,57.60
+Cloverleaf A southwest outer arrival,recovery,ramp 1,624,625,21,21,5.7,0.88,0.31,41.2,31.1,7,49.6,3.65,32.09,0.00,10,0,0,53.61
+Gateway 1 external outbound,moving,through 1,611,-1,6,6,8.0,0.77,0.00,76.7,0.0,0,0.0,0.00,90.00,90.00,0,0,0,90.00
+Gateway 1 external outbound,moving,through 2,612,-1,6,6,6.7,0.73,0.00,73.4,0.0,0,0.0,0.00,90.00,90.00,0,0,0,90.00
+Gateway 1 external outbound,sustained,through 1,611,-1,51,51,24.0,2.53,0.00,98.3,0.0,0,0.0,0.00,84.41,78.64,0,0,0,84.19
+Gateway 1 external outbound,sustained,through 2,612,-1,51,51,24.5,2.55,0.00,99.9,0.0,0,0.0,0.00,84.42,70.31,0,0,0,84.20
+Gateway 1 external outbound,recovery,through 1,611,-1,21,21,4.7,0.44,0.00,42.3,0.0,0,0.0,0.00,89.54,82.04,0,0,0,90.00
+Gateway 1 external outbound,recovery,through 2,612,-1,21,21,4.7,0.43,0.00,41.5,0.0,0,0.0,0.00,89.56,82.04,0,0,0,90.00
+Gateway 2 external outbound,moving,through 1,526,-1,6,6,8.0,0.77,0.00,76.7,0.0,0,0.0,0.00,90.00,90.00,0,0,0,90.00
+Gateway 2 external outbound,moving,through 2,527,-1,6,6,6.7,0.73,0.00,73.4,0.0,0,0.0,0.00,90.00,90.00,0,0,0,90.00
+Gateway 2 external outbound,sustained,through 1,526,-1,51,51,24.0,2.53,0.00,98.3,0.0,0,0.0,0.00,84.41,78.64,0,0,0,84.19
+Gateway 2 external outbound,sustained,through 2,527,-1,51,51,24.5,2.55,0.00,99.9,0.0,0,0.0,0.00,84.42,70.31,0,0,0,84.20
+Gateway 2 external outbound,recovery,through 1,526,-1,21,21,4.7,0.44,0.00,42.3,0.0,0,0.0,0.00,89.54,82.04,0,0,0,90.00
+Gateway 2 external outbound,recovery,through 2,527,-1,21,21,4.7,0.43,0.00,41.5,0.0,0,0.0,0.00,89.56,82.04,0,0,0,90.00
+Gateway 3 external outbound,moving,through 1,758,-1,6,6,8.0,0.77,0.00,76.7,0.0,0,0.0,0.00,90.00,90.00,0,0,0,90.00
+Gateway 3 external outbound,moving,through 2,759,-1,6,6,6.7,0.73,0.00,73.4,0.0,0,0.0,0.00,90.00,90.00,0,0,0,90.00
+Gateway 3 external outbound,sustained,through 1,758,-1,51,51,24.0,2.53,0.00,98.3,0.0,0,0.0,0.00,84.41,78.64,0,0,0,84.19
+Gateway 3 external outbound,sustained,through 2,759,-1,51,51,24.5,2.55,0.00,99.9,0.0,0,0.0,0.00,84.42,70.31,0,0,0,84.20
+Gateway 3 external outbound,recovery,through 1,758,-1,21,21,4.7,0.44,0.00,42.3,0.0,0,0.0,0.00,89.54,82.04,0,0,0,90.00
+Gateway 3 external outbound,recovery,through 2,759,-1,21,21,4.7,0.43,0.00,41.5,0.0,0,0.0,0.00,89.56,82.04,0,0,0,90.00
+Gateway 4 external outbound,moving,through 1,683,-1,6,6,8.0,0.77,0.00,76.7,0.0,0,0.0,0.00,90.00,90.00,0,0,0,90.00
+Gateway 4 external outbound,moving,through 2,684,-1,6,6,6.7,0.73,0.00,73.4,0.0,0,0.0,0.00,90.00,90.00,0,0,0,90.00
+Gateway 4 external outbound,sustained,through 1,683,-1,51,51,24.0,2.53,0.00,98.3,0.0,0,0.0,0.00,84.41,78.64,0,0,0,84.19
+Gateway 4 external outbound,sustained,through 2,684,-1,51,51,24.5,2.55,0.00,99.9,0.0,0,0.0,0.00,84.42,70.31,0,0,0,84.20
+Gateway 4 external outbound,recovery,through 1,683,-1,21,21,4.7,0.44,0.00,42.3,0.0,0,0.0,0.00,89.54,82.04,0,0,0,90.00
+Gateway 4 external outbound,recovery,through 2,684,-1,21,21,4.7,0.43,0.00,41.5,0.0,0,0.0,0.00,89.56,82.04,0,0,0,90.00
