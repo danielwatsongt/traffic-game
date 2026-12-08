@@ -364,6 +364,49 @@ namespace Commute.Tests
             }
         }
 
+        [Test]
+        public void RegionalArterialsUseSignalsAndLeftArrowOnlyReleasesLeftTurns()
+        {
+            var graph = City.FreewayRevolution(197).Bake();
+            Assert.That(graph.Controls[24], Is.EqualTo(Control.Signal));
+            var traffic = new Traffic(graph, 197, 0);
+            var approach = graph.Lanes[126];
+            var through = graph.Lanes[37];
+            var left = graph.Lanes[90];
+            var crossingRoad = graph.Lanes[92];
+            while (traffic.Tick < 960 && traffic.SignalFor(approach) != SignalAspect.LeftArrow)
+                traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(traffic.SignalFor(approach), Is.EqualTo(SignalAspect.LeftArrow));
+            Assert.That(traffic.SignalFor(crossingRoad), Is.EqualTo(SignalAspect.Red));
+            Assert.That(traffic.SignalAllows(approach, left), Is.True);
+            Assert.That(traffic.SignalAllows(graph.Lanes[128], left), Is.False);
+            Assert.That(traffic.SignalAllows(approach, through), Is.False);
+            for (int i = 0; i < 50; i++) traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(traffic.Green(approach), Is.True);
+            Assert.That(traffic.SignalAllows(approach, through), Is.True);
+        }
+
+        [Test]
+        public void OutsideArterialLaneReroutesInsteadOfTurningLeft()
+        {
+            var graph = City.FreewayRevolution(197).Bake();
+            var outside = graph.Lanes[44];
+            var turn = graph.Lanes[23];
+            Assert.That(graph.SignalLeftTurn(outside, turn), Is.True);
+            Assert.That(graph.AllowsMovement(outside.Id, turn.Id), Is.False);
+            Assert.That(graph.AllowsMovement(42, turn.Id), Is.True);
+
+            var traffic = new Traffic(graph, 197, 0);
+            var driver = new Driver { Id = 1562, Lane = outside.Id, Along = outside.Length - Traffic.RegionalStopSetback,
+                Desired = 1, Headway = 1.2f, Route = new[] { turn.Id }, Destination = turn.To };
+            traffic.Drivers.Add(driver);
+            traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(driver.Next, Is.GreaterThanOrEqualTo(0));
+            Assert.That(graph.AllowsMovement(outside.Id, driver.Next), Is.True);
+            Assert.That(graph.Lanes[driver.Next].To, Is.Not.EqualTo(outside.From));
+            Assert.That(graph.Lanes[driver.Route[^1]].To, Is.EqualTo(turn.To));
+        }
+
         [TestCase(756, 598, 76)]
         [TestCase(46, 599, 23)]
         public void DriverWhoMissesFinalOffRampContinuesToGateway(int id, int lane, int destination)

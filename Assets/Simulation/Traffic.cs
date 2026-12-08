@@ -36,12 +36,15 @@ namespace Commute.Simulation
         internal float ObservedAlong, ObservedSpeed;
         public bool InJunction, Displaced;
         public float TargetSpeed;
+        internal float FollowingGapVariation, LaneOffset;
         public int StoppedTicks, BlockingId = -1;
         public string StopReason = "", BrakeReason = "";
         public int[] Route;
         public int RouteIndex;
         public string Decision = "Spawn";
     }
+
+    public enum SignalAspect { Red, Green, LeftArrow }
 
     public sealed partial class Traffic
     {
@@ -53,6 +56,8 @@ namespace Commute.Simulation
         private readonly Comparison<Driver>[] stationOrder;
         private readonly List<Obstacle>[] obstructions;
         private readonly int[] signalShift, pendingSignalShift;
+        private readonly bool[,] protectedLeftPhase;
+        private readonly bool[] protectedLeftApproach;
         private readonly List<Driver>[] crossings;
         private readonly int[] commuters, workplaces, freewayNodes;
         private readonly Driver[] priority;
@@ -101,6 +106,17 @@ namespace Commute.Simulation
             crossings = network.Nodes.Select(_ => new List<Driver>()).ToArray();
             signalShift = new int[network.Nodes.Length];
             pendingSignalShift = new int[network.Nodes.Length];
+            protectedLeftPhase = new bool[network.Nodes.Length, 2];
+            protectedLeftApproach = new bool[network.Lanes.Length];
+            if (network.Trips != null)
+                foreach (var lane in network.Lanes)
+                {
+                    if (network.Controls[lane.To] != Control.Signal || !IsSurfaceJunction(lane)) continue;
+                    bool left = network.Incoming[lane.To].Any(id => network.Lanes[id].Road == lane.Road &&
+                        network.LegalMovements[id].Any(next => Network.SignalLeftTurn(network.Lanes[id], network.Lanes[next])));
+                    protectedLeftApproach[lane.Id] = left;
+                    if (left) protectedLeftPhase[lane.To, MajorSignalApproach(lane) ? 0 : 1] = true;
+                }
             priority = new Driver[network.Nodes.Length];
             surfaceClaims = network.Nodes.Select(_ => new List<Driver>()).ToArray();
             lastMergeFeeder = Enumerable.Repeat(-1, network.Lanes.Length).ToArray();
@@ -300,7 +316,7 @@ namespace Commute.Simulation
                     else if (lane.Auxiliary && next.Freeway && !Network.Lanes[Network.OutsideLane[next.Id]].Auxiliary)
                         exitLane = lane.Adjacent;
                 }
-                if (Network.Trips != null && lane.Class == RoadClass.Arterial && remaining < 180 &&
+                if (Network.Trips != null && lane.Class == RoadClass.Arterial && remaining < 260 &&
                     car.RouteIndex < car.Route.Length)
                     exitLane = Network.LaneForPocket(lane, Network.Lanes[car.Route[car.RouteIndex]]).Id;
                 if (!car.SurfaceCommitted && remaining > 40 && car.Along > 20 && Tick - car.ChangeTick > 42 &&
@@ -528,7 +544,9 @@ namespace Commute.Simulation
                 (road == RoadClass.Arterial || road == RoadClass.Collector || road == RoadClass.Local ||
                     IsSurfaceJunction(Network.Lanes[car.Lane]));
             if (surface) headway *= .9f;
-            float targetGap = (surface ? .95f : 2) +
+            float standstillGap = surface ? .95f + .45f * car.FollowingGapVariation :
+                2 + 1.25f * car.FollowingGapVariation;
+            float targetGap = standstillGap +
                 Math.Max(0, car.Speed * headway + car.Speed * closing / 5.5f);
             float ratio = car.Speed / Math.Max(1, desired);
             float proximity = targetGap / Math.Max(.25f, gap);
@@ -622,6 +640,8 @@ namespace Commute.Simulation
             var candidate = Network.Lanes[car.Route[car.RouteIndex]];
             if (!ValidNext(lane, candidate)) return -1;
             if (Network.IsFreewayPort(lane.To)) return FreewayNext(car, lane, candidate);
+            if (Network.HasArterialTurnLanes(lane) && !Network.AllowsMovement(lane.Id, candidate.Id))
+                return lane.Length - car.Along > 40 ? -1 : RecoverMissedArterialTurn(car, lane);
             if ((lane.Freeway || lane.Distributor && !candidate.Distributor) && !candidate.Freeway &&
                 lane.Length - car.Along < 42 &&
                 lane.Id != Network.FreewayLaneByRamp(lane, candidate))
@@ -661,6 +681,23 @@ namespace Commute.Simulation
             return candidate.Id;
         }
 
+        private int RecoverMissedArterialTurn(Driver car, Lane lane)
+        {
+            foreach (int id in Network.LegalMovements[lane.Id])
+            {
+                var departure = Network.Lanes[id];
+                if (departure.To == lane.From || Network.PlayerOnly(departure)) continue;
+                var continuation = TrafficRoute(departure.To, car.Destination, Cost, lane.To);
+                if (continuation.Length == 0 && departure.To != car.Destination) continue;
+                car.Route = new[] { id }.Concat(continuation).ToArray();
+                car.RouteIndex = 0;
+                car.Decision = "Missed turn, rerouting";
+                RouteRepairs++;
+                return id;
+            }
+            return -1;
+        }
+
         private int DiamondReceivingLane(int preferred)
         {
             if (DownstreamClear(preferred)) return preferred;
@@ -684,6 +721,7 @@ namespace Commute.Simulation
             var path = TrafficRoute(lane.To, car.Destination, candidate =>
             {
                 if (candidate.From != lane.To) return Cost(candidate);
+                if (!Network.AllowsMovement(lane.Id, candidate.Id)) return float.PositiveInfinity;
                 return candidate.To == lane.From || !DownstreamClear(candidate.Id)
                     ? float.PositiveInfinity : Cost(candidate);
             }, lane.From);
@@ -725,12 +763,29 @@ namespace Commute.Simulation
             return Math.Abs(direction.X) > Math.Abs(direction.Z);
         }
 
-        public bool Green(Lane lane)
+        public SignalAspect SignalFor(Lane lane)
         {
             int phase = SignalPhase(lane.To);
             int boundary = 460 + signalShift[lane.To];
-            return MajorSignalApproach(lane) ? phase < boundary : phase > boundary + 30 && phase < 920;
+            bool major = MajorSignalApproach(lane);
+            int start = major ? 0 : boundary + 31;
+            int end = major ? boundary : 920;
+            if (phase < start || phase >= end) return SignalAspect.Red;
+            if (protectedLeftPhase[lane.To, major ? 0 : 1] && phase - start < 50)
+                return protectedLeftApproach[lane.Id] ? SignalAspect.LeftArrow : SignalAspect.Red;
+            return SignalAspect.Green;
         }
+
+        public bool Green(Lane lane) => SignalFor(lane) == SignalAspect.Green;
+
+        public bool SignalAllows(Lane lane, Lane exit) =>
+            SignalFor(lane) switch
+            {
+                SignalAspect.Green => true,
+                SignalAspect.LeftArrow => exit != null && Network.AllowsMovement(lane.Id, exit.Id) &&
+                    Network.SignalLeftTurn(lane, exit),
+                _ => false
+            };
 
         private bool MergeCanClaim(Driver car, Lane lane)
         {
@@ -944,16 +999,27 @@ namespace Commute.Simulation
                 position = Network.Movement(car.Lane, car.Next).At(car.ConnectorT, out forward);
                 return;
             }
-            position = lane.At(car.Along, out forward);
+            position = LanePose(lane, car.Along, car.LaneOffset, out forward);
             if (car.PreviousLane < 0) return;
             var old = Network.Lanes[car.PreviousLane];
-            var start = old.At(car.PreviousAlong, out var oldHeading);
+            var start = LanePose(old, car.PreviousAlong, car.LaneOffset, out var oldHeading);
             float t = Math.Clamp((Tick - car.ChangeTick) / (float)LaneChangeTicks, 0, 1);
             float ease = t * t * (3 - 2 * t);
             var direction = Vector3.Lerp(oldHeading, forward, ease) * Math.Max(2, car.Speed);
             direction += (position - start) * (6 * t * (1 - t) / (LaneChangeTicks * Dt));
             position = Vector3.Lerp(start, position, ease);
             forward = Vector3.Normalize(direction);
+        }
+
+        private static Vector3 LanePose(Lane lane, float along, float offset, out Vector3 forward)
+        {
+            var position = lane.At(along, out forward);
+            if (offset == 0) return position;
+            // Use the lane center at both mouths, where the connector begins or ends.
+            float taper = Math.Clamp(Math.Min(along, lane.Length - along) / 10, 0, 1);
+            taper = taper * taper * (3 - 2 * taper);
+            var right = Vector3.Normalize(new Vector3(forward.Z, 0, -forward.X));
+            return position + right * (offset * taper);
         }
 
         public void Displace(Driver car)
@@ -1103,9 +1169,13 @@ namespace Commute.Simulation
             if (occupancy[lane.Id].Any(car => Math.Abs(Station(car, lane.Id) - along) < 14) ||
                 obstructions[lane.Id].Any(item => item.Start < along + 20 && item.End > along - 10))
                 return;
+            float desired = .85f + (float)random.NextDouble() * .28f;
+            float spacing = (float)random.NextDouble();
+            float courtesy = (float)random.NextDouble();
             var car = new Driver { Id = ++nextId, Lane = lane.Id, Destination = destination, ObservedAlong = along,
-                Route = route, RouteIndex = index + 1, Along = along, Desired = .85f + (float)random.NextDouble() * .28f,
-                Headway = 1.03f + (float)random.NextDouble() * .75f, Courtesy = (float)random.NextDouble() };
+                Route = route, RouteIndex = index + 1, Along = along, Desired = desired,
+                Headway = 1.03f + spacing * .75f, FollowingGapVariation = Network.Trips == null ? 0 : 2 * spacing - 1,
+                Courtesy = courtesy, LaneOffset = Network.Trips == null ? 0 : .22f * (2 * courtesy - 1) };
             Drivers.Add(car);
             var cars = occupancy[car.Lane];
             cars.Insert(Ahead(car.Lane, along), car);

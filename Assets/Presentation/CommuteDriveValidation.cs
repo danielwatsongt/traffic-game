@@ -285,8 +285,14 @@ namespace Commute.Presentation
             {
                 var lane = current.Lane;
                 float left = lane.Length - lane.Project(CityGeometry.Numeric(position), out _);
-                if (left > 3.8f && left < 90 && graph.Controls[lane.To] == Control.Signal && !traffic.Green(lane))
-                    desired = Mathf.Min(desired, Mathf.Sqrt(Mathf.Max(0, left - 4.2f) * 5.6f));
+                if (left > 3.8f && left < 90 && graph.Controls[lane.To] == Control.Signal)
+                {
+                    int next = at + 1;
+                    while (next < path.Count && path[next].Lane == lane) next++;
+                    var exit = next < path.Count ? path[next].Lane : null;
+                    if (!traffic.SignalAllows(lane, exit))
+                        desired = Mathf.Min(desired, Mathf.Sqrt(Mathf.Max(0, left - 4.2f) * 5.6f));
+                }
             }
 
             var front = car.Body.rotation * Vector3.forward;

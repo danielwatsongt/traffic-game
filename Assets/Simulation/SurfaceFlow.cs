@@ -36,12 +36,10 @@ namespace Commute.Simulation
                 return rank;
 
             var exit = Network.Lanes[car.Next];
-            lane.At(lane.Length, out var heading);
-            exit.At(0, out var departure);
-            int greenStart = MajorSignalApproach(lane) ? 0 : 491 + signalShift[lane.To];
-            bool protectedLeft = SignalPhase(lane.To) - greenStart < 50;
-            // Only conflicting requests compete for this preference.
-            return rank + (TurnsLeft(heading, departure) == protectedLeft ? 150 : 0);
+            // On a circular green, permissive left turns yield to through traffic.
+            bool preferLeft = Network.Trips == null &&
+                SignalPhase(lane.To) - (MajorSignalApproach(lane) ? 0 : 491 + signalShift[lane.To]) < 50;
+            return rank + (Network.SignalLeftTurn(lane, exit) == preferLeft ? 150 : 0);
         }
 
         private void SelectSurfaceClaims()
@@ -87,8 +85,10 @@ namespace Commute.Simulation
 
         private string SurfaceEligibility(Driver car, Lane lane)
         {
+            if (!Network.AllowsMovement(lane.Id, car.Next)) return "Turn prohibited from this lane";
             if (BlockedJunctions.Contains(lane.To)) return "Junction blocked";
-            if (Network.Controls[lane.To] == Control.Signal && !Green(lane)) return "Red signal";
+            if (Network.Controls[lane.To] == Control.Signal && !SignalAllows(lane, Network.Lanes[car.Next]))
+                return SignalFor(lane) == SignalAspect.LeftArrow ? "Left arrow only" : "Red signal";
             if (RequiresStop(lane) && car.SurfaceStopTicks < StopDwellTicks) return "Stop sign";
             if (!SurfaceStorageAvailable(car, lane.To)) return "Downstream occupied";
             if (PhysicalClearance(Network.Movement(lane.Id, car.Next), 0) < 6)

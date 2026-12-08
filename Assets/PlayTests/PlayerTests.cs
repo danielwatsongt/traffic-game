@@ -55,12 +55,17 @@ namespace Commute.Tests
             yield return new WaitUntil(() => Object.FindAnyObjectByType<CommuteGame>() is { Ready: true });
             Physics.SyncTransforms();
 
-            var origin = new Vector3(-2050.014f, 65.65f, -1880.559f);
-            var forward = Quaternion.Euler(0, 142.53f, 0) * Vector3.forward;
-            var rail = Physics.RaycastAll(origin, forward, 11)
-                .FirstOrDefault(hit => hit.collider.name == "Deck guardrail");
-            Assert.That(rail.collider, Is.Not.Null, "The exposed edge about 10 m ahead needs a solid rail");
-            Assert.That(rail.distance, Is.InRange(9.5f, 10.5f));
+            AssertRail(new Vector3(-2050.014f, 65.65f, -1880.559f), 142.53f, 9.5f, 10.5f);
+            AssertRail(new Vector3(-1718.172f, 43.25f, -1949.195f), 145.27f, 16, 17);
+
+            static void AssertRail(Vector3 origin, float heading, float minimum, float maximum)
+            {
+                var forward = Quaternion.Euler(0, heading, 0) * Vector3.forward;
+                var rail = Physics.RaycastAll(origin, forward, maximum)
+                    .FirstOrDefault(hit => hit.collider.name == "Deck guardrail");
+                Assert.That(rail.collider, Is.Not.Null, $"Missing rail ahead of {origin}");
+                Assert.That(rail.distance, Is.InRange(minimum, maximum));
+            }
         }
 
         [UnityTest]

@@ -92,7 +92,9 @@ namespace Commute.Simulation
 
         private bool LegalMovement(Lane from, Lane to)
         {
-            if (!IsFreewayPort(from.To)) return true;
+            if (!IsFreewayPort(from.To))
+                return !HasArterialTurnLanes(from) || from.Side == 0 ||
+                    (to.To != from.From && !SignalLeftTurn(from, to));
             int outside = OutsideLane[to.Id];
             if (Carriageway(from) && from.Freeway == to.Freeway && from.Distributor == to.Distributor)
             {
@@ -401,6 +403,19 @@ namespace Commute.Simulation
             return heading.Z * departure.X - heading.X * departure.Z < -.2f * heading.Length() * departure.Length();
         }
 
+        public bool HasArterialTurnLanes(Lane lane) =>
+            Trips != null && lane.Class == RoadClass.Arterial && Controls[lane.To] == Control.Signal &&
+            Lanes[OutsideLane[lane.Id]].Side > 0;
+
+        public bool SignalLeftTurn(Lane approach, Lane exit)
+        {
+            if (exit.To == approach.From) return false;
+            approach.At(approach.Length, out var heading);
+            exit.At(0, out var departure);
+            return (Trips == null || Vector3.Dot(heading, departure) < .90f) &&
+                heading.Z * departure.X - heading.X * departure.Z < -.2f;
+        }
+
         public Lane LaneForPocket(Lane lane, Lane exit)
         {
             if (Trips != null && lane.Class == RoadClass.Arterial && Controls[lane.To] == Control.Signal)
@@ -409,7 +424,7 @@ namespace Commute.Simulation
                 exit.At(0, out var departure);
                 float side = heading.Z * departure.X - heading.X * departure.Z;
                 if (side > .55f) return Lanes[OutsideLane[lane.Id]];
-                if (side < -.55f)
+                if (SignalLeftTurn(lane, exit) || HasArterialTurnLanes(lane) && exit.To == lane.From)
                     return Lanes[Outgoing[lane.From].First(id => Lanes[id].Road == lane.Road &&
                         Lanes[id].To == lane.To && Lanes[id].Side == 0)];
             }

@@ -759,6 +759,15 @@ namespace Commute.Simulation
                 movements.Add(new RegionalMovement($"Gateway {gateways.Count} outbound", insideOut, from, true));
             }
 
+            private void SignalWideArterialJunctions()
+            {
+                var approaches = city.Streets.SelectMany(road => new[] { (road.From, road), (road.To, road) });
+                foreach (var junction in approaches.GroupBy(end => end.Item1))
+                    if ((city.Controls[junction.Key] == Control.Stop || city.Controls[junction.Key] == Control.Priority) &&
+                        junction.Count() >= 3 && junction.Any(end => end.road.Class == RoadClass.Arterial && end.road.Lanes >= 3))
+                        city.Controls[junction.Key] = Control.Signal;
+            }
+
             public void Build()
             {
                 Streets();
@@ -821,6 +830,7 @@ namespace Commute.Simulation
                 var rejoin = movements.Single(test => test.Name == "D5 B east on-ramp");
                 movements.Add(new RegionalMovement("D3 to D5 exit and rejoin", exit.From, rejoin.To,
                     via: new[] { exit.To, rejoin.From }));
+                SignalWideArterialJunctions();
                 int[] Stops(params string[] names) => names.Select(name => junctions[name]).ToArray();
                 city.Trips = new RegionalTrips
                 {

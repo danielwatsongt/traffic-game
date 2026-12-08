@@ -40,6 +40,7 @@ namespace Commute.Simulation
         public float WorldHalfSize { get; private set; } = HalfSize;
         public RegionalTerrain Terrain { get; private set; }
         public const float RoadHeight = .10f;
+        public const float GuardrailDrop = 2.6f;
         public Vector3[][] JunctionEdges { get; private set; }
 
         public static Vector3 Right(Vector3[] points, int i)
@@ -284,9 +285,32 @@ namespace Commute.Simulation
                     edge.Add(node - approach * 4 - lateral);
                 }
                 var origin = junctions[index];
+                if (IsFreewayRevolution && edge.Count == 4 && Controls[index] != Control.Merge &&
+                    approaches[index].All(mouth => mouth.road.Structure) &&
+                    origin.Y - GroundAt(origin.X, origin.Z) >= GuardrailDrop)
+                    WidenElevatedBend(edge, origin, grades[index]);
                 return ConvexOutline(edge, origin);
             }).ToArray();
             return new RoadNetwork(junctions, lanes.ToArray(), Controls.ToArray(), Home, Work, JunctionEdges, Trips);
+        }
+
+        private static void WidenElevatedBend(List<Vector3> edge, Vector3 node, Vector3 grade)
+        {
+            // Points arrive in pairs, one pair for each road mouth. Keep their
+            // exact chords so the road openings stay free of guardrails.
+            var first = (edge[0] + edge[1]) * .5f - node;
+            var second = (edge[2] + edge[3]) * .5f - node;
+            first = Vector3.Normalize(new Vector3(first.X, 0, first.Z));
+            second = Vector3.Normalize(new Vector3(second.X, 0, second.Z));
+            if (Vector3.Dot(first, second) < -.7f) return;
+
+            var outward = -Vector3.Normalize(first + second);
+            var a = Vector3.Dot(edge[0] - edge[1], outward) > 0 ? edge[0] : edge[1];
+            var b = Vector3.Dot(edge[2] - edge[3], outward) > 0 ? edge[2] : edge[3];
+            var shoulder = outward * 4.5f;
+            shoulder.Y = Vector3.Dot(grade, shoulder);
+            edge.Add(Vector3.Lerp(a, b, .25f) + shoulder);
+            edge.Add(Vector3.Lerp(a, b, .75f) + shoulder);
         }
 
         private static Vector3 ProfileGradient(Street road, int node)

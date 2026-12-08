@@ -28,7 +28,6 @@ namespace Commute.Gameplay
         private readonly Dictionary<(int X, int Z), List<N3>> connectorRailClearance = new();
         private const float RailClearance = 2.55f;
         private const int RailCellSize = 12;
-        private const float GuardrailDrop = 2.6f;
         private readonly HashSet<int> elevatedSurfaceJunctions = new();
         private bool generatedCity;
         private bool buildingCity;
@@ -45,8 +44,8 @@ namespace Commute.Gameplay
         private Transform provingGround;
         private Vector3 provingSpawn;
         private const int SignFontSize = 48;
-        private readonly List<(Lane lane, Renderer light)> signs = new();
-        private bool[] currentSignals;
+        private readonly List<(Lane lane, Renderer light, Renderer arrow)> signs = new();
+        private SignalAspect[] currentSignals;
         public CityGeometry(Transform parent, Material template)
         {
             root = new GameObject("First Commute city").transform;
@@ -96,7 +95,7 @@ namespace Commute.Gameplay
             void AddElevatedJunction(int node)
             {
                 var point = network.Nodes[node];
-                if (network.Controls[node] != Control.Merge && point.Y - city.GroundAt(point.X, point.Z) >= GuardrailDrop)
+                if (network.Controls[node] != Control.Merge && point.Y - city.GroundAt(point.X, point.Z) >= City.GuardrailDrop)
                     elevatedSurfaceJunctions.Add(node);
             }
             foreach (string stage in Ground()) yield return stage;
@@ -235,12 +234,24 @@ namespace Commute.Gameplay
                     continue;
                 }
                 var head = Box("Signal housing", side + Vector3.up * height,
-                    new Vector3(.40f, 1.05f, .37f), Dark);
+                    new Vector3(city.IsFreewayRevolution ? .72f : .40f, 1.05f, .37f), Dark);
                 head.transform.rotation = Quaternion.LookRotation(forward);
-                var lamp = Box("Signal aspect", side + Vector3.up * height - forward * .22f,
+                var face = side + Vector3.up * height - forward * .22f;
+                var lamp = Box("Signal aspect", face + Vector3.up * (city.IsFreewayRevolution ? .22f : 0),
                     new Vector3(.29f, .29f, .095f), red);
                 lamp.transform.rotation = head.transform.rotation;
-                signs.Add((lane, lamp.GetComponent<Renderer>()));
+                Renderer arrowLamp = null;
+                if (city.IsFreewayRevolution)
+                {
+                    var center = face - Vector3.up * .22f;
+                    Vector3 Point(float x, float y) => center + lateral * x + Vector3.up * y;
+                    var shape = new[] { Point(-.29f, 0), Point(-.04f, .22f), Point(-.04f, .075f),
+                        Point(.29f, .075f), Point(.29f, -.075f), Point(-.04f, -.075f), Point(-.04f, -.22f) };
+                    arrowLamp = MakeMesh("Protected left arrow", shape,
+                        new List<int> { 0, 1, 6, 2, 3, 4, 2, 4, 5 }, green, false).GetComponent<Renderer>();
+                    arrowLamp.enabled = false;
+                }
+                signs.Add((lane, lamp.GetComponent<Renderer>(), arrowLamp));
             }
             if (generatedCity) PopulateBlockInteriors(city, network);
             buildingCity = false;
@@ -256,7 +267,7 @@ namespace Commute.Gameplay
             vergeVertices.Clear();
             vergeTriangles.Clear();
             driveways.Clear();
-            currentSignals = new bool[signs.Count];
+            currentSignals = new SignalAspect[signs.Count];
             if (!generatedCity) Populate(city, network);
             Debug.Log($"COMMUTE scenery and rendering build {stageTimer.ElapsedMilliseconds} ms");
         }
@@ -265,11 +276,12 @@ namespace Commute.Gameplay
         {
             for (int i = 0; i < signs.Count; i++)
             {
-                var (lane, light) = signs[i];
-                bool open = model.Green(lane);
-                if (currentSignals[i] == open) continue;
-                currentSignals[i] = open;
-                light.sharedMaterial = open ? green : red;
+                var (lane, light, arrow) = signs[i];
+                var aspect = model.SignalFor(lane);
+                if (currentSignals[i] == aspect) continue;
+                currentSignals[i] = aspect;
+                light.sharedMaterial = aspect == SignalAspect.Green ? green : red;
+                if (arrow != null) arrow.enabled = aspect == SignalAspect.LeftArrow;
             }
         }
 
@@ -742,7 +754,7 @@ namespace Commute.Gameplay
                     var run = b - a;
                     if (run.LengthSquared() < .01f) continue;
                     var midpoint = (a + b) * .5f;
-                    if (surface && midpoint.Y - city.GroundAt(midpoint.X, midpoint.Z) < GuardrailDrop) continue;
+                    if (surface && midpoint.Y - city.GroundAt(midpoint.X, midpoint.Z) < City.GuardrailDrop) continue;
                     if (openings.Concat(connectorPoints).Any(point =>
                     {
                         float along = Mathf.Clamp01(N3.Dot(point - a, run) / run.LengthSquared());
