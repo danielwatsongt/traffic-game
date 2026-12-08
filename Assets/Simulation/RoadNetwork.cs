@@ -263,9 +263,22 @@ namespace Commute.Simulation
 
         public int[] MovementRoute(RegionalMovement test)
         {
-            var core = test.Through
-                ? Route(test.From, test.To, lane => lane.Freeway ? lane.Length / lane.Speed : float.PositiveInfinity)
-                : Outgoing[test.From].Where(id => Lanes[id].To == test.To && Lanes[id].Class == RoadClass.Ramp).Take(1).ToArray();
+            int[] RampLeg(int from, int to) => Outgoing[from]
+                .Where(id => Lanes[id].To == to && Lanes[id].Class == RoadClass.Ramp).Take(1).ToArray();
+            int[] core;
+            if (test.Via is { Length: 2 } surface)
+            {
+                var local = Route(surface[0], surface[1], lane => lane.Freeway || lane.Class == RoadClass.Ramp
+                    ? float.PositiveInfinity : lane.Length / lane.Speed);
+                var offRamp = RampLeg(test.From, surface[0]);
+                var onRamp = RampLeg(surface[1], test.To);
+                if (offRamp.Length == 0 || local.Length == 0 || onRamp.Length == 0) return Array.Empty<int>();
+                core = offRamp.Concat(local).Concat(onRamp).ToArray();
+            }
+            else
+                core = test.Through
+                    ? Route(test.From, test.To, lane => lane.Freeway ? lane.Length / lane.Speed : float.PositiveInfinity)
+                    : RampLeg(test.From, test.To);
             if (core.Length == 0) return core;
 
             int ApproachRank(Lane lane, bool local) => local

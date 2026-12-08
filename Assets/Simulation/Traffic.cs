@@ -129,7 +129,7 @@ namespace Commute.Simulation
             Tick++;
             for (int node = 0; node < signalShift.Length; node++)
             {
-                if ((Tick + node * 137) % 960 != 0) continue;
+                if (SignalPhase(node) != 0) continue;
                 signalShift[node] = pendingSignalShift[node];
                 if (Network.Trips != null && Network.Controls[node] == Control.Signal)
                     signalShift[node] += DemandSignalShift(node);
@@ -546,20 +546,32 @@ namespace Commute.Simulation
                 int queued = 0;
                 for (int i = cars.Count - 1; i >= 0 && lane.Length - Station(cars[i], id) < 135; i--)
                     if (cars[i].Speed < 2) queued++;
-                var direction = Network.Nodes[lane.To] - Network.Nodes[lane.From];
-                if (Math.Abs(direction.X) > Math.Abs(direction.Z)) eastWest += queued;
+                if (MajorSignalApproach(lane)) eastWest += queued;
                 else northSouth += queued;
             }
             return Math.Clamp((eastWest - northSouth) * 6, -110, 110);
         }
 
+        private int SignalPhase(int node)
+        {
+            int offset = Network.Trips is { } region && region.DiamondSignals.TryGetValue(node, out int coordinated)
+                ? coordinated : node * 137;
+            return (Tick + offset) % 960;
+        }
+
+        private bool MajorSignalApproach(Lane lane)
+        {
+            if (Network.Trips is { } region && region.DiamondSignals.ContainsKey(lane.To))
+                return lane.Class != RoadClass.Ramp;
+            var direction = Network.Nodes[lane.To] - Network.Nodes[lane.From];
+            return Math.Abs(direction.X) > Math.Abs(direction.Z);
+        }
+
         public bool Green(Lane lane)
         {
-            var direction = Network.Nodes[lane.To] - Network.Nodes[lane.From];
-            int phase = (Tick + lane.To * 137) % 960;
+            int phase = SignalPhase(lane.To);
             int boundary = 460 + signalShift[lane.To];
-            return Math.Abs(direction.X) > Math.Abs(direction.Z)
-                ? phase < boundary : phase > boundary + 30 && phase < 920;
+            return MajorSignalApproach(lane) ? phase < boundary : phase > boundary + 30 && phase < 920;
         }
 
         private float PriorityScore(Driver car, Lane lane)
@@ -654,9 +666,8 @@ namespace Commute.Simulation
                 var next = Network.Lanes[car.Next];
                 var approach = Network.Nodes[lane.To] - Network.Nodes[lane.From];
                 var exit = Network.Nodes[next.To] - Network.Nodes[next.From];
-                bool eastWest = Math.Abs(approach.X) > Math.Abs(approach.Z);
-                int greenAge = (Tick + lane.To * 137) % 960 -
-                    (eastWest ? 0 : 491 + signalShift[lane.To]);
+                int greenAge = SignalPhase(lane.To) -
+                    (MajorSignalApproach(lane) ? 0 : 491 + signalShift[lane.To]);
                 bool left = TurnsLeft(approach, exit);
                 const int protectedTicks = 50;
                 if (greenAge < protectedTicks && !left)
@@ -712,7 +723,10 @@ namespace Commute.Simulation
         private bool DownstreamClear(int lane)
         {
             var target = occupancy[lane];
-            if (target.Count > 0 && Station(target[0], lane) <= CarLength + 4) return false;
+            float storage = CarLength + 4;
+            if (Network.Trips != null && Network.Controls[Network.Lanes[lane].From] == Control.Signal)
+                storage = CarLength * 2 + 4;
+            if (target.Count > 0 && Station(target[0], lane) <= storage) return false;
             foreach (var obstruction in obstructions[lane])
                 if (obstruction.End > -3 && obstruction.Start < CarLength + 5) return false;
             return true;

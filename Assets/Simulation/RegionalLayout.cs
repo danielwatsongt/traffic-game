@@ -11,6 +11,7 @@ namespace Commute.Simulation
         public (int Inbound, int Outbound)[] Gateways;
         public (int Exit, int Entrance) StackTransfer;
         public RegionalMovement[] Movements;
+        public Dictionary<int, int> DiamondSignals;
     }
 
     public readonly struct RegionalMovement
@@ -18,13 +19,15 @@ namespace Commute.Simulation
         public readonly string Name;
         public readonly int From, To;
         public readonly bool Through;
+        public readonly int[] Via;
 
-        public RegionalMovement(string name, int from, int to, bool through = false)
+        public RegionalMovement(string name, int from, int to, bool through = false, int[] via = null)
         {
             Name = name;
             From = from;
             To = to;
             Through = through;
+            Via = via;
         }
     }
 
@@ -78,6 +81,7 @@ namespace Commute.Simulation
             private (int Exit, int Entrance) stackTransfer;
             private readonly List<RegionalMovement> movements = new();
             private readonly List<(int Inbound, int Outbound)> gateways = new();
+            private readonly Dictionary<int, int> diamondSignals = new();
             private const float HighwaySpeed = 90 / 3.6f;
 
             public RegionalLayout(City city, int seed)
@@ -229,7 +233,7 @@ namespace Commute.Simulation
                 Secondary("BenchNorth", "BenchCenterNorth", "BenchEastNorth");
                 Collector("BenchWestShops", "Work", "BenchEastShops");
                 Local("EastValley", "Foothills", "Pasture");
-                city.Streets[city.Streets.Count - 1].Shared = true;
+                MakeShared(city.Streets[city.Streets.Count - 1]);
 
                 DowntownBlock("BenchCenterNorth", "BenchEastNorth", "Work", "BenchEastShops");
                 DowntownBlock("Work", "BenchEastShops", "BenchCenter", "BenchEast");
@@ -285,6 +289,15 @@ namespace Commute.Simulation
                 At(left, a.X / 7.5f + 400 + dx, 400 - a.Z / 7.5f + dy + jitter);
                 At(right, b.X / 7.5f + 400 + dx, 400 - b.Z / 7.5f + dy - jitter);
                 Surface(new[] { first, left, right, last }, 1, RoadClass.Local, 30);
+                if (district == "West") MakeShared(city.Streets[city.Streets.Count - 1]);
+            }
+
+            private static void MakeShared(Street street)
+            {
+                street.Shared = true;
+                street.Width = 2.35f;
+                street.Shoulder = .5f;
+                street.Speed = 22 / 3.6f;
             }
 
             private sealed class Axis
@@ -539,6 +552,8 @@ namespace Commute.Simulation
                 int to = Port(way, join, Control.Merge);
                 Vector3 heading = way.Heading(station), right = new(heading.Z, 0, -heading.X);
                 int rampTerminal = SurfaceTerminal(terminal, cross, right);
+                city.Controls[terminal] = Control.Priority;
+                diamondSignals.Add(rampTerminal, (name[1] - '1') * 140 + (way.Direction > 0 ? 0 : 220));
                 var rampEnd = city.Nodes[rampTerminal];
                 movements.Add(new RegionalMovement($"{name} {way.Name} off-ramp", from, rampTerminal));
                 movements.Add(new RegionalMovement($"{name} {way.Name} on-ramp", rampTerminal, to));
@@ -679,6 +694,10 @@ namespace Commute.Simulation
                     BoundaryReturn(ways[0], ways[1], true);
                     BoundaryReturn(ways[1], ways[0], false);
                 }
+                var exit = movements.Single(test => test.Name == "D3 A northeast off-ramp");
+                var rejoin = movements.Single(test => test.Name == "D5 B east on-ramp");
+                movements.Add(new RegionalMovement("D3 to D5 exit and rejoin", exit.From, rejoin.To,
+                    via: new[] { exit.To, rejoin.From }));
                 int[] Stops(params string[] names) => names.Select(name => junctions[name]).ToArray();
                 city.Trips = new RegionalTrips
                 {
@@ -689,7 +708,8 @@ namespace Commute.Simulation
                     Freight = Stops("FreightWest", "FreightEast", "Freight East block",
                         "Logistics", "LogisticsEast", "LogisticsSouth"),
                     Shops = Stops("CreeksideShops", "BenchWestShops", "BenchEastShops", "SouthValley"),
-                    Gateways = gateways.ToArray(), StackTransfer = stackTransfer, Movements = movements.ToArray()
+                    Gateways = gateways.ToArray(), StackTransfer = stackTransfer,
+                    Movements = movements.ToArray(), DiamondSignals = diamondSignals
                 };
             }
         }

@@ -39,7 +39,7 @@ internal static class LayoutMap
         }
         Mark(graph.Nodes[graph.Home], "Home");
         Mark(graph.Nodes[graph.Work], "Work");
-        foreach (var site in graph.Trips.Movements.Where(movement => !movement.Name.StartsWith("Gateway", StringComparison.Ordinal))
+        foreach (var site in graph.Trips.Movements.Where(movement => movement.Via == null && !movement.Name.StartsWith("Gateway", StringComparison.Ordinal))
                      .GroupBy(movement => movement.Name.Split(' ')[0]))
         {
             var points = site.SelectMany(item => new[] { graph.Nodes[item.From], graph.Nodes[item.To] }).ToArray();

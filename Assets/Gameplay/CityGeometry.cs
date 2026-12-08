@@ -418,7 +418,7 @@ namespace Commute.Gameplay
 
         private void RegionalSigns(RoadNetwork network)
         {
-            foreach (var group in network.Trips.Movements.Where(movement => !movement.Through)
+            foreach (var group in network.Trips.Movements.Where(movement => !movement.Through && movement.Via == null)
                 .GroupBy(movement => movement.From))
             {
                 var lanes = network.Incoming[group.Key].Select(id => network.Lanes[id]);
