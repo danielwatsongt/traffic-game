@@ -110,7 +110,7 @@ namespace Commute.Gameplay
                     }
                 }
                 AddFrontage(street, city, network);
-                if (street.Class == RoadClass.Freeway && street.Lanes == 3)
+                if (street.Class == RoadClass.Freeway && street.Lanes == 3 && !city.IsFreewayRevolution)
                 {
                     for (int direction = -1; direction <= 1; direction += 2)
                     {
@@ -378,11 +378,14 @@ namespace Commute.Gameplay
             for (int i = 0; i < points.Length; i++)
             {
                 float taper = Mathf.Clamp01(Mathf.Min(i, points.Length - 1 - i) / 2f);
+                var verge = City.DeckPoint(street, i, direction * offset[^1]);
+                float ground = city.GroundAt(verge.X, verge.Z);
+                if (city.IsFreewayRevolution) ground = Mathf.Clamp(ground, verge.Y - .4f, verge.Y + .2f);
                 for (int j = 0; j < offset.Length; j++)
                 {
                     var q = Unity(City.DeckPoint(street, i, direction * offset[j]));
                     q.y = j == 0 ? q.y + City.RoadHeight :
-                        j == offset.Length - 1 ? city.GroundAt(q.x, q.z) - .045f :
+                        j == offset.Length - 1 ? ground - .045f :
                         q.y + City.RoadHeight + taper * .075f;
                     vertices[i * offset.Length + j] = q;
                     if (i + 1 == points.Length || j + 1 == offset.Length) continue;
@@ -404,8 +407,13 @@ namespace Commute.Gameplay
             int first = generatedCity && terminalDecks.Contains(street.From) ? 0 : trim;
             int last = generatedCity && terminalDecks.Contains(street.To) ? 0 : trim;
             for (int i = first; i < deck.Length - 1 - last; i++)
+            {
+                if (city.IsFreewayRevolution && street.Class == RoadClass.Ramp &&
+                    deck[i].Y - city.GroundAt(deck[i].X, deck[i].Z) < 2.6f &&
+                    deck[i + 1].Y - city.GroundAt(deck[i + 1].X, deck[i + 1].Z) < 2.6f) continue;
                 GuardrailSegment(Unity(City.DeckPoint(street, i, side)),
                     Unity(City.DeckPoint(street, i + 1, side)));
+            }
         }
 
         private void RegionalSigns(RoadNetwork network)

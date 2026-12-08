@@ -1,6 +1,6 @@
 # Initial footprint fit
 
-The owner approved the master plan and authorized implementation, with an explicit request to return if the fit materially favors 6 × 6 km. The station and profile fit below is the first implementation checkpoint. Recommendation under review · use 6 × 6 km.
+The owner approved the master plan and authorized implementation, with an explicit request to return if the fit materially favors 6 × 6 km. The station and profile fit below is the first implementation checkpoint. The owner approved 6 × 6 km and requires approval for any further expansion.
 
 ## How the fit was measured
 

@@ -1,6 +1,6 @@
-﻿# Sprint 2 — The Freeway Revolution
+# Sprint 2 — The Freeway Revolution
 
-Planning record for [epic #24](https://github.com/danielwatsongt/traffic-game/issues/24). Design awaiting owner approval.
+Planning record for [epic #24](https://github.com/danielwatsongt/traffic-game/issues/24). Master plan and 6 × 6 km footprint approved. Implementation and validation are in progress.
 
 ## Review drawings
 
@@ -107,3 +107,11 @@ The owner approved the 6 × 6 km footprint, with no further expansion without ap
 The initial bake connected 137 graph nodes in both directions. The current geometry audit reports no centerline crossing under 5.4 m on the default seed. The physical pavement sweep and heavy model runs are separate gates. Early reference drives completed the arterial and backroads, and the first cloverleaf movement completed. The early freeway commute stopped on the D1 entry in an empty world. The current iteration extends the diamond approaches, regrades them, and removes obstructing pier caps. Earlier model runs reported prolonged queues and model footprint overlaps around ramp merges at 3,000 and 5,000 NPCs. The ramp alignment, distributor lane choice and merge conflict envelope have since been adjusted. Repeat the physical and model validation before accepting these changes.
 
 Run the centerline clearance screen with `dotnet run --project Tools/TrafficBench -c Release -- --sprint-2 --layout-audit`. Use `Tools/ValidateRegionalMovements.ps1` against a fresh Windows build to run the named movement matrix. The old validation worlds can still be selected with `-Sprint0` or `-Sprint1` in `Tools/ValidateDrive.ps1`.
+
+### Pavement and capacity refinement
+
+The regional bake now includes 150 nodes, 111 junctions and 552 lanes. Downtown has shorter blocks between the original arterials. The terrain audit sampled about 121 m of natural relief with home at about 83 m and work at 52 m. Three seeds cleared the plan-view centerline crossing screen. The latest pavement sweep passed on the new world, following a fix that keeps sidewalk edges on the upper deck where a freeway cut passes underneath. The D1 entry and the full D1–stack–D5 freeway commute completed in the rendered or physical test player at zero NPCs. Earlier arterial and backroads physical reference drives also completed.
+
+The stack-to-D5 auxiliary lane limits competition between through traffic and exiting traffic. Cloverleaf loop trips use distributors with direction-specific merges. The 10-minute headless follow-up on the deck candidate recorded zero model overlaps, illegal transitions, and position jumps at 3,000 and 5,000 NPCs. Longest recorded stops were 421 s and 486 s. Those outliers still require queue-discharge checks. The current version adjusts each signal's next green split using the queue on its approaches while retaining the existing Director timing adjustment.
+
+Generate an overhead SVG directly from the shared city data using `dotnet run --project Tools/TrafficBench -c Release -- --sprint-2 --map Builds/FreewayRevolutionCurrent/master-plan-generated.svg`. The movement list includes 24 system movements, 20 diamond entry/exit movements and eight directional gateway approaches. The Windows support, coverage, physical endurance and matched performance checks are tracked separately from that model and geometry evidence.

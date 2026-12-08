@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -64,6 +64,9 @@ namespace Commute.Simulation
             };
             new RegionalLayout(city, seed).Build();
             foreach (var road in city.Streets) city.Terrain.FitRoad(road);
+            foreach (var road in city.Streets)
+                if (!road.Structure && road.Alignment.Any(point => point.Y - city.GroundAt(point.X, point.Z) > 3.0f))
+                    road.Structure = true;
             return city;
         }
 
@@ -74,6 +77,7 @@ namespace Commute.Simulation
             private readonly Dictionary<string, int> junctions = new();
             private (int Exit, int Entrance) stackTransfer;
             private readonly List<RegionalMovement> movements = new();
+            private readonly List<(int Inbound, int Outbound)> gateways = new();
             private const float HighwaySpeed = 90 / 3.6f;
 
             public RegionalLayout(City city, int seed)
@@ -135,6 +139,16 @@ namespace Commute.Simulation
                     var b = city.Nodes[to];
                     var delta = b - a;
                     var points = Cubic(a, a + delta / 3, b - delta / 3, b);
+                    if (stops[i] is "RidgeTurn" or "RidgeOverlook" or "Pasture")
+                    {
+                        var contour = Vector3.Normalize(new Vector3(delta.Z, 0, -delta.X)) *
+                            Math.Min(82, new Vector2(delta.X, delta.Z).Length() * .17f);
+                        var positive = Cubic(a, a + delta / 3 + contour, b - delta / 3 + contour, b);
+                        var negative = Cubic(a, a + delta / 3 - contour, b - delta / 3 - contour, b);
+                        float Earthwork(Vector3[] candidates) =>
+                            candidates.Sum(p => Math.Abs(p.Y - city.Terrain.NaturalHeight(p.X, p.Z)));
+                        points = Earthwork(positive) <= Earthwork(negative) ? positive : negative;
+                    }
                     float distance = new Vector2(delta.X, delta.Z).Length();
                     float limit = cls == RoadClass.Local ? .095f : .061f;
                     float grade = delta.Y / Math.Max(1, distance - Math.Min(85, distance * .28f));
@@ -217,11 +231,49 @@ namespace Commute.Simulation
                 Local("EastValley", "Foothills", "Pasture");
                 city.Streets[city.Streets.Count - 1].Shared = true;
 
+                DowntownBlock("BenchCenterNorth", "BenchEastNorth", "Work", "BenchEastShops");
+                DowntownBlock("Work", "BenchEastShops", "BenchCenter", "BenchEast");
+                DowntownBlock("BenchWestShops", "Work", "BenchWest", "BenchCenter");
+
                 AddNeighborhood("MesaGate", "MesaShelf", "West", -24, -22);
                 AddNeighborhood("Creekside", "CreeksideShops", "Creekside", 1, -29);
                 AddNeighborhood("FreightWest", "FreightEast", "Freight", 4, 28);
                 AddNeighborhood("Midtown", "MidtownNorth", "Midtown", -26, 1);
                 AddNeighborhood("BenchEastShops", "BenchEastNorth", "EastBench", 21, 1);
+            }
+
+            private readonly Dictionary<(int, int), string> blockMidpoints = new();
+
+            private void DowntownBlock(string nw, string ne, string sw, string se)
+            {
+                string top = Midpoint(nw, ne), bottom = Midpoint(sw, se);
+                string west = Midpoint(nw, sw), east = Midpoint(ne, se);
+                var points = new[] { top, bottom, west, east }.Select(name => city.Nodes[junctions[name]]).ToArray();
+                var center = points.Aggregate(Vector3.Zero, (sum, point) => sum + point) / points.Length;
+                string middle = $"{nw} interior";
+                junctions.Add(middle, Node(center, Control.Stop));
+                Surface(new[] { top, middle, bottom }, 1, RoadClass.Local, 32);
+                Surface(new[] { west, middle, east }, 1, RoadClass.Local, 32);
+            }
+
+            private string Midpoint(string first, string second)
+            {
+                int a = junctions[first], b = junctions[second];
+                var key = (Math.Min(a, b), Math.Max(a, b));
+                if (blockMidpoints.TryGetValue(key, out string found)) return found;
+                var street = city.Streets.Single(road => (road.From == a && road.To == b) ||
+                    (road.From == b && road.To == a));
+                int middle = street.Alignment.Length / 2;
+                int node = Node(street.Alignment[middle], Control.Priority);
+                string name = $"{first} / {second}";
+                junctions.Add(name, node);
+                blockMidpoints.Add(key, name);
+                city.Streets.Remove(street);
+                Road(street.From, node, street.Speed, street.Lanes, street.Class,
+                    street.Alignment.Take(middle + 1).ToArray(), structure: street.Structure);
+                Road(node, street.To, street.Speed, street.Lanes, street.Class,
+                    street.Alignment.Skip(middle).ToArray(), structure: street.Structure);
+                return name;
             }
 
             private void AddNeighborhood(string first, string last, string district, float dx, float dy)
@@ -430,7 +482,8 @@ namespace Commute.Simulation
                 if (left)
                 {
                     var startControl = startPoint + startHeading * (span * .96f) + rightIn * 55;
-                    var endControl = endPoint - endHeading * (span * .96f) + rightOut * 55;
+                    float mergeOffset = to.AuxiliaryStart < float.PositiveInfinity && to.Direction > 0 ? 150 : 55;
+                    var endControl = endPoint - endHeading * (span * .96f) + rightOut * mergeOffset;
                     bool upper = from.Axis.At(source, fromSign).Y > to.Axis.At(target, toSign).Y;
                     var line = Cubic(startPoint, startControl, endControl, endPoint);
                     ProfileFlyover(line, upper ? 63 : 53);
@@ -564,7 +617,11 @@ namespace Commute.Simulation
                 int center = Node(turnaround, Control.Merge);
                 Ramp(from, center, Cubic(a, a + tangent * 27, turnaround - lateral * 5, turnaround), 16);
                 Ramp(center, to, Cubic(turnaround, turnaround + lateral * 5, b + tangent * 27, b), 16);
-                city.Gateways.Add((to, from));
+                gateways.Add((to, from));
+                int insideIn = low ? inbound.Nodes.Values.Skip(1).First() : inbound.Nodes.Values.Reverse().Skip(1).First();
+                int insideOut = low ? outbound.Nodes.Values.Skip(1).First() : outbound.Nodes.Values.Reverse().Skip(1).First();
+                movements.Add(new RegionalMovement($"Gateway {gateways.Count} inbound", to, insideIn, true));
+                movements.Add(new RegionalMovement($"Gateway {gateways.Count} outbound", insideOut, from, true));
             }
 
             public void Build()
@@ -632,7 +689,7 @@ namespace Commute.Simulation
                     Freight = Stops("FreightWest", "FreightEast", "Freight East block",
                         "Logistics", "LogisticsEast", "LogisticsSouth"),
                     Shops = Stops("CreeksideShops", "BenchWestShops", "BenchEastShops", "SouthValley"),
-                    Gateways = city.Gateways.ToArray(), StackTransfer = stackTransfer, Movements = movements.ToArray()
+                    Gateways = gateways.ToArray(), StackTransfer = stackTransfer, Movements = movements.ToArray()
                 };
             }
         }

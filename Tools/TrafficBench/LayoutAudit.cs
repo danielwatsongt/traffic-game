@@ -1,4 +1,4 @@
-﻿using System.Numerics;
+using System.Numerics;
 using Commute.Simulation;
 
 internal static class LayoutAudit
@@ -12,7 +12,7 @@ internal static class LayoutAudit
         {
             var samples = Enumerable.Range(0, 101).SelectMany(x => Enumerable.Range(0, 101)
                 .Select(z => terrain.NaturalHeight(x * 60 - 3000, z * 60 - 3000))).ToArray();
-            Console.WriteLine($"Natural terrain {samples.Min():F1}?{samples.Max():F1} m; " +
+            Console.WriteLine($"Natural terrain {samples.Min():F1} to {samples.Max():F1} m; " +
                 $"home {city.Nodes[city.Home].Y:F1} m; work {city.Nodes[city.Work].Y:F1} m.");
             foreach (var group in city.Streets.GroupBy(road => road.Class))
             {

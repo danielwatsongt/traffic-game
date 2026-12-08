@@ -33,7 +33,6 @@ namespace Commute.Simulation
         public readonly List<Control> Controls = new();
         public readonly List<Street> Streets = new();
         public int Home, Work;
-        public readonly List<(int Inbound, int Outbound)> Gateways = new();
         internal RegionalTrips Trips;
         public int? WorldSeed;
         public float FrontageDensity = 1;
@@ -128,9 +127,13 @@ namespace Commute.Simulation
             for (int node = 0; node < junctions.Length; node++)
             {
                 var center = junctions[node];
-                if (Terrain != null && approaches[node].Any(mouth => mouth.road.Alignment != null))
+                if (Terrain != null)
                 {
-                    grades[node] = Vector3.Zero;
+                    var primary = approaches[node].Select(mouth => mouth.road)
+                        .Where(road => road.Alignment != null)
+                        .OrderByDescending(road => road.Freeway).ThenByDescending(road => road.Lanes)
+                        .ThenByDescending(road => road.Speed).FirstOrDefault();
+                    grades[node] = primary == null ? Vector3.Zero : ProfileGradient(primary, node);
                     continue;
                 }
                 float lift = 0;
@@ -174,7 +177,6 @@ namespace Commute.Simulation
                 road.CrossGrade = new float[deck.Count];
                 for (int i = 0; i < deck.Count; i++)
                 {
-                    if (road.Alignment != null) continue;
                     Vector3 p = road.Pavement[i];
                     Vector3 right = Right(road.Pavement, i);
                     float start = Fade(Vector3.Distance(p, firstPoint));
@@ -183,6 +185,11 @@ namespace Commute.Simulation
                     float finishPlane = junctions[road.To].Y + Vector3.Dot(grades[road.To], p - junctions[road.To]);
                     p.Y += (startPlane - p.Y) * start + (finishPlane - p.Y) * finish;
                     road.Pavement[i] = p;
+                    if (road.Alignment != null)
+                    {
+                        road.CrossGrade[i] = Vector3.Dot(grades[road.From] * start + grades[road.To] * finish, right);
+                        continue;
+                    }
                     float crossGrade = (GroundAt(p.X + right.X, p.Z + right.Z) -
                         GroundAt(p.X - right.X, p.Z - right.Z)) * .5f;
                     road.CrossGrade[i] = Vector3.Dot(grades[road.From] * start + grades[road.To] * finish, right)
@@ -222,7 +229,8 @@ namespace Commute.Simulation
                             lane > 0 ? startId + lane - 1 : -1, lane,
                             points, road.Width, road.Speed, road.Freeway, road.Class,
                             (road.HasParkingChicane || road.Shared) ? (direction == 1 ? center.Length / 2 :
-                                center.Length - 1 - center.Length / 2) : -1, road.PocketAt == to && lane == 0, Terrain != null && road.Class == RoadClass.Ramp && road.Lanes == 2));
+                                center.Length - 1 - center.Length / 2) : -1, road.PocketAt == to && lane == 0, Terrain != null && road.Class == RoadClass.Ramp && road.Lanes == 2,
+                            Terrain != null && road.Freeway && road.Lanes == 3 && lane == 2));
                     }
                 }
             }
@@ -240,6 +248,17 @@ namespace Commute.Simulation
                 return ConvexOutline(edge, origin);
             }).ToArray();
             return new RoadNetwork(junctions, lanes.ToArray(), Controls.ToArray(), Home, Work, JunctionEdges, Trips);
+        }
+
+        private static Vector3 ProfileGradient(Street road, int node)
+        {
+            var line = road.Alignment;
+            bool forward = node == road.From;
+            int step = Math.Min(4, line.Length - 1);
+            var delta = forward ? line[step] - line[0] : line[line.Length - 1 - step] - line[line.Length - 1];
+            var horizontal = new Vector3(delta.X, 0, delta.Z);
+            float distance = Math.Max(.1f, horizontal.Length());
+            return horizontal / distance * Math.Clamp(delta.Y / distance, -.085f, .085f);
         }
 
         private static float Fade(float distance)

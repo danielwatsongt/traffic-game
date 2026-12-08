@@ -244,6 +244,15 @@ namespace Commute.Presentation
                             $"kinematic={collider.attachedRigidbody?.isKinematic}");
                 Debug.LogError($"DRIVE blocked at lane={current.Lane.Id} station={station:F1} offset={Mathf.Sqrt(close):F1} " +
                     $"position={position:F2} ground={position.y:F1} speed={car.Speed:F1} reason={reason} guidance={gps.Guidance(choice)}");
+                var nose = position + car.Body.rotation * Vector3.forward * 2;
+                var side = car.Body.rotation * Vector3.right;
+                foreach (int wheelSide in new[] { -1, 0, 1 })
+                {
+                    var probe = nose + side * (wheelSide * .85f);
+                    if (Physics.Raycast(probe + Vector3.up * 3f, Vector3.down, out var hit, 6,
+                        PlayerCar.GroundLayers))
+                        Debug.Log($"DRIVE support side={wheelSide} hit={hit.collider.name} y={hit.point.y:F2} normal={hit.normal:F2}");
+                }
                 Capture("blocked");
                 Finish(false);
                 return;
@@ -337,8 +346,14 @@ namespace Commute.Presentation
                 Capture("freeway-ramp");
             if (current.Lane.Freeway && photographed.Add("freeway"))
                 Capture("freeway-driving");
-            if (position.x > 1100 && photographed.Add("work"))
-                Capture("employment-district");
+            if (graph.Trips == null ? position.x > 1100 :
+                Vector3.Distance(position, CityGeometry.Unity(graph.Nodes[graph.Work])) < 260)
+            {
+                if (photographed.Add("work")) Capture("employment-district");
+            }
+            if (graph.Trips != null && course.normalized.y < -.032f &&
+                CityGeometry.Unity(graph.Nodes[graph.Home]).y - position.y > 9 && photographed.Add("mesa-descent"))
+                Capture("mesa-descent");
             if (desired < 2.5f && car.Speed < 5 && hits > 1 && photographed.Add("queue"))
             {
                 Capture("queue");

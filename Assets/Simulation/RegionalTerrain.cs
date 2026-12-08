@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Numerics;
 using System.Collections.Generic;
 
@@ -45,8 +45,8 @@ namespace Commute.Simulation
                 var delta = new Vector2(b.X - a.X, b.Z - a.Z);
                 float t = Math.Clamp(Vector2.Dot(position - origin, delta) / delta.LengthSquared(), 0, 1);
                 float distance = Vector2.Distance(position, origin + delta * t);
-                float elevation = a.Y + (b.Y - a.Y) * t - .30f;
-                float influence = 1 - Ease((distance - halfWidth - 6) / 25);
+                float elevation = a.Y + (b.Y - a.Y) * t - .70f;
+                float influence = 1 - Ease((distance - halfWidth - 11) / 29);
                 if (elevation < natural)
                     cut = Math.Min(cut, natural + influence * (elevation - natural));
                 else if (!structure && influence > bestFill)
@@ -66,7 +66,7 @@ namespace Commute.Simulation
                 var a = points[i - 1];
                 var b = points[i];
                 if (MathF.Abs(a.X - b.X) + MathF.Abs(a.Z - b.Z) < .001f) continue;
-                float width = road.HalfPavement + 31;
+                float width = road.HalfPavement + 40;
                 for (int x = Cell(Math.Min(a.X, b.X) - width); x <= Cell(Math.Max(a.X, b.X) + width); x++)
                 for (int z = Cell(Math.Min(a.Z, b.Z) - width); z <= Cell(Math.Max(a.Z, b.Z) + width); z++)
                 {

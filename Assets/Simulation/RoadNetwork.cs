@@ -15,12 +15,12 @@ namespace Commute.Simulation
         public readonly bool Freeway;
         public readonly RoadClass Class;
         public readonly float ChicaneCenter;
-        public readonly bool LeftPocket, Distributor;
+        public readonly bool LeftPocket, Distributor, Auxiliary;
         public const float ChicaneClearance = 35;
         public float Length => Distances[Distances.Length - 1];
 
         public Lane(int id, int from, int to, int road, int adjacent, int side,
-            Vector3[] points, float width, float speed, bool freeway, RoadClass roadClass = RoadClass.Unclassified, int chicanePoint = -1, bool leftPocket = false, bool distributor = false)
+            Vector3[] points, float width, float speed, bool freeway, RoadClass roadClass = RoadClass.Unclassified, int chicanePoint = -1, bool leftPocket = false, bool distributor = false, bool auxiliary = false)
         {
             Id = id; From = from; To = to; Road = road; Adjacent = adjacent; Side = side;
             Points = points; Width = width; Speed = speed; Freeway = freeway; Class = roadClass;
@@ -30,6 +30,7 @@ namespace Commute.Simulation
             ChicaneCenter = chicanePoint < 0 ? -1 : Distances[chicanePoint];
             LeftPocket = leftPocket;
             Distributor = distributor;
+            Auxiliary = auxiliary;
         }
 
         public Vector3 At(float distance, out Vector3 forward)

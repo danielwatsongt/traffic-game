@@ -7,13 +7,13 @@ internal static class Endurance
     private record struct Sample(int Id, int Lane, int Next, bool Crossing, Vector3 Position, Vector3 Heading);
     private const float CellSize = 5;
 
-    public static int Run(RoadNetwork graph, string[] args)
+    public static int Run(RoadNetwork graph, string[] args, int seconds = 1800)
     {
         bool passed = true;
         var targets = args.Skip(1).Select(int.Parse).ToArray();
         foreach (int target in targets.Length == 0 ? new[] { 300, 700, 1000, 2500, 5000 } : targets)
         {
-            const int ticks = 30 * 60 * 20;
+            int ticks = Math.Clamp(seconds, 60, 3600) * 20;
             var sim = new Traffic(graph, 197, target);
             var previous = new Dictionary<int, (Sample sample, int stopped)>();
             var cells = new Dictionary<(int, int), int>();

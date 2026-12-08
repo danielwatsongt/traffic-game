@@ -12,18 +12,10 @@ var city = args.Contains("--sprint-0") ? City.FirstCommute()
     : args.Contains("--sprint-2") ? City.FreewayRevolution(Option("--seed", City.DefaultWorldSeed))
     : City.BuildingTheCity(Option("--seed", City.DefaultWorldSeed), Option("--blocks", 13));
 var graph = city.Bake();
-int inspectLane = Option("--lane", -1);
-if (inspectLane >= 0)
+int mapFile = Array.IndexOf(args, "--map");
+if (city.IsFreewayRevolution && mapFile >= 0 && mapFile + 1 < args.Length)
 {
-    var lane = graph.Lanes[inspectLane];
-    Console.WriteLine($"Lane {lane.Id} road {lane.Road} {lane.Class} {lane.From}->{lane.To}: {lane.Length:F1} m");
-    for (float s = 0; s <= lane.Length + 4; s += 5)
-    {
-        var point = lane.At(s, out var forward);
-        Console.WriteLine($"{s:F0} {point} ground {city.GroundAt(point.X, point.Z):F1} slope {forward.Y:P1}");
-    }
-    foreach (int next in graph.Outgoing[lane.To])
-        Console.WriteLine($"Connector {lane.Id}->{next} {graph.Movement(lane.Id, next).Length:F1} m");
+    LayoutMap.Write(args[mapFile + 1], city, graph);
     return;
 }
 if (args.Contains("--movements") && graph.Trips is { } region)
@@ -79,7 +71,7 @@ if (args.Contains("--world-only"))
 }
 if (args.Contains("--endurance"))
 {
-    Environment.ExitCode = Endurance.Run(graph, args.Skip(Array.IndexOf(args, "--endurance")).ToArray());
+    Environment.ExitCode = Endurance.Run(graph, args.Skip(Array.IndexOf(args, "--endurance")).ToArray(), Option("--endurance-seconds", 1800));
     return;
 }
 var bottleneck = graph.Lanes.Where(lane => lane.From == graph.Home).OrderByDescending(lane => lane.Speed).First();

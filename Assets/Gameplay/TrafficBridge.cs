@@ -218,12 +218,13 @@ namespace Commute.Gameplay
                 }
                 if (!Physics.Raycast(expected + Vector3.up * 1.25f, Vector3.down, out var hit, 2.5f, 1 << 9))
                 {
-                    Unsupported++;
+                    if (Unsupported++ == 0) Record("Unsupported", car, expected);
                     continue;
                 }
                 float error = Mathf.Abs(hit.point.y - expected.y);
                 MaximumElevationError = Mathf.Max(MaximumElevationError, error);
-                if (error > .30f) ElevatedErrors++;
+                if (error > .30f && ElevatedErrors++ == 0)
+                    Record("ElevationMismatch", car, expected);
             }
         }
 
