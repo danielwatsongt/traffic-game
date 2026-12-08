@@ -139,3 +139,18 @@ The first owner build is `Builds/BeThereInFive/BeThereInFive.exe`. It passed bot
 The 3,000-NPC physical observer run reached 30 simulated minutes with 3,368 arrivals and zero pavement, elevation, proxy, or visible-removal alarms. The repeated fixed-route 3,300-NPC Director cases advanced 1,036 m on the arterial and 3,864 m on backroads before the 1,200-second limit. There were no contacts. These traces show severe but moving queues. The 1,000-NPC fixed freeway drive reached D5 before its time limit. Its progress and the heavy traces identified D1 as a choke point shared by both main routes.
 
 A new West Mesa collector gives surface trips a separate, graded connection to the freight arterial without passing through the D1 ramp-terminal signals. The alternate-route preview in `Builds/Sprint2Next/BeThereInFive.exe` passed the pavement and static clearance sweep. Its empty-road arterial commute completed in 551 seconds. The subsequent hold-line and junction-envelope update recorded zero overlaps, jumps, illegal transitions, and heading deviations in ten-minute model runs at 3,000 and 5,000. Longest stops were 323 and 486 seconds respectively. Preserve both owner builds during further testing, and retain the latest verified build after the PR is merged.
+
+### Rush-hour discharge and review handoff
+
+The Windows build first handed to the owner completed both 30-minute headless physical observer runs. Medium completed 3,368 trips and Heavy completed 3,752. Both runs recorded zero unsupported pavement samples, elevation errors, proxy errors, and removals inside the fog range. The later `Sprint2Clearance` build also passed a 150-second physical observer run at Medium and all six targeted movement checks. The intervening `Sprint2Next` scripted Medium arterial drive stalled after about 2.8 km, with six incidents and five recoveries. The script follows a fixed route. Owner review should check whether steering, detours, and recovery give a reasonable playable commute in that traffic.
+
+A 30-minute model run on `Sprint2Clearance` found a D4 off-ramp car waiting for the same occupied receiving lane through the end of the Medium run. The current diamond logic can select an open lane in the same direction on the same arterial and rechecks storage while waiting. This improved throughput at both densities. The longest Medium stop fell from 1,295 to 746 seconds, and the Heavy maximum rose from 909 to 1,117 seconds. The worst stop in each current run eventually discharged. Heavy remains a stress preset, and individual waits at both settings can approach or exceed the 15-minute commute deadline.
+
+| Latest 30-minute release-model run | Trips completed | Longest stop | Traffic tick p95 |
+| --- | ---: | ---: | ---: |
+| Medium, 3,000 NPCs | 3,743 | 746 s | 1.74 ms |
+| Heavy, 5,000 NPCs | 4,362 | 1,117 s | 2.44 ms |
+
+Both runs on seed 197 recorded zero illegal transitions, position jumps, heading deviations, and model overlaps. These timings measure the model on the Ryzen 9 5950X host. Matched rendered benchmarks at both densities and GTX 1070 Ti performance remain unverified. Terrain readability, handling, and commute quality under ordinary driving remain owner QA items.
+
+The current Windows review player is `Builds/Sprint2Handoff/BeThereInFive.exe`. It passed both smoke phases, both D4 off-ramp drives, and a 155-second Medium physical observer run with 701 trips and zero pavement, elevation, proxy, or visible-removal alarms. The Unity suite passed 20 Edit Mode and four Play Mode cases in the final validation pass. The regional clearance screen passed on seeds 197, 23, and 812 and now runs from `Tools/Validate.ps1` alongside the legacy benchmark.

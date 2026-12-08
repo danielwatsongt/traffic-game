@@ -178,6 +178,10 @@ namespace Commute.Simulation
                 if (car.Next < 0 || (lane.Freeway && !Network.Lanes[car.Next].Freeway &&
                     lane.Length - car.Along < 42))
                     car.Next = NextLane(car, lane);
+                if (car.Next >= 0 && Network.Trips != null && lane.Class == RoadClass.Ramp &&
+                    Network.Controls[lane.To] == Control.Signal && car.WaitTicks >= 80 &&
+                    !DownstreamClear(car.Next) && (Tick + car.Id) % 20 == 0)
+                    car.Next = DiamondReceivingLane(car.Next);
                 if (lane.Class != RoadClass.Unclassified && (!lane.Freeway || Network.Trips != null) &&
                     car.Next >= 0 && car.WaitTicks > 600 && (Tick + car.Id) % 60 == 0 &&
                     (!DownstreamClear(car.Next) || Network.Trips != null && car.WaitTicks > 900 &&
@@ -525,6 +529,8 @@ namespace Commute.Simulation
             }
             if (!lane.Freeway && (candidate.Freeway || candidate.Distributor && !lane.Distributor))
                 return Network.FreewayLaneByRamp(candidate, lane);
+            if (Network.Trips != null && lane.Class == RoadClass.Ramp && Network.Controls[lane.To] == Control.Signal)
+                return DiamondReceivingLane(candidate.Id);
             if (car.RouteIndex + 1 < car.Route.Length)
             {
                 var exit = Network.Lanes[car.Route[car.RouteIndex + 1]];
@@ -541,6 +547,24 @@ namespace Commute.Simulation
             if (lane.Class == RoadClass.Freeway && candidate.Class == RoadClass.Freeway)
                 return Network.OutsideLane[candidate.Id];
             return candidate.Id;
+        }
+
+        private int DiamondReceivingLane(int preferred)
+        {
+            if (DownstreamClear(preferred)) return preferred;
+            var road = Network.Lanes[preferred];
+            if (road.Class != RoadClass.Arterial) return preferred;
+            int nearest = preferred, difference = int.MaxValue;
+            foreach (int id in Network.Outgoing[road.From])
+            {
+                var lane = Network.Lanes[id];
+                int separation = Math.Abs(lane.Side - road.Side);
+                if (lane.Road != road.Road || lane.To != road.To || separation >= difference || !DownstreamClear(id))
+                    continue;
+                nearest = id;
+                difference = separation;
+            }
+            return nearest;
         }
 
         private void TryQueueDetour(Driver car, Lane lane)
@@ -627,7 +651,7 @@ namespace Commute.Simulation
             if (!HasPriority(car, lane)) return "Approach priority";
             if (crossings[lane.To].Count > 0) return "Connector reserved";
             var target = occupancy[car.Next];
-            if (target.Count > 0 && Station(target[0], car.Next) <= CarLength + 4)
+            if (target.Count > 0 && !DownstreamClear(car.Next))
             {
                 car.BlockingId = target[0].Id;
                 return "Downstream occupied";
