@@ -1,0 +1,189 @@
+using System;
+using System.Numerics;
+
+namespace Commute.Simulation
+{
+    public sealed partial class Traffic
+    {
+        private const float SurfaceSpacing = CarLength + 1.6f;
+        private const int StopDwellTicks = 16;
+        private const int DrainWaitTicks = 150;
+
+        private bool IsSurfaceJunction(Lane lane) =>
+            !lane.Freeway && !lane.Distributor &&
+            Network.Controls[lane.To] != Control.Merge && !Network.IsFreewayPort(lane.To);
+
+        private static float SurfaceConnectorSpeed(Lane approach, Lane exit)
+        {
+            approach.At(approach.Length, out var heading);
+            exit.At(0, out var departure);
+            if (Vector3.Dot(heading, departure) > .95f) return Math.Min(approach.Speed, exit.Speed);
+            const float limit = 8;
+            return Math.Min(limit, Math.Min(approach.Speed, exit.Speed));
+        }
+
+        private bool SurfaceConflict(Driver car, Driver other) =>
+            (car.Lane != other.Lane || car.Next != other.Next) &&
+            Network.MovementsConflict(car.Lane, car.Next, other.Lane, other.Next);
+
+        private float SurfaceRank(Driver car)
+        {
+            var lane = Network.Lanes[car.Lane];
+            int age = RequiresStop(lane) ? car.SurfaceStopTicks : car.WaitTicks;
+            float rank = age - (lane.Length - car.Along - StopSetback(lane)) * 2;
+            if (HasRightOfWay(lane)) rank += 65;
+            if (Network.Controls[lane.To] != Control.Signal || car.WaitTicks >= DrainWaitTicks)
+                return rank;
+
+            var exit = Network.Lanes[car.Next];
+            lane.At(lane.Length, out var heading);
+            exit.At(0, out var departure);
+            int greenStart = MajorSignalApproach(lane) ? 0 : 491 + signalShift[lane.To];
+            bool protectedLeft = SignalPhase(lane.To) - greenStart < 50;
+            // Only conflicting requests compete for this preference.
+            return rank + (TurnsLeft(heading, departure) == protectedLeft ? 150 : 0);
+        }
+
+        private void SelectSurfaceClaims()
+        {
+            surfaceCandidates.Sort((a, b) =>
+            {
+                int rank = SurfaceRank(b).CompareTo(SurfaceRank(a));
+                return rank != 0 ? rank : a.Id.CompareTo(b.Id);
+            });
+            foreach (var car in surfaceCandidates)
+            {
+                var lane = Network.Lanes[car.Lane];
+                if (SurfaceEligibility(car, lane) != "" || ConflictingClaim(car, lane)) continue;
+                // A long-waiting movement may drain conflicting streams. Its claim
+                // is rebuilt each tick and depends on an open receiving lane.
+                if (car.WaitTicks < DrainWaitTicks && CrossingConflict(car, lane)) continue;
+                surfaceClaims[lane.To].Add(car);
+            }
+        }
+
+        private bool ConflictingClaim(Driver car, Lane lane)
+        {
+            foreach (var other in surfaceClaims[lane.To])
+                if (SurfaceConflict(car, other)) return true;
+            return false;
+        }
+
+        private bool CrossingConflict(Driver car, Lane lane)
+        {
+            foreach (var other in crossings[lane.To])
+                if (SurfaceConflict(car, other)) return true;
+            return false;
+        }
+
+        private string SurfaceBlock(Driver car, Lane lane)
+        {
+            string block = SurfaceEligibility(car, lane);
+            if (block != "") return block;
+            if (ConflictingClaim(car, lane)) return "Approach priority";
+            if (CrossingConflict(car, lane)) return "Connector reserved";
+            return "";
+        }
+
+        private string SurfaceEligibility(Driver car, Lane lane)
+        {
+            if (BlockedJunctions.Contains(lane.To)) return "Junction blocked";
+            if (Network.Controls[lane.To] == Control.Signal && !Green(lane)) return "Red signal";
+            if (RequiresStop(lane) && car.SurfaceStopTicks < StopDwellTicks) return "Stop sign";
+            if (!SurfaceStorageAvailable(car, lane.To)) return "Downstream occupied";
+            if (PhysicalClearance(Network.Movement(lane.Id, car.Next), 0) < 6)
+                return "Physical obstacle in connector";
+            if (YieldsToPriorityTraffic(car, lane)) return "Approach priority";
+            return "";
+        }
+
+        private bool YieldsToPriorityTraffic(Driver car, Lane lane)
+        {
+            var control = Network.Controls[lane.To];
+            if ((control != Control.Priority && control != Control.Roundabout) ||
+                HasRightOfWay(lane) || car.WaitTicks >= DrainWaitTicks) return false;
+            foreach (int id in Network.Incoming[lane.To])
+            {
+                var approach = Network.Lanes[id];
+                var queue = occupancy[id];
+                if (!HasRightOfWay(approach) || queue.Count == 0) continue;
+                var lead = queue[queue.Count - 1];
+                if (lead.Lane != id || lead.Next < 0 || lead.InJunction || lead.SurfaceCommitted ||
+                    approach.Length - lead.ObservedAlong > StopSetback(approach) + Math.Max(2, lead.ObservedSpeed * 1.5f))
+                    continue;
+                if (SurfaceConflict(car, lead) && SurfaceStorageAvailable(lead, lane.To) &&
+                    PhysicalClearance(Network.Movement(id, lead.Next), 0) >= 6) return true;
+            }
+            return false;
+        }
+
+        private bool SurfaceStorageAvailable(Driver car, int node)
+        {
+            int receiving = car.Next;
+            var exit = Network.Lanes[receiving];
+            float room = exit.Length - (Network.IsFreewayPort(exit.To) ? 0 : StopSetback(exit));
+            foreach (var obstacle in obstructions[receiving])
+                if (obstacle.End > -3) room = Math.Min(room, obstacle.Start);
+
+            // Allocate storage for moving traffic and vehicles already on their
+            // way across. A moving leader at the lane mouth still follows traffic
+            // ahead, and need not clear a fixed distance before the next admission.
+            int moving = 0;
+            foreach (var other in occupancy[receiving])
+            {
+                float station = Station(other, receiving);
+                if (station >= room) break;
+                if (other.ObservedSpeed < 1)
+                {
+                    room = station;
+                    break;
+                }
+                moving++;
+            }
+            foreach (var other in crossings[node])
+                if (other.Next == receiving) moving++;
+            foreach (var other in surfaceClaims[node])
+                if (other != car && other.SurfaceCommitted && other.Next == receiving) moving++;
+            return room >= (moving + 1) * SurfaceSpacing;
+        }
+
+        private void AdvanceSurfaceConnector(Driver car, Lane lane, Lane movement)
+        {
+            float remaining = movement.Length - car.ConnectorT;
+            Leader(car, car.Next, out float gap, out float speed, out int blocker, -remaining);
+            foreach (var other in crossings[lane.To])
+            {
+                if (other.Lane != car.Lane || other.Next != car.Next || other.ConnectorT <= car.ConnectorT)
+                    continue;
+                float distance = other.ConnectorT - car.ConnectorT - CarLength - .65f;
+                if (distance >= gap) continue;
+                gap = distance;
+                speed = other.Speed;
+                blocker = other.Id;
+            }
+            float physical = PhysicalClearance(movement, car.ConnectorT);
+            if (physical < gap)
+            {
+                gap = physical;
+                speed = 0;
+                blocker = -1;
+            }
+            if (BlockedJunctions.Contains(lane.To)) gap = 0;
+            float desired = SurfaceConnectorSpeed(lane, Network.Lanes[car.Next]) * car.Desired;
+            float acceleration = Follow(car, desired, gap, speed);
+            car.BrakeReason = acceleration < -.3f ?
+                (float.IsPositiveInfinity(gap) ? "Surface connector speed" : "Connector clearance") : "";
+            float progress = Math.Min(Math.Max(0, car.Speed + acceleration * Dt) * Dt, Math.Max(0, gap));
+            car.Speed = progress / Dt;
+            car.ConnectorT += progress;
+            car.StoppedTicks = progress < .25f * Dt ? car.StoppedTicks + 1 : 0;
+            car.StopReason = car.StoppedTicks == 0 ? "" : "Connector clearance";
+            car.BlockingId = blocker;
+            if (car.ConnectorT >= movement.Length)
+            {
+                car.ObservedSpeed = car.Speed;
+                CompleteConnector(car, lane, car.ConnectorT - movement.Length);
+            }
+        }
+    }
+}
