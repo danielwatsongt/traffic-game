@@ -15,12 +15,12 @@ namespace Commute.Simulation
         public readonly bool Freeway;
         public readonly RoadClass Class;
         public readonly float ChicaneCenter;
-        public readonly bool LeftPocket;
+        public readonly bool LeftPocket, Distributor;
         public const float ChicaneClearance = 35;
         public float Length => Distances[Distances.Length - 1];
 
         public Lane(int id, int from, int to, int road, int adjacent, int side,
-            Vector3[] points, float width, float speed, bool freeway, RoadClass roadClass = RoadClass.Unclassified, int chicanePoint = -1, bool leftPocket = false)
+            Vector3[] points, float width, float speed, bool freeway, RoadClass roadClass = RoadClass.Unclassified, int chicanePoint = -1, bool leftPocket = false, bool distributor = false)
         {
             Id = id; From = from; To = to; Road = road; Adjacent = adjacent; Side = side;
             Points = points; Width = width; Speed = speed; Freeway = freeway; Class = roadClass;
@@ -29,6 +29,7 @@ namespace Commute.Simulation
                 Distances[i] = Distances[i - 1] + Vector3.Distance(points[i - 1], points[i]);
             ChicaneCenter = chicanePoint < 0 ? -1 : Distances[chicanePoint];
             LeftPocket = leftPocket;
+            Distributor = distributor;
         }
 
         public Vector3 At(float distance, out Vector3 forward)
@@ -72,6 +73,8 @@ namespace Commute.Simulation
         public readonly int[][] Outgoing, Incoming, LaneChanges;
         public readonly int[] OutsideLane, ChicaneOpposingLane;
         public readonly int Home, Work;
+        public readonly RegionalTrips Trips;
+        public float VisibilityDistance => Trips == null ? 700 : 1150;
         private readonly float secondsPerMeter;
         private readonly Dictionary<(int, int), Lane> movements = new();
         private readonly Dictionary<(int, int, int, int), bool> conflicts = new();
@@ -80,8 +83,9 @@ namespace Commute.Simulation
         // Sampled, arc-length parameterized movement between two actual lane mouths.
         public Lane Movement(int incoming, int outgoing) => movements[(incoming, outgoing)];
 
-        public RoadNetwork(Vector3[] nodes, Lane[] lanes, Control[] controls, int home, int work, Vector3[][] edges = null)
+        public RoadNetwork(Vector3[] nodes, Lane[] lanes, Control[] controls, int home, int work, Vector3[][] edges = null, RegionalTrips trips = null)
         {
+            Trips = trips;
             Nodes = nodes; Lanes = lanes; Controls = controls; Home = home; Work = work;
             var outgoing = Enumerable.Range(0, nodes.Length).Select(_ => new List<int>()).ToArray();
             for (int i = 0; i < lanes.Length; i++)
@@ -217,7 +221,7 @@ namespace Commute.Simulation
             var entry = Lanes[incoming];
             var movement = Movement(incoming, outgoing);
             var exit = Lanes[outgoing];
-            const float extension = 5;
+            float extension = Trips != null && Controls[entry.To] == Control.Merge ? 14 : 5;
             int samples = (int)MathF.Ceiling(movement.Length + 2 * extension);
             var path = new (Vector3 point, Vector2 heading)[samples + 1];
             for (int i = 0; i <= samples; i++)
@@ -234,6 +238,7 @@ namespace Commute.Simulation
 
         public int FreewayLaneByRamp(Lane freeway, Lane ramp)
         {
+            if (Trips != null) return OutsideLane[freeway.Id];
             if (freeway.Class == RoadClass.Freeway && Lanes[OutsideLane[freeway.Id]].Side == 2)
                 return OutsideLane[freeway.Id];
             bool exiting = freeway.To == ramp.From;
@@ -254,6 +259,26 @@ namespace Commute.Simulation
                 if (tiles.TryGetValue((x, z), out var bucket))
                     results.UnionWith(bucket);
         }
+
+        public int[] MovementRoute(RegionalMovement test)
+        {
+            var core = test.Through
+                ? Route(test.From, test.To, lane => lane.Freeway ? lane.Length / lane.Speed : float.PositiveInfinity)
+                : Outgoing[test.From].Where(id => Lanes[id].To == test.To && Lanes[id].Class == RoadClass.Ramp).Take(1).ToArray();
+            if (core.Length == 0) return core;
+
+            int ApproachRank(Lane lane, bool local) => local
+                ? lane.Class == RoadClass.Arterial ? 0 : 1
+                : lane.Freeway ? 0 : lane.Class == RoadClass.Ramp ? 1 : 2;
+            int before = Incoming[test.From].OrderBy(id => ApproachRank(Lanes[id], test.Name.EndsWith("on-ramp", StringComparison.Ordinal)))
+                .ThenByDescending(id => Lanes[id].Side).First();
+            int after = Outgoing[test.To].OrderBy(id => ApproachRank(Lanes[id], test.Name.EndsWith("off-ramp", StringComparison.Ordinal)))
+                .ThenByDescending(id => Lanes[id].Side).First();
+            var route = new[] { before }.Concat(core).Append(after).ToArray();
+            return route.Select(id => Lanes[id].Freeway ? OutsideLane[id] : id).ToArray();
+        }
+
+        public bool IsExternalDestination(int node) => Trips != null && Trips.Gateways.Any(gate => gate.Outbound == node);
 
         public int JunctionCount => Enumerable.Range(0, Nodes.Length).Count(node =>
             Outgoing[node].Select(id => Lanes[id].To).Concat(Incoming[node].Select(id => Lanes[id].From))
@@ -289,6 +314,16 @@ namespace Commute.Simulation
 
         public Lane LaneForPocket(Lane lane, Lane exit)
         {
+            if (Trips != null && lane.Class == RoadClass.Arterial && Controls[lane.To] == Control.Signal)
+            {
+                lane.At(lane.Length, out var heading);
+                exit.At(0, out var departure);
+                float side = heading.Z * departure.X - heading.X * departure.Z;
+                if (side > .55f) return Lanes[OutsideLane[lane.Id]];
+                if (side < -.55f)
+                    return Lanes[Outgoing[lane.From].First(id => Lanes[id].Road == lane.Road &&
+                        Lanes[id].To == lane.To && Lanes[id].Side == 0)];
+            }
             foreach (int id in Outgoing[lane.From])
             {
                 var inner = Lanes[id];

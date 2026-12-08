@@ -175,7 +175,7 @@ namespace Commute.Simulation
                 if (car.Next < 0 || (lane.Freeway && !Network.Lanes[car.Next].Freeway &&
                     lane.Length - car.Along < 42))
                     car.Next = NextLane(car, lane);
-                if (lane.Class != RoadClass.Unclassified && !lane.Freeway &&
+                if (lane.Class != RoadClass.Unclassified && (!lane.Freeway || Network.Trips != null) &&
                     car.Next >= 0 && car.WaitTicks > 600 && (Tick + car.Id) % 60 == 0 &&
                     !DownstreamClear(car.Next))
                     TryQueueDetour(car, lane);
@@ -215,13 +215,17 @@ namespace Commute.Simulation
                         Follow(car, desired, Math.Max(.2f, remaining - StopSetback(lane) + 2.1f), 0));
 
                 int exitLane = -1;
-                if (lane.Freeway && remaining < 235 && car.RouteIndex < car.Route.Length)
+                if ((lane.Freeway || lane.Distributor) && remaining < 235 && car.RouteIndex < car.Route.Length)
                 {
                     var next = Network.Lanes[car.Route[car.RouteIndex]];
-                    if (!next.Freeway && Network.Outgoing[lane.To].Any(id =>
-                        Network.Lanes[id].Freeway && Network.Lanes[id].To != lane.From))
+                    if (!next.Freeway && (!next.Distributor || lane.Freeway) &&
+                        Network.Outgoing[lane.To].Any(id =>
+                            (Network.Lanes[id].Freeway || Network.Lanes[id].Distributor) && Network.Lanes[id].To != lane.From))
                         exitLane = Network.FreewayLaneByRamp(lane, next);
                 }
+                if (Network.Trips != null && lane.Class == RoadClass.Arterial && remaining < 180 &&
+                    car.RouteIndex < car.Route.Length)
+                    exitLane = Network.LaneForPocket(lane, Network.Lanes[car.Route[car.RouteIndex]]).Id;
                 if (remaining > 40 && car.Along > 20 && Tick - car.ChangeTick > 42 &&
                     exitLane != lane.Id && (Tick + car.Id) % 11 == 0)
                     TryLaneChange(car, lane, desired, acceleration, exitLane);
@@ -299,7 +303,7 @@ namespace Commute.Simulation
             }
             Drivers.RemoveAll(car => car.Decision == "Arrived");
             if (Active < Target)
-                for (int count = 0; count < Math.Min(8, Target - Active); count++) Spawn();
+                for (int count = 0; count < Math.Min(Network.Trips != null && InitialFill ? 32 : 8, Target - Active); count++) Spawn();
         }
 
 
@@ -435,10 +439,12 @@ namespace Commute.Simulation
             }
         }
 
+        private float RetirementRange => Network.VisibilityDistance + 100;
+
         private bool CanFinish(Driver car, Lane lane) =>
-            !denseCity || lane.To == car.Destination && !lane.Freeway &&
+            !denseCity || lane.To == car.Destination && (!lane.Freeway || Network.IsExternalDestination(lane.To)) &&
             (VisibilityCenter is not Vector3 center ||
-                Vector3.DistanceSquared(center, lane.Points[^1]) > 800 * 800);
+                Vector3.DistanceSquared(center, lane.Points[^1]) > RetirementRange * RetirementRange);
 
         private void MaintainRoute(Driver car, Lane lane)
         {
@@ -472,7 +478,8 @@ namespace Commute.Simulation
             if (lane.To == car.Destination || car.RouteIndex >= car.Route.Length) return -1;
             var candidate = Network.Lanes[car.Route[car.RouteIndex]];
             if (!ValidNext(lane, candidate)) return -1;
-            if (lane.Freeway && !candidate.Freeway && lane.Length - car.Along < 42 &&
+            if ((lane.Freeway || lane.Distributor && !candidate.Distributor) && !candidate.Freeway &&
+                lane.Length - car.Along < 42 &&
                 lane.Id != Network.FreewayLaneByRamp(lane, candidate))
             {
                 foreach (int id in Network.Outgoing[lane.To])
@@ -488,7 +495,8 @@ namespace Commute.Simulation
                     return id;
                 }
             }
-            if (!lane.Freeway && candidate.Freeway) return Network.FreewayLaneByRamp(candidate, lane);
+            if (!lane.Freeway && (candidate.Freeway || candidate.Distributor && !lane.Distributor))
+                return Network.FreewayLaneByRamp(candidate, lane);
             if (car.RouteIndex + 1 < car.Route.Length)
             {
                 var exit = Network.Lanes[car.Route[car.RouteIndex + 1]];
@@ -534,7 +542,8 @@ namespace Commute.Simulation
         private float PriorityScore(Driver car, Lane lane)
         {
             float left = lane.Length - car.Along;
-            bool committed = Network.Controls[lane.To] == Control.Merge && left < StopSetback(lane) - .001f;
+            bool committed = Network.Controls[lane.To] == Control.Merge && left < StopSetback(lane) - .001f &&
+                (Network.Trips == null || left < 2);
             var control = Network.Controls[lane.To];
             if (denseCity && (control == Control.Stop || control == Control.Priority || control == Control.Roundabout))
                 return car.WaitTicks - left + (HasRightOfWay(lane) ? 65 : 0);
@@ -582,7 +591,7 @@ namespace Commute.Simulation
         private bool MovementAllowed(Driver car, Lane lane)
         {
             if (BlockedJunctions.Contains(lane.To)) return false;
-            if (Network.Controls[lane.To] == Control.Merge)
+            if (Network.Trips == null && Network.Controls[lane.To] == Control.Merge)
             {
                 // A vehicle beyond its hold line owns the approach until it
                 // enters the connector. Other approaches cannot cross its nose.
@@ -830,7 +839,36 @@ namespace Commute.Simulation
             return route;
         }
 
+        private (int source, int destination) MorningTrip(RegionalTrips profile)
+        {
+            int Pick(int[] sites) => sites[random.Next(sites.Length)];
+            int gate = random.Next(profile.Gateways.Length);
+            var access = profile.Gateways[gate];
+            var other = profile.Gateways[(gate + random.Next(1, profile.Gateways.Length)) % profile.Gateways.Length];
+            double roll = random.NextDouble();
+            if (BoostNode >= 0 && roll < .18) return (BoostNode, Pick(profile.Employment));
+            if (roll < .23) return (access.Inbound, other.Outbound);
+            if (roll < .39) return (access.Inbound, Pick(profile.Employment));
+            if (roll < .53) return (random.Next(2) == 0 ? access.Inbound : Pick(profile.Residential),
+                Pick(profile.Freight));
+            if (roll < .60) return (Pick(profile.Employment), other.Outbound);
+            if (roll < .60 + .33 * CorridorDemand) return (Pick(profile.Residential), Pick(profile.Employment));
+            return (Pick(profile.Residential), random.Next(2) == 0 ? Pick(profile.Shops) : Pick(profile.Residential));
+        }
+
         private void Spawn()
+        {
+            int source, destination;
+            if (Network.Trips is { } profile) (source, destination) = MorningTrip(profile);
+            else
+            {
+                (source, destination) = LegacyTrip();
+            }
+            if (denseCity && Network.Controls[destination] == Control.Merge) return;
+            SpawnTrip(source, destination);
+        }
+
+        private (int source, int destination) LegacyTrip()
         {
             double concentration = denseCity
                 ? CorridorDemand * Math.Clamp(1.05 - Target / 9500d, .58, 1) : CorridorDemand;
@@ -848,7 +886,11 @@ namespace Commute.Simulation
                 bool eastbound = Network.Nodes[destination].X >= Network.Nodes[source].X;
                 destination = freewayDestinations.OrderBy(id => Network.Nodes[id].X * (eastbound ? -1 : 1)).First();
             }
-            if (denseCity && Network.Controls[destination] == Control.Merge) return;
+            return (source, destination);
+        }
+
+        private void SpawnTrip(int source, int destination)
+        {
             var route = GetRoute(source, destination);
             if (route.Length == 0) return;
             int index = InitialFill && Tick < 600 ? random.Next(route.Length) : 0;
@@ -868,6 +910,8 @@ namespace Commute.Simulation
                 ? 10 + (float)random.NextDouble() * Math.Max(0, lane.Length - 60) : 7;
             if (lane.ChicaneCenter >= 0 && Math.Abs(along - lane.ChicaneCenter) <= Lane.ChicaneClearance)
                 return;
+            if (Network.Trips != null && !InitialFill && VisibilityCenter is Vector3 observer &&
+                Vector3.DistanceSquared(observer, lane.At(along, out _)) <= RetirementRange * RetirementRange) return;
             if (SpawnExclusion is Vector3 exclusive &&
                 Vector3.DistanceSquared(exclusive, lane.At(along, out _)) < 45 * 45)
                 return;

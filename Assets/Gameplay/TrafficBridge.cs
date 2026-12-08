@@ -242,11 +242,12 @@ namespace Commute.Gameplay
                 traffic.Pose(car, out var location, out var heading);
                 Vector3 position = CityGeometry.Unity(location) + Vector3.up * (City.RoadHeight + .54f);
                 float distance = Vector3.Distance(position, center);
-                if (distance > (view == null ? 710 : 750)) continue;
+                if (distance > traffic.Network.VisibilityDistance + (view == null ? 10 : 50)) continue;
                 Vector3 forward = CityGeometry.Unity(heading);
                 var rotation = Quaternion.LookRotation(forward);
 
-                if (Physics.Raycast(position + Vector3.up * 1.2f, Vector3.down, out var surface, 2.25f, 1 << 9) &&
+                if ((traffic.Network.Trips == null || distance < 125) &&
+                    Physics.Raycast(position + Vector3.up * 1.2f, Vector3.down, out var surface, 2.25f, 1 << 9) &&
                     Mathf.Abs(surface.point.y + .54f - position.y) < .32f)
                     position.y = surface.point.y + .54f;
                 if (view == null)
@@ -273,7 +274,7 @@ namespace Commute.Gameplay
             foreach (int id in retired)
             {
                 var view = views[id];
-                bool visible = Vector3.Distance(view.Body.position, center) < 700;
+                bool visible = Vector3.Distance(view.Body.position, center) < traffic.Network.VisibilityDistance;
                 if (visible) VisibleRemovals++;
                 Record(visible ? "RemovedWithinFog" : view.Car.Decision == "Arrived" ?
                     "TripCompletedProxy" : "OutsideFog", view.Car, view.Body.position);

@@ -17,7 +17,10 @@ namespace Commute.Tests
         {
             yield return SceneManager.LoadSceneAsync(0);
             yield return new WaitForFixedUpdate();
-            var graph = City.BuildingTheCity().Bake();
+            var game = Object.FindAnyObjectByType<CommuteGame>();
+            var graph = (RoadNetwork)typeof(CommuteGame)
+                .GetField("graph", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .GetValue(game);
             foreach (var lane in graph.Lanes)
             {
                 AssertSupport(lane.At(0, out _), $"lane {lane.Id} start");

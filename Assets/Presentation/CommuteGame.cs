@@ -28,7 +28,7 @@ namespace Commute.Presentation
         private float recoveryNotice;
         private static readonly string[] RouteLabels = { "Arterial", "Freeway", "Backroads" };
         private static float corridorDemand;
-        private static int normalDemand, heavyDemand;
+        private static int lightDemand, normalDemand, heavyDemand;
         private Director director;
         private CommuteRun run;
         private float tickTime, timeScale = 1;
@@ -76,8 +76,10 @@ namespace Commute.Presentation
         private static void ResetBoot()
         {
             nextSeed = 197;
-            nextDemand = normalDemand = 300;
-            heavyDemand = 700;
+            bool fixture = Environment.GetCommandLineArgs().Any(arg => arg == "-commute-sprint-0" || arg == "-commute-sprint-1");
+            lightDemand = fixture ? 100 : 1000;
+            nextDemand = normalDemand = fixture ? 300 : 3000;
+            heavyDemand = fixture ? 700 : 5000;
             corridorDemand = .78f;
             smokePhase = 0;
             provingGround = Environment.GetCommandLineArgs().Contains("-commute-smoke");
@@ -87,7 +89,8 @@ namespace Commute.Presentation
         {
             seed = nextSeed;
             string driveRoute = Argument("-commute-drive");
-            bool validateDrive = int.TryParse(driveRoute, out int selected);
+            bool pathRequested = int.TryParse(Argument("-commute-movement"), out int movementIndex);
+            bool validateDrive = int.TryParse(driveRoute, out int selected) || pathRequested;
             if (int.TryParse(Argument("-commute-audit"), out int seconds))
                 auditTicks = Mathf.Clamp(seconds, 5, 3600) * 20 + 600;
             bool audit = auditTicks > 0;
@@ -97,6 +100,7 @@ namespace Commute.Presentation
             seedEntry = seed.ToString();
             var definition = Resources.Load<TextAsset>("FirstCommuteWorld");
             bool legacy = Environment.GetCommandLineArgs().Contains("-commute-sprint-0");
+            bool sprintOne = Environment.GetCommandLineArgs().Contains("-commute-sprint-1");
             int worldSeed = int.TryParse(Argument("-commute-world-seed"), out int configuredSeed)
                 ? configuredSeed : City.DefaultWorldSeed;
             int blocks = int.TryParse(Argument("-commute-city-blocks"), out int configuredBlocks)
@@ -105,28 +109,39 @@ namespace Commute.Presentation
             var generation = System.Diagnostics.Stopwatch.StartNew();
             var city = legacy ? (definition == null ? City.FirstCommute() :
                 JsonUtility.FromJson<WorldDefinition>(definition.text).Materialize())
-                : City.BuildingTheCity(worldSeed, blocks, frontage);
+                : sprintOne ? City.BuildingTheCity(worldSeed, blocks, frontage) : City.FreewayRevolution(worldSeed, frontage);
             if (validateDrive && Environment.GetCommandLineArgs().Contains("-commute-reverse"))
                 (city.Home, city.Work) = (city.Work, city.Home);
             graph = city.Bake();
+            int[] movement = pathRequested && graph.Trips != null && movementIndex >= 0 &&
+                movementIndex < graph.Trips.Movements.Length
+                ? graph.MovementRoute(graph.Trips.Movements[movementIndex]) : null;
+            if (pathRequested && (movement == null || movement.Length < 2))
+            {
+                Debug.LogError($"Invalid regional movement index {movementIndex}");
+                Application.Quit(2);
+                enabled = false;
+                return;
+            }
             var (reachable, returning) = graph.CommuteConnectivity();
             float surfaceKm = Centerline(false), freewayKm = Centerline(true);
-            int districts = legacy ? 0 : city.Nodes.Select(node => City.DistrictAt(node.X, node.Z)).Distinct().Count();
-            worldSummary = legacy ? "Sprint 0 world" : $"World seed {worldSeed} | {blocks} blocks per axis | {districts} districts";
+            int districts = legacy ? 0 : city.Nodes.Select(node => city.LandUse(node.X, node.Z)).Distinct().Count();
+            worldSummary = legacy ? "Sprint 0 world" : city.IsFreewayRevolution ? $"Sprint 2 world | seed {worldSeed} | 6 \u00d7 6 km | {districts} land uses" : $"World seed {worldSeed} | {blocks} blocks per axis | {districts} districts";
             connectivitySummary = $"From home {reachable}/{graph.Nodes.Length} | Return {returning}/{graph.Nodes.Length}";
             worldSummary += $"\n{surfaceKm:F1} km surface | {freewayKm:F1} km freeway | {graph.JunctionCount} junctions";
 
             float Centerline(bool freeway) => city.Streets.Where(road => road.Freeway == freeway)
-                .Sum(road => road.Center.Zip(road.Center.Skip(1), System.Numerics.Vector3.Distance).Sum()) * .001f;
+                .Sum(road => road.Center.Zip(road.Center.Skip(1), System.Numerics.Vector3.Distance).Sum()) *
+                (city.IsFreewayRevolution && freeway ? .0005f : .001f);
             if (MaterialTemplate == null) MaterialTemplate = new Material(Shader.Find("Universal Render Pipeline/Lit"));
             world = new CityGeometry(transform, MaterialTemplate);
             world.Build(city, graph);
             Debug.Log($"{worldSummary} | {connectivitySummary} | generation {generation.ElapsedMilliseconds} ms | " +
                 $"{world.ObjectCount} world objects");
-            Vector3 testStart = world.ProvingGround();
+            Vector3 testStart = testing ? world.ProvingGround() : default;
             traffic = new Traffic(graph, seed, testing ? 0 : demand) { CorridorDemand = corridorDemand };
-            var first = graph.Lanes[graph.Route(graph.Home, graph.Work, lane => lane.Length / lane.Speed)[0]];
-            var start = first.At(13, out var heading);
+            var first = graph.Lanes[movement?[0] ?? graph.Route(graph.Home, graph.Work, lane => lane.Length / lane.Speed)[0]];
+            var start = first.At(movement == null ? 13 : Mathf.Max(3, first.Length - 220), out var heading);
             traffic.SpawnExclusion = audit ? null : start;
 
             traffic.CorridorDemand = corridorDemand;
@@ -135,7 +150,9 @@ namespace Commute.Presentation
             director = new Director(seed);
             run = new CommuteRun();
 
-            destination = CityGeometry.Unity(graph.Nodes[graph.Work]);
+            var last = movement == null ? null : graph.Lanes[movement[^1]];
+            destination = CityGeometry.Unity(last == null ? graph.Nodes[graph.Work] :
+                last.At(Mathf.Min(last.Length - 4, 125), out _));
             player = PlayerCar.Create(testing ? testStart : CityGeometry.Unity(start) + Vector3.up * .92f,
                 testing ? Quaternion.LookRotation(Vector3.right) : Quaternion.LookRotation(CityGeometry.Unity(heading)),
                 world.Paint, world.Dark);
@@ -157,8 +174,8 @@ namespace Commute.Presentation
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
             RenderSettings.fogColor = new Color(.60f, .75f, .82f);
-            RenderSettings.fogStartDistance = 500;
-            RenderSettings.fogEndDistance = 700;
+            RenderSettings.fogStartDistance = city.IsFreewayRevolution ? 720 : 500;
+            RenderSettings.fogEndDistance = graph.VisibilityDistance;
             var camera = new GameObject("Driver camera");
             camera.transform.SetParent(transform, false);
             view = camera.AddComponent<Camera>();
@@ -217,7 +234,7 @@ namespace Commute.Presentation
                     driveValidation = new CommuteDriveValidation(graph, traffic, player, run, routeChoice,
                         captureDirectory, Environment.GetCommandLineArgs().Contains("-commute-curb"),
                         path => captures.Enqueue((path, mapLarge)), requestedRate, manualDrive,
-                        Mathf.Clamp(timeLimit, 60, 3600), Mathf.Clamp(stallLimit, 20, 1800));
+                        Mathf.Clamp(timeLimit, 60, 3600), Mathf.Clamp(stallLimit, 20, 1800), world, movement);
                 }
                 Debug.Log($"DRIVE stepping type={(manualDrive ? "manual" : "unity")} requested={requestedRate}x " +
                     $"physics={PhysicsTick:F3}s traffic={Traffic.Dt:F3}s");
@@ -559,10 +576,11 @@ namespace Commute.Presentation
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Empty")) Restart(false, 0);
-            if (GUILayout.Button("Normal")) Restart(false, normalDemand);
-            if (GUILayout.Button("Heavy")) Restart(false, heavyDemand);
+            if (GUILayout.Button($"Light {lightDemand}")) Restart(false, lightDemand);
+            if (GUILayout.Button($"Medium {normalDemand}")) Restart(false, normalDemand);
+            if (GUILayout.Button($"Heavy {heavyDemand}")) Restart(false, heavyDemand);
             GUILayout.EndHorizontal();
-            normalDemand = Mathf.RoundToInt(Slider("Normal target (restart)", normalDemand, 80, 5000));
+            normalDemand = Mathf.RoundToInt(Slider("Medium target (restart)", normalDemand, 80, 5000));
             heavyDemand = Mathf.RoundToInt(Slider("Heavy target (restart)", heavyDemand, 350, 5000));
             corridorDemand = Slider("Corridor concentration", corridorDemand, .1f, 1);
             traffic.CorridorDemand = corridorDemand;

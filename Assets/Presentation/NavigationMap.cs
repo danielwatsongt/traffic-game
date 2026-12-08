@@ -57,7 +57,7 @@ namespace Commute.Presentation
             }
             GUI.Label(new Rect(9, 4, 54, 22), "N ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã‹Å“");
             GUI.Label(new Rect(9, map.height - 24, map.width - 18, 22),
-                debug ? "Traffic density" : "I-5  /  Arterial  /  Local");
+                debug ? "Traffic density" : city.IsFreewayRevolution ? "Freeway  /  Arterial  /  Local" : "I-5  /  Arterial  /  Local");
             GUI.EndGroup();
         }
 
@@ -172,12 +172,12 @@ namespace Commute.Presentation
             }
         }
 
-        private static Vector2 Pixel(N3 p) => new(
-            (p.X + City.HalfSize) / (City.HalfSize * 2) * (Size - 1),
-            (p.Z + City.HalfSize) / (City.HalfSize * 2) * (Size - 1));
+        private Vector2 Pixel(N3 p) => new(
+            (p.X + city.WorldHalfSize) / (city.WorldHalfSize * 2) * (Size - 1),
+            (p.Z + city.WorldHalfSize) / (city.WorldHalfSize * 2) * (Size - 1));
 
-        private static Vector2 ScreenPoint(Vector3 p, Rect bounds) => new(
-            Mathf.Clamp(((p.x / City.HalfSize) + 1) * .5f * bounds.width, 10, bounds.width - 10),
-            Mathf.Clamp((1 - (p.z / City.HalfSize + 1) * .5f) * bounds.height, 10, bounds.height - 10));
+        private Vector2 ScreenPoint(Vector3 p, Rect bounds) => new(
+            Mathf.Clamp(((p.x / city.WorldHalfSize) + 1) * .5f * bounds.width, 10, bounds.width - 10),
+            Mathf.Clamp((1 - (p.z / city.WorldHalfSize + 1) * .5f) * bounds.height, 10, bounds.height - 10));
     }
 }

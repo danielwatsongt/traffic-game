@@ -9,14 +9,45 @@ int Option(string key, int fallback)
 }
 
 var city = args.Contains("--sprint-0") ? City.FirstCommute()
+    : args.Contains("--sprint-2") ? City.FreewayRevolution(Option("--seed", City.DefaultWorldSeed))
     : City.BuildingTheCity(Option("--seed", City.DefaultWorldSeed), Option("--blocks", 13));
 var graph = city.Bake();
+int inspectLane = Option("--lane", -1);
+if (inspectLane >= 0)
+{
+    var lane = graph.Lanes[inspectLane];
+    Console.WriteLine($"Lane {lane.Id} road {lane.Road} {lane.Class} {lane.From}->{lane.To}: {lane.Length:F1} m");
+    for (float s = 0; s <= lane.Length + 4; s += 5)
+    {
+        var point = lane.At(s, out var forward);
+        Console.WriteLine($"{s:F0} {point} ground {city.GroundAt(point.X, point.Z):F1} slope {forward.Y:P1}");
+    }
+    foreach (int next in graph.Outgoing[lane.To])
+        Console.WriteLine($"Connector {lane.Id}->{next} {graph.Movement(lane.Id, next).Length:F1} m");
+    return;
+}
+if (args.Contains("--movements") && graph.Trips is { } region)
+{
+    for (int i = 0; i < region.Movements.Length; i++)
+    {
+        var test = region.Movements[i];
+        var route = graph.MovementRoute(test);
+        Console.WriteLine($"{i:D2} {test.Name}: {string.Join(",", route)}");
+        if (route.Length == 0) Environment.ExitCode = 1;
+    }
+    return;
+}
+if (args.Contains("--layout-audit"))
+{
+    Environment.ExitCode = LayoutAudit.Run(city);
+    return;
+}
 Console.WriteLine($"City: {graph.Nodes.Length} nodes, {graph.JunctionCount} junctions, {graph.Lanes.Length} lanes");
 foreach (bool freeway in new[] { false, true })
 {
     double kilometers = city.Streets.Where(road => road.Freeway == freeway)
         .Sum(road => road.Center.Zip(road.Center.Skip(1),
-            (a, b) => System.Numerics.Vector3.Distance(a, b)).Sum()) / 1000;
+            (a, b) => System.Numerics.Vector3.Distance(a, b)).Sum()) / (city.IsFreewayRevolution && freeway ? 2000 : 1000);
     Console.WriteLine($"{(freeway ? "Freeway" : "Surface")} centerline: {kilometers:F2} km");
 }
 var connectivity = graph.CommuteConnectivity();
