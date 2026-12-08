@@ -364,6 +364,32 @@ namespace Commute.Tests
             }
         }
 
+        [TestCase(756, 598, 76)]
+        [TestCase(46, 599, 23)]
+        public void DriverWhoMissesFinalOffRampContinuesToGateway(int id, int lane, int destination)
+        {
+            var graph = City.FreewayRevolution(197).Bake();
+            var approach = graph.Lanes[lane];
+            var departure = graph.LegalMovements[approach.Id].Single();
+            var traffic = new Traffic(graph, 197, 0);
+            var driver = new Driver { Id = id, Lane = approach.Id, Along = approach.Length,
+                Speed = approach.Speed, Desired = 1, Headway = 1.2f, Destination = destination,
+                Route = lane == 598 ? new[] { 380, 379, 336, 342, 126, 38, 307 } :
+                    new[] { 380, 379, 337, 344, 127 } };
+            traffic.Drivers.Add(driver);
+
+            traffic.BlockedJunctions.Add(approach.To);
+            traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(driver.Speed, Is.Zero, "A stationary vehicle at the lane boundary must report zero speed");
+            Assert.That(driver.Next, Is.EqualTo(departure));
+            traffic.BlockedJunctions.Clear();
+            Assert.That(graph.IsExternalDestination(driver.Destination), Is.True);
+            Assert.That(driver.Route.All(id => graph.Lanes[id].Freeway && !graph.PlayerOnly(graph.Lanes[id])), Is.True);
+            for (int tick = 0; tick < 3000 && traffic.Active > 0; tick++)
+                traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(traffic.CompletedJourneys, Is.EqualTo(1));
+        }
+
         [Test]
         public void RegionalMergeDischargesAQueueAfterReceivingLaneOpens()
         {

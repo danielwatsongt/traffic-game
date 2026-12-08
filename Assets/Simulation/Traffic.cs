@@ -377,7 +377,7 @@ namespace Commute.Simulation
                 // not a collision or a reason to enter the connector at crawl speed.
                 bool enteringSurface = surface && next >= lane.Length - .001f && car.Next >= 0 &&
                     car.PreviousLane < 0 && cleared;
-                if (!enteringSurface && (next < lane.Length - .001f || Network.Trips == null ||
+                if (!enteringSurface && (!cleared || next < lane.Length - .001f || Network.Trips == null ||
                     Network.Controls[lane.To] != Control.Merge) && progress + .0001f < car.Speed * Dt)
                     car.Speed = progress / Dt;
                 if (car.PreviousLane >= 0)

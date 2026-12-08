@@ -28,6 +28,8 @@ namespace Commute.Gameplay
         private readonly Dictionary<(int X, int Z), List<N3>> connectorRailClearance = new();
         private const float RailClearance = 2.55f;
         private const int RailCellSize = 12;
+        private const float GuardrailDrop = 2.6f;
+        private readonly HashSet<int> elevatedSurfaceJunctions = new();
         private bool generatedCity;
         private bool buildingCity;
         private readonly List<GameObject> sceneryBoxes = new();
@@ -81,7 +83,22 @@ namespace Commute.Gameplay
             generatedCity = city.WorldSeed.HasValue;
             buildingCity = generatedCity;
             junctionOutlines = city.JunctionEdges;
-            if (city.IsFreewayRevolution) IndexConnectorRailClearance(network);
+            if (city.IsFreewayRevolution)
+            {
+                foreach (var street in city.Streets.Where(street => street.Structure))
+                {
+                    AddElevatedJunction(street.From);
+                    AddElevatedJunction(street.To);
+                }
+                IndexConnectorRailClearance(network);
+            }
+
+            void AddElevatedJunction(int node)
+            {
+                var point = network.Nodes[node];
+                if (network.Controls[node] != Control.Merge && point.Y - city.GroundAt(point.X, point.Z) >= GuardrailDrop)
+                    elevatedSurfaceJunctions.Add(node);
+            }
             foreach (string stage in Ground()) yield return stage;
             var stageTimer = System.Diagnostics.Stopwatch.StartNew();
             if (city.IsFreewayRevolution)
@@ -709,7 +726,8 @@ namespace Commute.Gameplay
         {
             for (int node = 0; node < network.Nodes.Length; node++)
             {
-                if (network.Controls[node] != Control.Merge) continue;
+                bool surface = elevatedSurfaceJunctions.Contains(node);
+                if (!surface && network.Controls[node] != Control.Merge) continue;
                 var outline = junctionOutlines[node];
                 var openings = network.Incoming[node].Select(id => network.Lanes[id].Points[^1])
                     .Concat(network.Outgoing[node].Select(id => network.Lanes[id].Points[0])).ToArray();
@@ -723,6 +741,8 @@ namespace Commute.Gameplay
                     if (mouths.Contains((a, b)) || mouths.Contains((b, a))) continue;
                     var run = b - a;
                     if (run.LengthSquared() < .01f) continue;
+                    var midpoint = (a + b) * .5f;
+                    if (surface && midpoint.Y - city.GroundAt(midpoint.X, midpoint.Z) < GuardrailDrop) continue;
                     if (openings.Concat(connectorPoints).Any(point =>
                     {
                         float along = Mathf.Clamp01(N3.Dot(point - a, run) / run.LengthSquared());
@@ -784,7 +804,7 @@ namespace Commute.Gameplay
         {
             foreach (var lane in network.Lanes)
             {
-                if (network.Controls[lane.To] != Control.Merge) continue;
+                if (network.Controls[lane.To] != Control.Merge && !elevatedSurfaceJunctions.Contains(lane.To)) continue;
                 foreach (int next in network.LegalMovements[lane.Id])
                 foreach (var point in network.Movement(lane.Id, next).Points)
                 {

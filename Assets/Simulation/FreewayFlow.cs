@@ -26,19 +26,41 @@ namespace Commute.Simulation
 
             // Missed the pocket or remained on an exit-only lane. Follow the legal
             // pavement and recover the trip downstream instead of crossing the gore.
-            foreach (int id in Network.LegalMovements[approach.Id])
+            var legal = Network.LegalMovements[approach.Id];
+            foreach (int id in legal)
             {
                 var departure = Network.Lanes[id];
                 if (Network.PlayerOnly(departure)) continue;
                 var continuation = TrafficRoute(departure.To, car.Destination, Cost, approach.To);
                 if (continuation.Length == 0 && departure.To != car.Destination) continue;
-                car.Route = new[] { id }.Concat(continuation).ToArray();
-                car.RouteIndex = 0;
-                car.Decision = "Missed exit, rerouting";
-                RouteRepairs++;
-                return id;
+                return ReplanMissedExit(car, id, continuation, car.Destination);
+            }
+
+            // After the final off-ramp, a through driver can only leave via a gateway.
+            // The signed return ramps are reserved for the player.
+            foreach (int id in legal)
+            {
+                var departure = Network.Lanes[id];
+                if (!departure.Freeway || Network.PlayerOnly(departure)) continue;
+                foreach (var gate in Network.Trips.Gateways)
+                {
+                    var continuation = TrafficRoute(departure.To, gate.Outbound,
+                        lane => lane.Freeway ? Cost(lane) : float.PositiveInfinity, approach.To);
+                    if (continuation.Length != 0 || departure.To == gate.Outbound)
+                        return ReplanMissedExit(car, id, continuation, gate.Outbound);
+                }
             }
             return -1;
+        }
+
+        private int ReplanMissedExit(Driver car, int departure, int[] continuation, int destination)
+        {
+            car.Route = new[] { departure }.Concat(continuation).ToArray();
+            car.RouteIndex = 0;
+            car.Destination = destination;
+            car.Decision = "Missed exit, rerouting";
+            RouteRepairs++;
+            return departure;
         }
 
         private static bool LeavesCarriageway(Lane current, Lane next) =>

@@ -49,6 +49,21 @@ namespace Commute.Tests
         }
 
         [UnityTest]
+        public IEnumerator ReportedBridgeJunctionHasPhysicalGuardrail()
+        {
+            yield return SceneManager.LoadSceneAsync(0);
+            yield return new WaitUntil(() => Object.FindAnyObjectByType<CommuteGame>() is { Ready: true });
+            Physics.SyncTransforms();
+
+            var origin = new Vector3(-2050.014f, 65.65f, -1880.559f);
+            var forward = Quaternion.Euler(0, 142.53f, 0) * Vector3.forward;
+            var rail = Physics.RaycastAll(origin, forward, 11)
+                .FirstOrDefault(hit => hit.collider.name == "Deck guardrail");
+            Assert.That(rail.collider, Is.Not.Null, "The exposed edge about 10 m ahead needs a solid rail");
+            Assert.That(rail.distance, Is.InRange(9.5f, 10.5f));
+        }
+
+        [UnityTest]
         public IEnumerator SurfaceRoadEdgesAllowPhysicalDepartureAndReturn()
         {
             yield return SceneManager.LoadSceneAsync(0);
