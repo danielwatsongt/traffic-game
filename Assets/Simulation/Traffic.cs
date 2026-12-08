@@ -189,8 +189,7 @@ namespace Commute.Simulation
                 // A merge claimant must be able to drain conflicting movements.
                 // Requiring an empty connector before competing for priority would
                 // let an uninterrupted mainline stream starve a conflicting turn.
-                if (merge ? !DownstreamClear(car.Next) ||
-                    PhysicalClearance(Network.Movement(lane.Id, car.Next), 0) < 6 : !MovementAllowed(car, lane))
+                if (merge ? !MergeCanClaim(car, lane) : !MovementAllowed(car, lane))
                     continue;
                 var incumbent = priority[lane.To];
                 if (incumbent == null || PriorityScore(car, lane) >
@@ -594,6 +593,15 @@ namespace Commute.Simulation
             int phase = SignalPhase(lane.To);
             int boundary = 460 + signalShift[lane.To];
             return MajorSignalApproach(lane) ? phase < boundary : phase > boundary + 30 && phase < 920;
+        }
+
+        private bool MergeCanClaim(Driver car, Lane lane)
+        {
+            if (PhysicalClearance(Network.Movement(lane.Id, car.Next), 0) < 6) return false;
+            if (DownstreamClear(car.Next)) return true;
+            // An aged approach can let an existing stream drain before the next open slot.
+            // Return to normal admission periodically if its own receiving lane is blocked.
+            return Network.Trips != null && car.WaitTicks >= 180 && (Tick + lane.To * 37) % 240 < 130;
         }
 
         private float PriorityScore(Driver car, Lane lane)

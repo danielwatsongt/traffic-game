@@ -32,6 +32,7 @@ namespace Commute.Gameplay
         public readonly Material Road, Stripe, Grass, Paint, Dark, Concrete;
         private readonly Material[] buildings;
         private readonly Material green, red, signBlue, white, roof;
+        private Material creek;
         private readonly List<(Lane lane, Renderer light)> signs = new();
         private bool[] currentSignals;
         public CityGeometry(Transform parent, Material template)
@@ -71,6 +72,13 @@ namespace Commute.Gameplay
             buildingCity = generatedCity;
             junctionOutlines = city.JunctionEdges;
             Ground();
+            if (city.IsFreewayRevolution)
+            {
+                creek = Tint(Grass, new Color(.20f, .43f, .52f));
+                var channel = RegionalTerrain.CreekCenterline.ToArray()
+                    .Select(point => new N3(point.X, RegionalTerrain.ValleyFloor, point.Y)).ToArray();
+                Strip(channel, -12.5f, 12.5f, .04f, creek, false);
+            }
             if (generatedCity)
                 terminalDecks.UnionWith(city.Streets.Where(street => street.Freeway)
                     .SelectMany(street => new[] { street.From, street.To })
@@ -431,12 +439,21 @@ namespace Commute.Gameplay
                 else if (label.EndsWith("off-ramp", System.StringComparison.Ordinal))
                     label = "EXIT " + label.Split(' ')[0];
                 else continue;
+                Mark(approach, label.ToUpperInvariant());
+            }
+            foreach (var lane in network.Lanes)
+                if (lane.Freeway && lane.Id == network.OutsideLane[lane.Id] &&
+                    network.Outgoing[lane.To].Any(id => network.Lanes[id].Distributor))
+                    Mark(lane, "CLOVERLEAF TRANSFERS");
+
+            void Mark(Lane approach, string label)
+            {
                 float station = Mathf.Max(15, approach.Length - 105);
                 Vector3 position = Unity(approach.At(station, out var direction));
                 Vector3 forward = Unity(direction);
                 Vector3 right = Vector3.Cross(Vector3.up, forward).normalized;
-                Sign(label.ToUpperInvariant(), position + right * 5.2f + Vector3.up * 4.2f,
-                    forward, signBlue, 4.6f, network);
+                Sign(label, position + right * 5.2f + Vector3.up * 4.2f, forward,
+                    signBlue, 4.6f, network);
             }
         }
 
@@ -608,6 +625,7 @@ namespace Commute.Gameplay
             Object.Destroy(signBlue);
             Object.Destroy(white);
             Object.Destroy(roof);
+            if (creek != null) Object.Destroy(creek);
             foreach (var material in buildings) Object.Destroy(material);
             Object.Destroy(Road);
             Object.Destroy(Stripe);

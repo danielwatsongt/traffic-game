@@ -153,13 +153,9 @@ namespace Commute.Simulation
                     {
                         // Blend into the deck just inside the mouth. The first and last samples
                         // retain the approach slope, so pitch does not kink at the seam.
-                        if (Trips != null) points[i].Y = y;
-                        else
-                        {
-                            float blend = Math.Clamp(Math.Min(t, 1 - t) * 9, 0, 1);
-                            blend = blend * blend * (3 - 2 * blend);
-                            points[i].Y += (y - points[i].Y) * blend;
-                        }
+                        float blend = Math.Clamp(Math.Min(t, 1 - t) * 9, 0, 1);
+                        blend = blend * blend * (3 - 2 * blend);
+                        points[i].Y += (y - points[i].Y) * blend;
                     }
                 }
                 movements[(lane.Id, next)] = new Lane(-1, lane.To, lane.To, lane.Road, -1, 0,

@@ -31,6 +31,8 @@ namespace Commute.Presentation
         private static int lightDemand, normalDemand, heavyDemand;
         private Director director;
         private CommuteRun run;
+        private const float RegionalCommuteDeadline = 15 * 60;
+        private float deadline;
         private float tickTime, timeScale = 1;
         private bool debug, paused, step, mapLarge;
         private int routeChoice;
@@ -149,6 +151,7 @@ namespace Commute.Presentation
             navigationMap = new NavigationMap(city, graph);
             director = new Director(seed);
             run = new CommuteRun();
+            deadline = city.IsFreewayRevolution ? RegionalCommuteDeadline : CommuteRun.Deadline;
 
             var last = movement == null ? null : graph.Lanes[movement[^1]];
             destination = CityGeometry.Unity(last == null ? graph.Nodes[graph.Work] :
@@ -298,7 +301,7 @@ namespace Commute.Presentation
                 var route = gps.Routes.Length == 0 ? Array.Empty<int>() : gps.Routes[routeChoice];
                 if (!testing)
                 {
-                    director.Step(traffic, bridge.PlayerLane, route, CommuteRun.Deadline - run.Elapsed);
+                    director.Step(traffic, bridge.PlayerLane, route, deadline - run.Elapsed);
                     run.Step(Traffic.Dt, (player.Body.position - destination).sqrMagnitude < 21 * 21, player.Speed);
                 }
             }
@@ -473,7 +476,7 @@ namespace Commute.Presentation
             GUILayout.BeginArea(new Rect(29, 22, 320, 120));
             GUILayout.Label(testing ? "HANDLING PROVING GROUND" : "BE THERE IN FIVE");
             GUILayout.Label(Mathf.RoundToInt(player.Speed * 3.6f) + " km/h   " + Clock(run.Elapsed) +
-                " elapsed   " + (run.Elapsed < CommuteRun.Deadline ? Clock(CommuteRun.Deadline - run.Elapsed) + " left" : "LATE"));
+                " elapsed   " + (run.Elapsed < deadline ? Clock(deadline - run.Elapsed) + " left" : "LATE"));
             GUILayout.Label(RouteLabels[routeChoice] + " ? " + Clock(gps.Eta) + " to work");
             GUILayout.Label(Time.unscaledTime < recoveryNotice ? recentRecovery : gps.Guidance(routeChoice));
             GUILayout.Label("M map   C camera   Backspace recover   F2/F3/F4");
@@ -498,7 +501,7 @@ namespace Commute.Presentation
             {
                 GUI.Box(new Rect(width * .5f - 150, height - 100, 300, 65),
                     "ARRIVED AT WORK\n" + Clock(run.Arrival) + "   " +
-                    (run.Arrival <= CommuteRun.Deadline ? "On time" : Clock(run.Arrival - CommuteRun.Deadline) + " late") +
+                    (run.Arrival <= deadline ? "On time" : Clock(run.Arrival - deadline) + " late") +
                     "\nKeep driving or press R to start again");
             }
             if (player.Tuning) Tuning(new Rect(18, 152, 305, 660));

@@ -78,6 +78,7 @@ namespace Commute.Simulation
 
         public RoadNetwork Bake()
         {
+            Terrain?.ClearSeamCuts();
             var lanes = new List<Lane>();
             var approaches = Nodes.Select(_ => new List<(Street road, Vector3 direction)>()).ToArray();
             foreach (var road in Streets)
@@ -175,6 +176,7 @@ namespace Commute.Simulation
                 deck.Add(lastPoint);
                 road.Pavement = deck.ToArray();
                 road.CrossGrade = new float[deck.Count];
+                bool reviseCut = false;
                 for (int i = 0; i < deck.Count; i++)
                 {
                     Vector3 p = road.Pavement[i];
@@ -189,8 +191,10 @@ namespace Commute.Simulation
                     }
                     float startPlane = junctions[road.From].Y + Vector3.Dot(grades[road.From], p - junctions[road.From]);
                     float finishPlane = junctions[road.To].Y + Vector3.Dot(grades[road.To], p - junctions[road.To]);
-                    p.Y += (startPlane - p.Y) * start + (finishPlane - p.Y) * finish;
+                    float adjustment = (startPlane - p.Y) * start + (finishPlane - p.Y) * finish;
+                    p.Y += adjustment;
                     road.Pavement[i] = p;
+                    reviseCut |= adjustment < -.25f;
                     if (road.Alignment != null)
                     {
                         road.CrossGrade[i] = Vector3.Dot(grades[road.From] * start + grades[road.To] * finish, right);
@@ -201,6 +205,7 @@ namespace Commute.Simulation
                     road.CrossGrade[i] = Vector3.Dot(grades[road.From] * start + grades[road.To] * finish, right)
                         + crossGrade * Math.Max(0, 1 - start - finish);
                 }
+                if (reviseCut && Terrain != null) Terrain.FitRoad(road, pavement: true);
                 int finishIndex = road.Pavement.Length - 1;
                 edges[road.From].Add(DeckPoint(road, 0, -road.HalfPavement));
                 edges[road.From].Add(DeckPoint(road, 0, road.HalfPavement));

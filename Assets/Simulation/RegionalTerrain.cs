@@ -23,9 +23,14 @@ namespace Commute.Simulation
             new(45, 720), new(-45, 1270)
         };
 
+        public static ReadOnlySpan<Vector2> CreekCenterline => Creek;
+
         private readonly float phase;
         private const int GradeCell = 64;
         private readonly Dictionary<(int, int), List<(Vector3 a, Vector3 b, float halfWidth, bool structure)>> grading = new();
+        private readonly Dictionary<(int, int), List<(Vector3 a, Vector3 b, float halfWidth, bool structure)>> seamCuts = new();
+
+        internal void ClearSeamCuts() => seamCuts.Clear();
 
         public RegionalTerrain(int seed)
         {
@@ -35,32 +40,43 @@ namespace Commute.Simulation
         public float Height(float x, float z)
         {
             float natural = NaturalHeight(x, z);
-            if (!grading.TryGetValue((Cell(x), Cell(z)), out var segments)) return natural;
+            var cell = (Cell(x), Cell(z));
+            grading.TryGetValue(cell, out var profile);
+            seamCuts.TryGetValue(cell, out var seams);
+            if (profile == null && seams == null) return natural;
 
             float cut = natural, fill = natural, bestFill = 0;
             var position = new Vector2(x, z);
-            foreach (var (a, b, halfWidth, structure) in segments)
+            Apply(profile);
+            Apply(seams);
+            return cut < natural ? cut : fill;
+
+            void Apply(List<(Vector3 a, Vector3 b, float halfWidth, bool structure)> segments)
             {
-                var origin = new Vector2(a.X, a.Z);
-                var delta = new Vector2(b.X - a.X, b.Z - a.Z);
-                float t = Math.Clamp(Vector2.Dot(position - origin, delta) / delta.LengthSquared(), 0, 1);
-                float distance = Vector2.Distance(position, origin + delta * t);
-                float elevation = a.Y + (b.Y - a.Y) * t - .70f;
-                float influence = 1 - Ease((distance - halfWidth - 11) / 29);
-                if (elevation < natural)
-                    cut = Math.Min(cut, natural + influence * (elevation - natural));
-                else if (!structure && influence > bestFill)
+                if (segments == null) return;
+                foreach (var (a, b, halfWidth, structure) in segments)
                 {
-                    bestFill = influence;
-                    fill = natural + influence * (elevation - natural);
+                    var origin = new Vector2(a.X, a.Z);
+                    var delta = new Vector2(b.X - a.X, b.Z - a.Z);
+                    float t = Math.Clamp(Vector2.Dot(position - origin, delta) / delta.LengthSquared(), 0, 1);
+                    float distance = Vector2.Distance(position, origin + delta * t);
+                    float elevation = a.Y + (b.Y - a.Y) * t - .70f;
+                    float influence = 1 - Ease((distance - halfWidth - 11) / 29);
+                    if (elevation < natural)
+                        cut = Math.Min(cut, natural + influence * (elevation - natural));
+                    else if (!structure && influence > bestFill)
+                    {
+                        bestFill = influence;
+                        fill = natural + influence * (elevation - natural);
+                    }
                 }
             }
-            return cut < natural ? cut : fill;
         }
 
-        internal void FitRoad(City.Street road)
+        internal void FitRoad(City.Street road, bool pavement = false)
         {
-            var points = road.Alignment;
+            var points = pavement ? road.Pavement : road.Alignment;
+            var index = pavement ? seamCuts : grading;
             for (int i = 1; i < points.Length; i++)
             {
                 var a = points[i - 1];
@@ -70,8 +86,8 @@ namespace Commute.Simulation
                 for (int x = Cell(Math.Min(a.X, b.X) - width); x <= Cell(Math.Max(a.X, b.X) + width); x++)
                 for (int z = Cell(Math.Min(a.Z, b.Z) - width); z <= Cell(Math.Max(a.Z, b.Z) + width); z++)
                 {
-                    if (!grading.TryGetValue((x, z), out var segments)) grading[(x, z)] = segments = new();
-                    segments.Add((a, b, road.HalfPavement, road.Structure));
+                    if (!index.TryGetValue((x, z), out var segments)) index[(x, z)] = segments = new();
+                    segments.Add((a, b, road.HalfPavement, pavement || road.Structure));
                 }
             }
         }

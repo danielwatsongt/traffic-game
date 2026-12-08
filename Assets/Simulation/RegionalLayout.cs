@@ -83,6 +83,7 @@ namespace Commute.Simulation
             private readonly List<(int Inbound, int Outbound)> gateways = new();
             private readonly Dictionary<int, int> diamondSignals = new();
             private const float HighwaySpeed = 90 / 3.6f;
+            private const int CloverleafDistributorReach = 540;
 
             public RegionalLayout(City city, int seed)
             {
@@ -398,7 +399,7 @@ namespace Commute.Simulation
                 {
                     var position = Axis.At(station, Direction);
                     if (!IsDistributor) return position;
-                    float t = Math.Clamp((286 - Math.Abs(station - DistributorCenter)) / 118, 0, 1);
+                    float t = Math.Clamp((CloverleafDistributorReach - Math.Abs(station - DistributorCenter)) / 118, 0, 1);
                     var heading = Heading(station);
                     return position + new Vector3(heading.Z, 0, -heading.X) * (18 * t * t * (3 - 2 * t));
                 }
@@ -451,7 +452,7 @@ namespace Commute.Simulation
                 };
                 foreach (int sign in new[] { -1, 1 })
                 {
-                    float station = center + sign * 286;
+                    float station = center + sign * CloverleafDistributorReach;
                     distributor.Nodes.Add(station, Port(mainline, station, Control.Merge));
                 }
                 mainline.Distributor = distributor;
@@ -490,8 +491,8 @@ namespace Commute.Simulation
 
                 float span = left ? 510 : stack ? 275 : 415;
                 float fromStation = source - span * fromSign, toStation = target + span * toSign;
-                int a = Port(from, fromStation, Control.Merge);
-                int b = Port(to, toStation, Control.Merge);
+                int a = Port(stack ? from : from.Distributor, fromStation, Control.Merge);
+                int b = Port(stack ? to : to.Distributor, toStation, Control.Merge);
                 Vector3 startPoint = city.Nodes[a], endPoint = city.Nodes[b];
                 movements.Add(new RegionalMovement(movement, a, b));
                 if (commuteTransfer)
