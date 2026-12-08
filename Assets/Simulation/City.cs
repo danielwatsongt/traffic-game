@@ -6,16 +6,22 @@ using System.Numerics;
 
 namespace Commute.Simulation
 {
-    public sealed class City
+    public sealed partial class City
     {
         public sealed class Street
         {
             public int From, To, Lanes;
             public float Width, Speed, Bend;
             public bool Freeway, OneWay;
+            public RoadClass Class;
+            public int PocketAt = -1;
             public Vector3[] Center, Pavement;
             public float[] CrossGrade;
-            public float HalfPavement => Width * Lanes * (OneWay ? .5f : 1) + 1.15f;
+            public bool HasParking => (Class == RoadClass.Local || Class == RoadClass.Collector) &&
+                (From * 3 + To) % 7 == 0;
+            public bool HasParkingChicane => HasParking && Class == RoadClass.Local && (From + To) % 13 == 0;
+            public float HalfPavement => Width * Lanes * (OneWay ? .5f : 1) +
+                (HasParking ? 2.75f : 1.15f);
             public bool Elevated;
         }
 
@@ -23,6 +29,8 @@ namespace Commute.Simulation
         public readonly List<Control> Controls = new();
         public readonly List<Street> Streets = new();
         public int Home, Work;
+        public int? WorldSeed;
+        public float FrontageDensity = 1;
         public const float HalfSize = 2000;
         public const float RoadHeight = .10f;
         public Vector3[][] JunctionEdges { get; private set; }
@@ -48,11 +56,11 @@ namespace Commute.Simulation
         }
 
         public void Road(int from, int to, float speed, int lanes = 1, float bend = 0,
-            bool freeway = false, bool oneWay = false)
+            bool freeway = false, bool oneWay = false, RoadClass roadClass = RoadClass.Unclassified)
         {
             Streets.Add(new Street { From = from, To = to, Lanes = lanes,
                 Speed = speed, Width = freeway ? 3.7f : 3.5f, Bend = bend,
-                Freeway = freeway, OneWay = oneWay });
+                Freeway = freeway, OneWay = oneWay, Class = roadClass });
         }
 
         public static float Ground(float x, float z) =>
@@ -168,13 +176,23 @@ namespace Commute.Simulation
                         {
                             int source = direction > 0 ? i : points.Length - 1 - i;
                             float offset = road.OneWay ? lane - (road.Lanes - 1) * .5f : lane + .5f;
-                            points[i] = DeckPoint(road, source, direction * road.Width * offset);
+                            float lateral = direction * road.Width * offset;
+                            if (road.HasParkingChicane)
+                            {
+                                var middle = center[center.Length / 2];
+                                float blend = Math.Clamp((30 - Vector3.Distance(center[source], middle)) / 23, 0, 1);
+                                blend = blend * blend * (3 - 2 * blend);
+                                lateral += (-1.6f - lateral) * blend;
+                            }
+                            points[i] = DeckPoint(road, source, lateral);
                         }
                         int from = direction > 0 ? road.From : road.To;
                         int to = direction > 0 ? road.To : road.From;
                         lanes.Add(new Lane(lanes.Count, from, to, roadId,
                             lane > 0 ? startId + lane - 1 : -1, lane,
-                            points, road.Width, road.Speed, road.Freeway));
+                            points, road.Width, road.Speed, road.Freeway, road.Class,
+                            road.HasParkingChicane ? (direction == 1 ? center.Length / 2 :
+                                center.Length - 1 - center.Length / 2) : -1, road.PocketAt == to && lane == 0));
                     }
                 }
             }

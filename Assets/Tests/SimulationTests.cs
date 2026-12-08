@@ -8,6 +8,111 @@ namespace Commute.Tests
 {
     public sealed class SimulationTests
     {
+        [TestCase(197, 13)]
+        [TestCase(23, 11)]
+        [TestCase(812, 14)]
+        public void GeneratedCityHasAConnectedRepeatableRoadNetwork(int seed, int blocks)
+        {
+            var city = City.BuildingTheCity(seed, blocks);
+            var repeat = City.BuildingTheCity(seed, blocks);
+            var baseline = City.BuildingTheCity();
+            CollectionAssert.AreEqual(city.Nodes, repeat.Nodes);
+            Assert.That(city.Nodes[city.Home], Is.EqualTo(baseline.Nodes[baseline.Home]));
+            Assert.That(city.Nodes[city.Work], Is.EqualTo(baseline.Nodes[baseline.Work]));
+            var graph = city.Bake();
+            Assert.That(graph.CommuteConnectivity(), Is.EqualTo((graph.Nodes.Length, graph.Nodes.Length)));
+            var traffic = new Traffic(graph, seed, 0);
+            var gps = new Navigation(graph);
+            var start = graph.Route(graph.Home, graph.Work, lane => lane.Length / lane.Speed)[0];
+            gps.Update(traffic, start, graph.Lanes[start].Length, 0);
+            Assert.That(gps.Routes, Has.Length.EqualTo(3));
+            for (int i = 0; i < gps.Routes.Length; i++)
+            {
+                Assert.That(gps.Routes[i], Is.Not.Empty);
+                Assert.That(graph.Lanes[gps.Routes[i][gps.Routes[i].Length - 1]].To, Is.EqualTo(graph.Work));
+                for (int j = 0; j < i; j++)
+                    CollectionAssert.AreNotEqual(gps.Routes[i], gps.Routes[j]);
+            }
+        }
+
+        [TestCase(197, 13)]
+        [TestCase(23, 11)]
+        [TestCase(812, 14)]
+        public void TerminalEntranceAndExitDoNotCrossOpposingTraffic(int seed, int blocks)
+        {
+            var graph = City.BuildingTheCity(seed, blocks).Bake();
+            int terminals = 0;
+            for (int node = 0; node < graph.Nodes.Length; node++)
+            {
+                var incoming = graph.Incoming[node].Select(id => graph.Lanes[id]).ToArray();
+                var outgoing = graph.Outgoing[node].Select(id => graph.Lanes[id]).ToArray();
+                var entry = incoming.SingleOrDefault(lane => lane.Class == RoadClass.Ramp &&
+                    graph.Controls[node] == Control.Merge);
+                var exit = outgoing.SingleOrDefault(lane => lane.Class == RoadClass.Ramp &&
+                    graph.Controls[node] == Control.Merge);
+                if (entry == null || exit == null) continue;
+                terminals++;
+                var mainline = outgoing.First(lane => lane.Freeway);
+                int acceleration = graph.FreewayLaneByRamp(mainline, entry);
+                Assert.That(graph.Lanes[acceleration].Side, Is.EqualTo(2));
+                foreach (var approach in incoming.Where(lane => lane.Freeway))
+                    Assert.That(graph.MovementsConflict(approach.Id, exit.Id, entry.Id, acceleration),
+                        Is.False, $"terminal={node} inbound lane={approach.Id}");
+            }
+            Assert.That(terminals, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void VisibleTripCompletionKeepsTheSameDriverMoving()
+        {
+            var graph = City.BuildingTheCity().Bake();
+            var lane = graph.Lanes.First(l => l.Class == RoadClass.Arterial && l.Length > 90);
+            var traffic = new Traffic(graph, 197, 0) { VisibilityCenter = lane.Points[^1] };
+            var driver = new Driver
+            {
+                Id = 1, Lane = lane.Id, Along = lane.Length - 16, Destination = lane.To,
+                Desired = 1, Speed = 6, Headway = 1.2f, Route = Array.Empty<int>()
+            };
+            traffic.Drivers.Add(driver);
+            for (int i = 0; i < 400 && traffic.CompletedMovements == 0; i++)
+                traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(traffic.Drivers.Single(), Is.SameAs(driver));
+            Assert.That(traffic.ExtendedTrips, Is.EqualTo(1));
+            Assert.That(traffic.CompletedMovements, Is.GreaterThan(0));
+        }
+
+        [Test]
+        public void OpposingDriversTakeTurnsAtParkedCarChicane()
+        {
+            var graph = City.BuildingTheCity().Bake();
+            var first = graph.Lanes.First(lane => lane.ChicaneCenter > Lane.ChicaneClearance + 24);
+            var opposing = graph.Lanes[graph.ChicaneOpposingLane[first.Id]];
+            var traffic = new Traffic(graph, 197, 0);
+            var a = Approach(first, 1);
+            var b = Approach(opposing, 2);
+            traffic.Drivers.Add(a);
+            traffic.Drivers.Add(b);
+            bool yielded = false;
+            for (int i = 0; i < 2400 && traffic.CompletedJourneys < 2; i++)
+            {
+                traffic.Step(Array.Empty<Obstacle>());
+                if (!traffic.Drivers.Contains(a) || !traffic.Drivers.Contains(b)) continue;
+                Assert.That(Math.Abs(a.Along - first.ChicaneCenter) < 18 &&
+                    Math.Abs(b.Along - opposing.ChicaneCenter) < 18, Is.False);
+                yielded |= Math.Abs(b.Along - (opposing.ChicaneCenter - Lane.ChicaneClearance)) < 2
+                    && b.Speed < 1.2f;
+            }
+            Assert.That(yielded, Is.True);
+            Assert.That(traffic.CompletedJourneys, Is.EqualTo(2));
+
+            Driver Approach(Lane lane, int id) => new Driver
+            {
+                Id = id, Lane = lane.Id, Destination = lane.To,
+                Along = lane.ChicaneCenter - Lane.ChicaneClearance - 18,
+                Speed = 7, Desired = 1, Headway = 1.2f, Route = Array.Empty<int>()
+            };
+        }
+
         [Test]
         public void CityHasDistinctRoutesAndValidConnections()
         {

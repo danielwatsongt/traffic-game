@@ -17,8 +17,7 @@ namespace Commute.Tests
         {
             yield return SceneManager.LoadSceneAsync(0);
             yield return new WaitForFixedUpdate();
-            var definition = Resources.Load<TextAsset>("FirstCommuteWorld");
-            var graph = JsonUtility.FromJson<WorldDefinition>(definition.text).Materialize().Bake();
+            var graph = City.BuildingTheCity().Bake();
             foreach (var lane in graph.Lanes)
             {
                 AssertSupport(lane.At(0, out _), $"lane {lane.Id} start");
@@ -59,23 +58,25 @@ namespace Commute.Tests
             var position = CityGeometry.Unity(point) + Vector3.up * 1.10f;
             var direction = CityGeometry.Unity(forward);
             int hit = Physics.OverlapBoxNonAlloc(position, new Vector3(.8f, .45f, .65f), Nearby,
-                Quaternion.LookRotation(direction), ~((1 << 8) | (1 << 9)), QueryTriggerInteraction.Ignore);
+                Quaternion.LookRotation(direction), ~PlayerCar.GroundLayers, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < hit; i++)
                 Assert.That(Nearby[i].attachedRigidbody, Is.Not.Null, name + " obstructed by " + Nearby[i].name);
         }
 
         [UnityTest]
-        public IEnumerator FullThrottleCoversLessGroundOnGrass()
+        public IEnumerator FullThrottleCoversLessGroundOnGrassAndSidewalks()
         {
             var shader = Shader.Find("Universal Render Pipeline/Lit");
             var paint = new Material(shader);
             var asphalt = MakeSurface(0, 9);
             var grass = MakeSurface(30, 8);
+            var sidewalk = MakeSurface(60, PlayerCar.SidewalkLayer);
             var pavedCar = PlayerCar.Create(new Vector3(0, 200.7f, -120), Quaternion.identity, paint, paint);
             var grassCar = PlayerCar.Create(new Vector3(30, 200.7f, -120), Quaternion.identity, paint, paint);
+            var sidewalkCar = PlayerCar.Create(new Vector3(60, 200.7f, -120), Quaternion.identity, paint, paint);
             try
             {
-                foreach (var car in new[] { pavedCar, grassCar })
+                foreach (var car in new[] { pavedCar, grassCar, sidewalkCar })
                 {
                     car.Settings = new Handling();
                     car.ApplySuspension();
@@ -86,10 +87,13 @@ namespace Commute.Tests
                 {
                     pavedCar.PhysicsStep();
                     grassCar.PhysicsStep();
+                    sidewalkCar.PhysicsStep();
                     yield return new WaitForFixedUpdate();
                 }
                 Assert.That(grassCar.TiresOnGrass, Is.EqualTo(4));
                 Assert.That(pavedCar.TiresOnGrass, Is.Zero);
+                Assert.That(sidewalkCar.Speed, Is.LessThan(pavedCar.Speed * .82f));
+                Assert.That(sidewalkCar.Speed, Is.GreaterThan(grassCar.Speed));
                 Assert.That(grassCar.Speed, Is.LessThan(pavedCar.Speed * .6f));
                 Assert.That(grassCar.Body.position.z + 120, Is.LessThan((pavedCar.Body.position.z + 120) * .65f));
             }
@@ -97,6 +101,8 @@ namespace Commute.Tests
             {
                 Object.Destroy(pavedCar.gameObject);
                 Object.Destroy(grassCar.gameObject);
+                Object.Destroy(sidewalkCar.gameObject);
+                Object.Destroy(sidewalk);
                 Object.Destroy(asphalt);
                 Object.Destroy(grass);
                 Object.Destroy(paint);
@@ -108,6 +114,63 @@ namespace Commute.Tests
                 surface.transform.position = new Vector3(x, 199.5f, 0);
                 surface.AddComponent<BoxCollider>().size = new Vector3(14, 1, 600);
                 return surface;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator HeavyCommutesRestartAndRecoverWithOccupiedPreferredPose()
+        {
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Static |
+                System.Reflection.BindingFlags.NonPublic;
+            var demand = typeof(CommuteGame).GetField("nextDemand", flags);
+            var seed = typeof(CommuteGame).GetField("nextSeed", flags);
+            var previousDemand = demand.GetValue(null);
+            var previousSeed = seed.GetValue(null);
+            try
+            {
+                foreach (int target in new[] { 3300, 5000 })
+                foreach (int trafficSeed in new[] { 23, 197, 812 })
+                {
+                    demand.SetValue(null, target);
+                    seed.SetValue(null, trafficSeed);
+                    yield return SceneManager.LoadSceneAsync(0);
+                    var car = Object.FindAnyObjectByType<PlayerCar>();
+                    var game = Object.FindAnyObjectByType<CommuteGame>();
+                    var traffic = (Traffic)typeof(CommuteGame).GetField("traffic",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(game);
+                    string label = $"target={target} seed={trafficSeed} active={traffic.Active}";
+                    Assert.That(traffic.Target, Is.EqualTo(target), label);
+                    Assert.That(traffic.Active, Is.GreaterThan(2800), label);
+                    for (int i = 0; i < 5; i++)
+                    {
+                        Assert.That(car.PlacementClear(car.Body.position, car.Body.rotation), Is.True, label);
+                        yield return new WaitForFixedUpdate();
+                    }
+
+                    var occupied = car.Body.position;
+                    var blocker = new GameObject("Occupied recovery pose");
+                    try
+                    {
+                        blocker.transform.SetPositionAndRotation(occupied + Vector3.up * .4f, car.Body.rotation);
+                        blocker.AddComponent<BoxCollider>().size = new Vector3(1.85f, 1.08f, Traffic.CarLength);
+                        blocker.AddComponent<Rigidbody>().isKinematic = true;
+                        Assert.That(car.PlacementClear(occupied, car.Body.rotation), Is.False, label);
+                        Assert.That(car.RecoverToGround(), Is.True, label);
+                        Assert.That(Vector3.Distance(occupied, car.Body.position), Is.GreaterThan(1.8f), label);
+                        Assert.That(car.PlacementClear(car.Body.position, car.Body.rotation), Is.True, label);
+                        for (int i = 0; i < 5; i++)
+                        {
+                            yield return new WaitForFixedUpdate();
+                            Assert.That(car.PlacementClear(car.Body.position, car.Body.rotation), Is.True, label);
+                        }
+                    }
+                    finally { Object.Destroy(blocker); }
+                }
+            }
+            finally
+            {
+                demand.SetValue(null, previousDemand);
+                seed.SetValue(null, previousSeed);
             }
         }
 

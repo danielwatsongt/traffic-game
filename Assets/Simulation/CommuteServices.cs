@@ -63,7 +63,8 @@ namespace Commute.Simulation
             float straight = System.Numerics.Vector3.Dot(entry, exit);
             string turn = straight > .82f ? "Continue straight" : straight < -.8f ? "Turn around safely" :
                 side > 0 ? "Turn right" : "Turn left";
-            bool ramp = !next.Freeway && next.Speed >= 20 && graph.Controls[next.To] == Control.Merge;
+            bool ramp = next.Class == RoadClass.Ramp && graph.Controls[next.To] == Control.Merge ||
+                next.Class == RoadClass.Unclassified && !next.Freeway && next.Speed >= 20 && graph.Controls[next.To] == Control.Merge;
             if (ramp || !lane.Freeway && next.Freeway) turn += " onto I-5";
             else if (lane.Freeway && !next.Freeway) turn += " to take the exit";
             else if (next.Freeway) turn += " on I-5";
@@ -85,18 +86,18 @@ namespace Commute.Simulation
                 .Where(node => graph.Outgoing[node].Any(id => graph.Lanes[id].Freeway)).ToArray();
             int[] best = fallback;
             float bestCost = float.PositiveInfinity;
-            float axis = graph.Nodes[graph.Work].X - graph.Nodes[origin].X;
-            if (axis < 800) return fallback;
+            float axis = MathF.Sign(graph.Nodes[graph.Work].X - graph.Nodes[graph.Home].X);
+            if ((graph.Nodes[graph.Work].X - graph.Nodes[origin].X) * axis < 800) return fallback;
             int avoid = graph.Lanes[current].From;
             foreach (int entry in ramps)
             {
-                if (graph.Nodes[entry].X < graph.Nodes[origin].X - 600) continue;
+                if ((graph.Nodes[entry].X - graph.Nodes[origin].X) * axis < -600) continue;
                 var access = graph.Route(origin, entry, road => road.Freeway ||
                     (road.From == origin && road.To == avoid) ? float.PositiveInfinity : perceived[road.Id]);
                 if (access.Length == 0 && origin != entry) continue;
                 foreach (int exit in ramps)
                 {
-                    if (graph.Nodes[exit].X - graph.Nodes[entry].X < 1000) continue;
+                    if ((graph.Nodes[exit].X - graph.Nodes[entry].X) * axis < 1000) continue;
                     var freeway = graph.Route(entry, exit,
                         road => road.Freeway ? perceived[road.Id] : float.PositiveInfinity);
                     if (freeway.Length == 0) continue;
@@ -133,10 +134,12 @@ namespace Commute.Simulation
             {
                 lastNode = origin;
                 var arterial = graph.Route(origin, graph.Work, road => perceived[road.Id] *
-                    (road.Freeway ? 10 : road.Speed >= 17 && road.Speed < 20 ? 1 : 2.7f));
+                    (road.Freeway ? 10 : road.Class == RoadClass.Arterial ||
+                        road.Class == RoadClass.Unclassified && road.Speed >= 17 && road.Speed < 20 ? 1 : 2.7f));
                 var freeway = FreewayRoute(origin, lane, arterial);
                 var backroad = graph.Route(origin, graph.Work,
-                    road => perceived[road.Id] * (road.Freeway || road.Speed > 16 ? 5f : 1));
+                    road => perceived[road.Id] * (road.Freeway || road.Class == RoadClass.Arterial || road.Class == RoadClass.Ramp ||
+                        road.Class == RoadClass.Unclassified && road.Speed > 16 ? 5f : 1));
                 if (backroad.SequenceEqual(arterial))
                 {
                     var usedRoads = new HashSet<int>(arterial.Select(id => graph.Lanes[id].Road));
@@ -145,6 +148,9 @@ namespace Commute.Simulation
                     if (alternative.Length > 0) backroad = alternative;
                 }
                 Routes = new[] { arterial, freeway, backroad };
+                foreach (var route in Routes)
+                    for (int i = 0; i < route.Length - 1; i++)
+                        route[i] = graph.LaneForPocket(graph.Lanes[route[i]], graph.Lanes[route[i + 1]]).Id;
             }
             if (Routes.Length == 0) return;
             Eta = remaining * perceived[lane] / graph.Lanes[lane].Length

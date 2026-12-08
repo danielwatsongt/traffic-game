@@ -33,7 +33,9 @@ namespace Commute.Presentation
         private bool secondLap, finished;
         private float curbOffset;
         private float completedAt;
-        private float backingUntil, lastBacking = -30;
+        private float furthestStation, lastStationProgress;
+        private readonly Collider[] recoveryContacts = new Collider[16];
+        private float backingUntil, holdAfterBacking, lastBacking = -30;
         private int reversingManeuvers;
         private int exitCode;
         private readonly int requestedRate;
@@ -100,7 +102,7 @@ namespace Commute.Presentation
                     {
                         var sample = CurbPoint(first, along, measure, candidate);
                         clear = !Physics.CheckSphere(sample + Vector3.up * .6f, 1.12f,
-                            ~((1 << 8) | (1 << 9)), QueryTriggerInteraction.Ignore);
+                            ~PlayerCar.GroundLayers, QueryTriggerInteraction.Ignore);
                     }
                     if (!clear) continue;
                     transition = candidate;
@@ -162,7 +164,8 @@ namespace Commute.Presentation
             float close = float.PositiveInfinity;
             float station = path[at].Distance;
             int nearest = at;
-            for (int i = Mathf.Max(0, at - 2); i < Mathf.Min(path.Count - 1, at + 34); i++)
+            bool backing = elapsed < backingUntil;
+            for (int i = Mathf.Max(0, at - (backing ? 14 : 2)); i < Mathf.Min(path.Count - 1, at + 34); i++)
             {
                 Vector3 a = path[i].Position, b = path[i + 1].Position;
                 var span = b - a;
@@ -173,7 +176,7 @@ namespace Commute.Presentation
                 close = square;
                 station = Mathf.Lerp(path[i].Distance, path[i + 1].Distance, t);
             }
-            at = Mathf.Max(at, nearest);
+            at = backing ? nearest : Mathf.Max(at, nearest);
             maxDeviation = Mathf.Max(maxDeviation, Mathf.Sqrt(close));
             var current = path[at];
             float remaining = path[path.Count - 1].Distance - station;
@@ -200,9 +203,15 @@ namespace Commute.Presentation
 
             if (car.Speed < .65f) stalled += dt;
             else stalled = 0;
-            if (elapsed > timeLimit || stalled > stallLimit || Mathf.Sqrt(close) > 35)
+            if (station > furthestStation + 2)
             {
-                string reason = elapsed > timeLimit ? "time-limit" : stalled > stallLimit ? "stationary" : "off-path";
+                furthestStation = station;
+                lastStationProgress = elapsed;
+            }
+            bool noProgress = elapsed - lastStationProgress > stallLimit;
+            if (elapsed > timeLimit || noProgress || Mathf.Sqrt(close) > 35)
+            {
+                string reason = elapsed > timeLimit ? "time-limit" : noProgress ? "no route progress" : "off-path";
                 foreach (var nearby in traffic.Drivers)
                 {
                     traffic.Pose(nearby, out var near, out _);
@@ -212,8 +221,10 @@ namespace Commute.Presentation
                         $"wait={nearby.WaitTicks} decision={nearby.Decision} stopped={nearby.StoppedTicks * Traffic.Dt:F1} " +
                         $"reason={nearby.StopReason} blocker={nearby.BlockingId}");
                 }
-                foreach (var collider in Physics.OverlapSphere(position, 3, ~((1 << 8) | (1 << 9))))
-                    if (collider.attachedRigidbody != car.Body) Debug.Log("DRIVE contact-near " + collider.name);
+                foreach (var collider in Physics.OverlapSphere(position, 3, ~PlayerCar.GroundLayers))
+                    if (collider.attachedRigidbody != car.Body)
+                        Debug.Log($"DRIVE contact-near {collider.name} pos={collider.transform.position:F1} " +
+                            $"kinematic={collider.attachedRigidbody?.isKinematic}");
                 Debug.LogError($"DRIVE blocked at lane={current.Lane.Id} station={station:F1} offset={Mathf.Sqrt(close):F1} " +
                     $"ground={position.y:F1} speed={car.Speed:F1} reason={reason} guidance={gps.Guidance(choice)}");
                 Capture("blocked");
@@ -255,7 +266,7 @@ namespace Commute.Presentation
             var front = car.Body.rotation * Vector3.forward;
             float reach = Mathf.Clamp(car.Speed * 1.75f + 5, 6, 47);
             int hits = Physics.SphereCastNonAlloc(position + front * 2.18f + Vector3.up * .39f,
-                .50f, front, obstacles, reach, ~((1 << 8) | (1 << 9)), QueryTriggerInteraction.Ignore);
+                .50f, front, obstacles, reach, ~PlayerCar.GroundLayers, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < hits; i++)
                 if (obstacles[i].rigidbody != car.Body && obstacles[i].rigidbody != null)
                     desired = Mathf.Min(desired, Mathf.Sqrt(Mathf.Max(0, obstacles[i].distance - 4.5f) * 4.8f));
@@ -335,11 +346,39 @@ namespace Commute.Presentation
             Quaternion orientation = car.Body.rotation;
             Vector3 nose = orientation * Vector3.forward;
             Vector3 localCourse = Quaternion.Inverse(orientation) * course.normalized;
+            if (elapsed >= backingUntil && elapsed < holdAfterBacking)
+            {
+                car.DriveForSmokeTest(0, 1, 0);
+                return true;
+            }
             if (elapsed >= backingUntil)
             {
-                if (stalled < 3 || elapsed - lastBacking < 8 || (offset < 2.4f && localCourse.z > .58f))
-                    return false;
-                backingUntil = elapsed + 3.25f;
+                if (stalled < 3 || elapsed - lastBacking < 8) return false;
+                bool aligned = offset < 2.4f && localCourse.z > .58f;
+                if (aligned)
+                {
+                    var station = path[at];
+                    var lane = station.Lane;
+                    bool atJunction = station.Crossing || lane.Length -
+                        lane.Project(CityGeometry.Numeric(position), out _) < 9;
+                    bool blocked = false;
+                    int count = Physics.OverlapBoxNonAlloc(position + nose * 4 + Vector3.up * .45f,
+                        new Vector3(1.05f, .62f, 3), recoveryContacts, orientation,
+                        ~PlayerCar.GroundLayers, QueryTriggerInteraction.Ignore);
+                    for (int i = 0; i < count; i++)
+                    {
+                        var body = recoveryContacts[i].attachedRigidbody;
+                        if (body != null && body != car.Body &&
+                            (!body.isKinematic && stalled >= 6 || atJunction && stalled >= 55))
+                            blocked = true;
+                    }
+                    if (!blocked) return false;
+                }
+                var rear = position - nose * 2.2f + Vector3.up * .35f;
+                if (Physics.SphereCast(rear, .65f, -nose, out _, 2.1f, ~PlayerCar.GroundLayers,
+                    QueryTriggerInteraction.Ignore)) return false;
+                backingUntil = elapsed + (aligned ? 4.5f : 3.25f);
+                holdAfterBacking = backingUntil + (aligned ? 4 : 0);
                 lastBacking = elapsed;
                 reversingManeuvers++;
                 Debug.Log($"DRIVE physical reverse t={elapsed:F1} offset={offset:F1}");
@@ -348,9 +387,10 @@ namespace Commute.Presentation
                 (path[Mathf.Min(path.Count - 1, at + 4)].Position - position);
             float sign = Mathf.Sign(Mathf.Abs(localCourse.x) > .15f ? localCourse.x : localTarget.x);
             bool clear = !Physics.SphereCast(position - nose * 2.2f + Vector3.up * .35f, .65f,
-                -nose, out _, 2.1f, ~((1 << 8) | (1 << 9)), QueryTriggerInteraction.Ignore);
+                -nose, out _, 2.1f, ~PlayerCar.GroundLayers, QueryTriggerInteraction.Ignore);
             float power = car.Speed < 2.8f ? .26f : 0;
-            car.DriveForSmokeTest(power, 0, clear ? -sign : sign, clear);
+            if (offset < 1.5f && localCourse.z > .8f) sign = 0;
+            car.DriveForSmokeTest(power, clear ? 0 : 1, clear ? -sign : sign, clear);
             return true;
         }
 

@@ -2,9 +2,16 @@
 using System.Diagnostics;
 using Commute.Simulation;
 
-var city = City.FirstCommute();
+int Option(string key, int fallback)
+{
+    var index = Array.IndexOf(args, key);
+    return index >= 0 ? int.Parse(args[index + 1]) : fallback;
+}
+
+var city = args.Contains("--sprint-0") ? City.FirstCommute()
+    : City.BuildingTheCity(Option("--seed", City.DefaultWorldSeed), Option("--blocks", 13));
 var graph = city.Bake();
-Console.WriteLine($"City: {graph.Nodes.Length} nodes, {graph.Lanes.Length} lanes");
+Console.WriteLine($"City: {graph.Nodes.Length} nodes, {graph.JunctionCount} junctions, {graph.Lanes.Length} lanes");
 foreach (bool freeway in new[] { false, true })
 {
     double kilometers = city.Streets.Where(road => road.Freeway == freeway)
@@ -12,12 +19,39 @@ foreach (bool freeway in new[] { false, true })
             (a, b) => System.Numerics.Vector3.Distance(a, b)).Sum()) / 1000;
     Console.WriteLine($"{(freeway ? "Freeway" : "Surface")} centerline: {kilometers:F2} km");
 }
-if (args.Contains("--endurance"))
+var connectivity = graph.CommuteConnectivity();
+Console.WriteLine($"From home: {connectivity.reachable}/{graph.Nodes.Length}; to home: {connectivity.returning}/{graph.Nodes.Length}");
+if (connectivity.reachable != graph.Nodes.Length || connectivity.returning != graph.Nodes.Length)
 {
-    Environment.ExitCode = Endurance.Run(graph, args);
+    Environment.ExitCode = 1;
     return;
 }
-var bottleneck = graph.Lanes.First(lane => lane.From == graph.Home && lane.Speed == 18);
+if (args.Contains("--world-only"))
+{
+    var traffic = new Traffic(graph, city.WorldSeed ?? City.DefaultWorldSeed, 0);
+    var gps = new Navigation(graph);
+    int first = graph.Route(graph.Home, graph.Work, lane => lane.Length / lane.Speed)[0];
+    gps.Update(traffic, first, graph.Lanes[first].Length, 0);
+    string[] labels = { "Arterial", "Freeway", "Backroads" };
+    for (int i = 0; i < gps.Routes.Length; i++)
+    {
+        var route = gps.Routes[i].Select(id => graph.Lanes[id]).ToArray();
+        Console.WriteLine($"{labels[i]}: {route.Sum(lane => lane.Length) / 1000:F2} km; " +
+            $"{route.Sum(lane => lane.Length / lane.Speed):F0} s lane time; " +
+            $"{route.Where(lane => lane.Freeway).Sum(lane => lane.Length) / 1000:F2} km freeway");
+    }
+    if (gps.Routes.Any(route => route.Length == 0) ||
+        !gps.Routes[1].Any(id => graph.Lanes[id].Freeway) ||
+        gps.Routes[0].SequenceEqual(gps.Routes[2]))
+        Environment.ExitCode = 1;
+    return;
+}
+if (args.Contains("--endurance"))
+{
+    Environment.ExitCode = Endurance.Run(graph, args.Skip(Array.IndexOf(args, "--endurance")).ToArray());
+    return;
+}
+var bottleneck = graph.Lanes.Where(lane => lane.From == graph.Home).OrderByDescending(lane => lane.Speed).First();
 foreach (int count in new[] { 100, 500, 1000 })
 foreach (bool obstructed in new[] { false, true })
 {

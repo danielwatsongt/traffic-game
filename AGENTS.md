@@ -35,3 +35,9 @@ Only interrupt the human when:
 - Create a pull request referencing the epic and completed child issues.
 - Report implementation results, test coverage, known limitations, and manual validation instructions.
 - Do not merge without human approval.
+
+### Local Windows build handoff
+
+- Prefer a 2564 x 990 game window for builds handed to the user when feasible.
+- Keep QA and benchmark launch settings consistent with their comparison runs.
+- Point the user to the latest executable in its build directory. Create a ZIP only when requested.

@@ -10,12 +10,17 @@ param(
     [switch]$NoCaptures,
     [switch]$Manual,
     [switch]$Director,
+    [switch]$Sprint0,
+    [switch]$Reverse,
+    [int]$WorldSeed = 197,
+    [ValidateRange(10, 15)]
+    [int]$CityBlocks = 13,
     [switch]$UnderDeck,
     [ValidateRange(0, 3660)]
     [int]$TimeoutSeconds,
     [ValidateRange(5, 3600)]
     [int]$AuditSeconds = 1800,
-    [ValidateRange(0, 43)]
+    [ValidateRange(0, 300)]
     [int]$AuditNode = 36,
     [ValidateRange(60, 3600)]
     [int]$SimSeconds = 1100,
@@ -33,6 +38,9 @@ $Case = "$Route-$Density-$Mode-$TimeScale"
 if ($Route -eq 'audit') { $Case += "-node$AuditNode-${AuditSeconds}s" }
 elseif ($SimSeconds -ne 1100 -or $StallSeconds -ne 180) { $Case += "-limit$SimSeconds-stall$StallSeconds" }
 if ($Headless) { $Case += '-headless' }
+if ($Sprint0) { $Case += "-sprint0" }
+elseif ($WorldSeed -ne 197 -or $CityBlocks -ne 13) { $Case += "-world$WorldSeed-b$CityBlocks" }
+if ($Reverse) { $Case += "-reverse" }
 if ($Director) { $Case += '-director' }
 if ($UnderDeck) { $Case += '-underdeck' }
 $Captures = Join-Path $Root "Builds/DriveValidation/$Case"
@@ -50,6 +58,9 @@ else {
     $Arguments += '-force-d3d11'
     if (!$NoCaptures) { $Arguments += @('-commute-captures', ('"{0}"' -f $Captures)) }
 }
+if ($Sprint0) { $Arguments += '-commute-sprint-0' }
+else { $Arguments += @('-commute-world-seed', $WorldSeed, '-commute-city-blocks', $CityBlocks) }
+if ($Reverse) { $Arguments += "-commute-reverse" }
 if ($Route -eq 'curb') { $Arguments += '-commute-curb' }
 if ($Director) { $Arguments += '-commute-director' }
 if ($UnderDeck) { $Arguments += '-commute-underdeck' }

@@ -14,6 +14,7 @@ namespace Commute.Gameplay
         public float Grip = 1.1f, Spring = 34000, Damper = 4800, Travel = .30f;
         public float GrassTorque = .42f, GrassGrip = .53f, GrassSpeed = 10;
         public float LooseTorque = .7f, LooseGrip = .77f, LooseSpeed = 18;
+        public float SidewalkSpeed = 16.2f, SidewalkTorque = .68f, SidewalkGrip = .88f;
         public float ChaseDistance = 6.5f, ChaseHeight = 2.7f, CameraResponse = 7, FieldOfView = 67;
     }
 
@@ -33,6 +34,9 @@ namespace Commute.Gameplay
             brake = stopping;
             steer = steering;
         }
+        public const int SidewalkLayer = 11;
+        public const int GroundLayers = (1 << 8) | (1 << 9) | (1 << 10) | (1 << SidewalkLayer);
+        private readonly float[] sidewalkContact = new float[4];
         private readonly WheelCollider[] wheels = new WheelCollider[4];
         private readonly float[] looseContact = new float[4], grassContact = new float[4];
         private readonly Transform[] meshes = new Transform[4];
@@ -179,19 +183,23 @@ namespace Commute.Gameplay
                     float blend = 6 * Time.fixedDeltaTime;
                     grassContact[i] = Mathf.MoveTowards(grassContact[i], layer == 8 ? 1 : 0, blend);
                     looseContact[i] = Mathf.MoveTowards(looseContact[i], layer == 10 ? 1 : 0, blend);
+                    sidewalkContact[i] = Mathf.MoveTowards(sidewalkContact[i], layer == SidewalkLayer ? 1 : 0, blend);
                     if (layer == 8) TiresOnGrass++;
                 }
                 float grass = grassContact[i], loose = Mathf.Min(looseContact[i], 1 - grass);
-                float asphalt = 1 - grass - loose;
-                float speedLimit = 27 * asphalt + Settings.GrassSpeed * grass + Settings.LooseSpeed * loose;
-                float torque = asphalt + Settings.GrassTorque * grass + Settings.LooseTorque * loose;
-                float offRoad = grass + loose;
+                float sidewalk = Mathf.Min(sidewalkContact[i], 1 - grass - loose);
+                float asphalt = 1 - grass - loose - sidewalk;
+                float speedLimit = 27 * asphalt + Settings.GrassSpeed * grass +
+                    Settings.LooseSpeed * loose + Settings.SidewalkSpeed * sidewalk;
+                float torque = asphalt + Settings.GrassTorque * grass + Settings.LooseTorque * loose +
+                    Settings.SidewalkTorque * sidewalk;
+                float offRoad = grass + loose + sidewalk;
                 float overspeed = Mathf.Clamp01((Speed - speedLimit) / 4) * offRoad;
                 wheel.motorTorque = (front ? .74f : .37f) * direction * Settings.Torque * throttle *
                     torque * (1 - overspeed) / (1 + Mathf.Pow(Speed / Mathf.Max(2, speedLimit), 3));
                 wheel.brakeTorque = Settings.Brake * (brake + (throttle < .01f && Speed < .45f ? .12f : 0)
                     + (!front && handbrake ? 1.4f : 0) + overspeed * .11f);
-                float surface = asphalt + Settings.GrassGrip * grass + Settings.LooseGrip * loose;
+                float surface = asphalt + Settings.GrassGrip * grass + Settings.LooseGrip * loose + Settings.SidewalkGrip * sidewalk;
                 var longitudinal = wheel.forwardFriction;
                 longitudinal.stiffness = Settings.Grip * surface;
                 wheel.forwardFriction = longitudinal;
@@ -220,14 +228,22 @@ namespace Commute.Gameplay
 
         public void SetCameraForValidation(bool cockpit) => Cockpit = cockpit;
 
+        public bool PlacementClear(Vector3 position, Quaternion rotation)
+        {
+            Physics.SyncTransforms();
+            return !Physics.OverlapBox(position + rotation * (Vector3.up * .41f),
+                new Vector3(1.05f, .60f, 2.2f), rotation, ~GroundLayers,
+                QueryTriggerInteraction.Ignore).Any(c => c.attachedRigidbody != Body);
+        }
+
         public bool RecoverToGround()
         {
             var position = Body.position;
             var forward = Vector3.ProjectOnPlane(transform.forward, Vector3.up);
             if (forward.sqrMagnitude < .1f) forward = Vector3.forward;
             var rotation = Quaternion.LookRotation(forward.normalized);
-            int surfaces = (1 << 8) | (1 << 9);
-            foreach (float radius in new[] { 0, 3, 6, 10, 16 })
+            int surfaces = GroundLayers;
+            foreach (float radius in new[] { 0, 3, 6, 10, 16, 24, 32, 48 })
             for (int i = 0; i < (radius == 0 ? 1 : 12); i++)
             {
                 var offset = Quaternion.Euler(0, i * 30, 0) * Vector3.forward * radius;
@@ -235,9 +251,7 @@ namespace Commute.Gameplay
                 if (!Physics.Raycast(ray, Vector3.down, out var ground, 8, surfaces) || ground.normal.y < .85f)
                     continue;
                 var candidate = ground.point + Vector3.up * .53f;
-                if (Physics.OverlapBox(candidate + Vector3.up * .41f, new Vector3(1.05f, .60f, 2.2f),
-                    rotation, ~surfaces, QueryTriggerInteraction.Ignore).Any(c => c.attachedRigidbody != Body))
-                    continue;
+                if (!PlacementClear(candidate, rotation)) continue;
                 if (!HasWheelSupport(candidate, rotation, ground.point.y, surfaces)) continue;
                 Body.position = candidate;
                 Body.rotation = rotation;
