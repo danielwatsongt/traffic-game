@@ -38,7 +38,7 @@ Development is organized into epics and child issues. Each epic receives an appr
 - [Issues](https://github.com/danielwatsongt/traffic-game/issues)
 - [Agent development protocol](AGENTS.md)
 
-## Sprint 0 prototype
+## Play the regional city
 
 Open \`Assets/FirstCommute.unity\` in Unity 6000.6.12f1 and enter Play Mode.
 Drive from home to work, choose among three GPS routes, or explore the city.
@@ -55,4 +55,5 @@ and a Windows player build and smoke test. The executable is
 \`Builds/BeThereInFive/BeThereInFive.exe\`. Open the
 [controls, world authoring, and human playtest guide](docs/world-and-playtest.md)
 for the scenario and vehicle setup. See the
-[Sprint 0 execution record](docs/sprint-0.md) for results and remaining playtest items.
+[Sprint 2 execution record](docs/sprint-2/plan.md) for the approved map, results,
+and remaining playtest items.

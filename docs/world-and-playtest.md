@@ -17,13 +17,13 @@ runtime DLLs beside the executable.
 
 Use M for the large map, 1/2/3 for arterial/freeway/backroads, R to restart and
 Escape to close the large map or quit. The GPS highlights the selected route
-and calls out the next maneuver. Blue lines mark I-5 and its ramps. The white
+and calls out the next maneuver. Blue lines mark the freeways and ramps. The white
 arrow shows your heading and the gold square marks work. Reach the marked work area and slow to
 walking speed to record arrival. You can keep driving after the deadline or
-arrival. For a different seed or empty/normal/heavy demand, open F3 and select a
-scenario. Use the Test track button for the handling pad. Backspace finds
+arrival. Use F3 to select Empty, Light (1,000), Medium (3,000), or Heavy (5,000).
+Heavy is the stress preset. The Seed field changes the traffic scenario. Use the Test track button for the handling pad. Backspace finds
 nearby clear ground and puts the car upright. It adds 15 seconds by default.
-F3 or F4 exposes the penalty, normal and heavy target populations, and how strongly
+F3 or F4 exposes the penalty, medium and heavy target populations, and how strongly
 traffic concentrates on commuter corridors. Both traffic targets can be set up
 to 5,000. The panel shows active population, road distribution, queued vehicles,
 blocking vehicle IDs, completed journeys, and sampled pavement errors.
@@ -139,12 +139,32 @@ Automated tests cover parts of these scenarios. A human still needs to judge
 handling feel, camera comfort, collision appearance, and full-route playability.
 
 
+## Sprint 2 regional world
+
+Play Mode and the Windows player default to the 6 km square regional city. The
+commute starts in a West Mesa cul-de-sac and ends downtown. The timer allows
+15 minutes. The arterial route uses a surface connection from West Mesa around
+the D1 terminal signals. The freeway option includes the stack transfer, and
+the backroads route crosses the ravine on the lower collector connection.
+
+`-commute-world-seed` varies neighborhood details and terrain detail. It keeps
+the district locations, the commute anchors, and both freeway corridors fixed.
+Use the following commands to inspect or drive the regional layout.
+
+```powershell
+dotnet run --project Tools/TrafficBench -c Release -- --sprint-2 --layout-audit
+dotnet run --project Tools/TrafficBench -c Release -- --sprint-2 --endurance 1000 3000 5000
+./Tools/ValidateRegionalMovements.ps1
+```
+
+See the [Sprint 2 execution record](sprint-2/plan.md) for movement coverage,
+traffic audit results, and remaining QA.
+
 ## Sprint 1 city settings
 
-Sprint 1 is the default world in Play Mode and the Windows player. Its shared,
-deterministic layout lives in `City.BuildingTheCity`. Sprint 0's authored JSON
-and export command remain available for the legacy fixture. Launch the Windows
-player with `-commute-sprint-0` to load that fixture.
+Launch the Windows player with `-commute-sprint-1` to load the deterministic
+`City.BuildingTheCity` fixture. Use `-commute-sprint-0` for the authored JSON
+fixture. The block-count setting below applies to Sprint 1.
 
 | Windows player option | Default | Effect |
 | --- | ---: | --- |
@@ -162,8 +182,8 @@ as `SidewalkSpeed`, `SidewalkTorque` and `SidewalkGrip`.
 ```powershell
 dotnet run --project Tools/TrafficBench -c Release -- --world-only --seed 23 --blocks 11
 dotnet run --project Tools/TrafficBench -c Release -- --endurance 700 3000 5000
-./Tools/ValidateDrive.ps1 -Route freeway -Density 700 -TimeScale 100 -Reverse -Headless
-./Tools/ValidateDrive.ps1 -Route audit -Density 3000 -AuditNode 214 -AuditSeconds 10 -TimeScale 1
+./Tools/ValidateDrive.ps1 -Sprint1 -Route freeway -Density 700 -TimeScale 100 -Reverse -Headless
+./Tools/ValidateDrive.ps1 -Sprint1 -Route audit -Density 3000 -AuditNode 214 -AuditSeconds 10 -TimeScale 1
 ```
 
 A return freeway drive exercises the other terminal entrance and exit. Audit
