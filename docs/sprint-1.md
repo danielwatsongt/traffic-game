@@ -185,3 +185,163 @@ opposing-traffic progression through a parking chicane, and lower sustained
 sidewalk speed than asphalt. The validated build and bounded representative
 captures are ignored local artifacts. The intermediate staging build was
 removed after its validation processes exited.
+
+## Human QA remediation for PR #23
+
+The earlier handoff above records the original QA candidate. The remediation
+retains the existing corridor, commute anchors, marked lane reductions,
+roadside furniture and parking chicanes. The interior freeway network and
+demand redesign remain in epic #24.
+
+### Findings and fixes
+
+- The initial spawn exclusion filtered new NPC placements. It did not stop
+  vehicles already in the 30-second traffic warm-up from reaching the
+  player start. The player footprint now participates throughout warm-up.
+  Nearby proxy activation checks the physical volume. The initialized scene
+  also checks the player chassis against actual colliders and searches for
+  supported, clear ground if the preferred pose is blocked. Backspace uses
+  the same physical clearance test and can search out to 48 m.
+- The traffic step previously marked every driver with no next lane as
+  arrived at the end of its lane. That could retire an NPC on a freeway
+  deck, at a junction or while the player was watching. The simulation
+  now checks the intended destination and repairs incomplete routes.
+  Trips reaching a destination in the player's vicinity extend from the
+  current lane with the same driver ID. Completion and proxy range
+  transitions have separate counters and one sample each. Proxy hysteresis
+  keeps active bodies through the fog boundary.
+- At each terminal the baked entrance and exit paths crossed each other.
+  The ramp mouths now serve the correct carriageways. A regression
+  exercises all three approach lanes against the opposing entrance at
+  each end across three world configurations. Freeway routing rejects
+  reverse mainline movements. Terminal arrivals converge onto the exit
+  ramp, and median and exterior rails span the trimmed mainline seams at
+  the lane drops. The inner corridor layout remains unchanged.
+- Physical contact releases the model reservation. Settled bodies are
+  eligible to rejoin a lane or their original connector once the sweep
+  and actual traffic space are clear. This retains contacts, queues,
+  physical vehicle identity and the player recovery penalty. The scripted
+  driver checks for space behind it and can back away from a blocked
+  junction. The Director uses the same existing events and controls.
+- The Play Mode clearance sweep checks the physical travel envelope at
+  lane stations and on supported junction movements. The parking
+  chicane and reduced sidewalk speed retain dedicated tests.
+
+### Human QA on this candidate
+
+- At 3,300 and 5,000 targets, restart several times from the traffic menu,
+  drive away from the home lane, and use Backspace beside stopped traffic.
+  Verify that the car has clearance on all sides and can move under its
+  own power. Approach parked vehicles and sidewalk furniture at neighborhood
+  speed and confirm the approved narrowing remains passable.
+- Drive the freeway each way. Observe both terminals and both signed
+  reductions from cockpit and chase cameras, including cars taking the
+  ramp while opposing traffic joins. Check the center rail, exterior
+  rails, lane markings and visible vehicle continuity.
+- Enable the Inconvenience director in F3, select the arterial route at seed 197 and
+  300 NPCs, and follow the route from home. The original reproduction
+  stopped on the inner through lane at the signal approximately 2.93 km
+  into the commute. After contact, try reversing straight to clear the
+  connector, yielding until the opposing turn clears and continuing on
+  green. Try the outer through lane or a GPS detour if the lane remains
+  blocked. Note whether the contacted NPC clears the junction, whether
+  other traffic advances and whether Backspace is needed. Repeat in the
+  backroads case at 700 NPCs. Check frame pacing on the GTX 1070 Ti.
+
+
+### Remediation validation
+
+The model and physical harness used the established 50 ms traffic and 20 ms
+physics steps. Unity passed 19 Edit Mode and four Play Mode tests. The
+Play Mode suite covers
+six physical restarts across 3,300 and 5,000 NPC targets and three traffic seeds
+(23, 197 and 812), including an occupied preferred recovery pose. The
+short physical audit on world 812 used 14 blocks and reached 4,481 active
+NPCs of the 5,000 target with zero pavement, elevation, proxy or visible
+removal alarms. A 30-minute physical audit at 3,300 active NPCs ended with
+6,559 completed trips, 494 extended trips and zero pavement, elevation,
+proxy or within-fog removal alarms. The observer used the same simulation
+and ramp layout and preceded the final terminal deck-edge rails.
+
+| Scripted drive | NPC target | Director off | Director on |
+| --- | ---: | --- | --- |
+| Arterial | 300 | 394.2 s | 396.3 s |
+| Backroads | 700 | 438.4 s | 438.0 s, one incident and one NPC recovery |
+| Freeway eastbound | 700 | 998.8 s, two incidents and one NPC recovery | 1,248.8 s, one incident and one NPC recovery |
+| Freeway westbound | 700 | 960.8 s, one incident and one NPC recovery | Outside the reference matrix |
+
+The eastbound queue advanced about 46 m in the final 162 seconds of the
+earlier Director-off run, while the old harness classified speeds below
+0.65 m/s as a stall. The updated timeout checks forward route progress.
+Both 700-NPC freeway drives took substantially longer than the original
+reference drives. The corridor has a single-ramp discharge bottleneck.
+
+The 3,300-NPC Director-enabled arterial drive stopped with zero recorded
+contacts at 236 m, on lane 824 approaching the first arterial intersection.
+A turning NPC was held in a connector alongside the stopped approach
+queue. The scripted driver follows a fixed path and cannot change lanes
+or request a detour. The rest of the city completed 13,895 movements during
+the run. The exact reproduction uses seed 197, 3,300 NPCs, route 0 and the
+Director enabled. Human QA should approach the first arterial intersection,
+clear the connector by backing up if space allows, and try the other
+through lane or a detour without contacting the queue. Local queue recovery
+under that load remains open even though the reference Director cases
+completed and the backroads case recovered after contact.
+
+| Target | Active at 30 min | Completed model trips | Longest observed model stop | Tick p95 |
+| --- | ---: | ---: | ---: | ---: |
+| 3,000 | 2,999 | 6,817 | 482.4 s | 1.814 ms |
+| 5,000 | 5,000 | 7,496 | 783.0 s | 1.938 ms |
+
+Both 30-minute model runs recorded zero illegal transitions, position
+jumps, heading deviations or model footprint overlaps. Tick times include
+concurrent validation load.
+
+The rendered comparison used the same 1280 x 720 D3D11 camera at the
+west terminal, 10x requested time, 120 FPS cap and 360 simulated seconds
+on the Ryzen 9 5950X and RTX 3070 Ti. The runs used the release simulation
+and ramp layout and preceded the final terminal deck-edge rails.
+Other validation processes were running on the PC, so the samples describe
+this workload. Both audits recorded zero unsupported pavement, elevation,
+proxy or visible removal alarms.
+
+| Target | Active at end | Nearby proxies at end | Frame p95 | Peak working set |
+| --- | ---: | ---: | ---: | ---: |
+| 3,000 | 3,000 | 296 | 20.61 ms | 494.5 MiB |
+| 5,000 | 5,000 | 408 | 23.57 ms | 491.0 MiB |
+
+
+The remediated Windows x64 archive is
+`Builds/BeThereInFive-Sprint1-QA-Windows-x64.zip` (39,319,180 bytes).
+SHA-256 is `ccfb6e90eb0b0b2fa5d6cfcb30b89a07397a3b163eb0389bdda4cd06880fb279`.
+Both smoke phases passed from a fresh extraction. The retained executable
+is `Builds/Sprint1QA-Release/BeThereInFive.exe`. Local captures cover the
+lane reduction at node 216 and the terminal at node 214 on this build.
+The alternate world 23 westbound drive traversed the ramps and both lane
+reductions at a 150 NPC target in 410.5 simulated seconds.
+
+The release also reproduced a separate heavy contact failure. With the
+Director enabled, world seed 812, 14 blocks, 3,300 NPCs and the backroads
+route, the driver stopped 111 m from home after a collision with an NPC
+turning through the first junction. The NPC remained physical and the
+script attempted one reverse maneuver. It made no further progress for
+125 simulated seconds. In human QA, try steering out of the contact or
+using Backspace if the rear is occupied, and record whether the vehicle
+and junction recover once the player clears the space. This remains a
+merge blocker.
+
+To reproduce the heavy scripted arterial queue on the packaged player:
+
+```powershell
+.\Tools\ValidateDrive.ps1 -Player Builds/Sprint1QA-Release/BeThereInFive.exe `
+    -Route arterial -Density 3300 -Director -Headless -TimeScale 100 `
+    -WorldSeed 197 -CityBlocks 13 -StallSeconds 182 -SimSeconds 1400
+```
+
+To reproduce the heavy contact case on the packaged player:
+
+```powershell
+.\Tools\ValidateDrive.ps1 -Player Builds/Sprint1QA-Release/BeThereInFive.exe `
+    -Route backroads -Density 3300 -Director -Headless -TimeScale 100 `
+    -WorldSeed 812 -CityBlocks 14 -StallSeconds 125 -SimSeconds 350
+```
