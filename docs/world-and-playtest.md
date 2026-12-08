@@ -23,7 +23,7 @@ walking speed to record arrival. You can keep driving after the deadline or
 arrival. Use F3 to select Empty, Light (1,000), Medium (3,000), or Heavy (5,000).
 Heavy is the stress preset. The Seed field changes the traffic scenario. Use the Test track button for the handling pad. Backspace finds
 nearby clear ground and puts the car upright. It adds 15 seconds by default.
-F3 or F4 exposes the penalty, medium and heavy target populations, and how strongly
+F3 exposes the penalty, medium and heavy target populations, and how strongly
 traffic concentrates on commuter corridors. Both traffic targets can be set up
 to 5,000. The panel shows active population, road distribution, queued vehicles,
 blocking vehicle IDs, completed journeys, and sampled pavement errors.
@@ -172,7 +172,7 @@ fixture. The block-count setting below applies to Sprint 1.
 | `-commute-city-blocks` | 13 | Sets the number of blocks per axis, from 10 to 15. |
 | `-commute-frontage-density` | 1 | Adjusts the spacing of street furniture and frontage, from 0.25 to 1.5. |
 
-Home, work, and the freeway corridor stay fixed. F3/F4 shows the world seed,
+Home, work, and the freeway corridor stay fixed. F3 shows the world seed,
 road mileage, junction and district counts, and directed reachability. The
 existing Seed field controls traffic scenarios. The world options apply at
 startup. The asphalt, grass, and sidewalk surfaces have separate contact

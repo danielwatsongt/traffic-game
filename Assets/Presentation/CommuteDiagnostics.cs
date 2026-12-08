@@ -1,0 +1,122 @@
+using System;
+using System.Globalization;
+using System.Linq;
+using Commute.Gameplay;
+using Commute.Simulation;
+using UnityEngine;
+
+namespace Commute.Presentation
+{
+    public sealed partial class CommuteGame
+    {
+        private bool diagnostics, diagnosticsHeld;
+        private int simulationStartTick, inspectedNpc = -1;
+        private string debugWorldSeed;
+        private int[] debugJunctions;
+
+        private bool ReproduceStartup()
+        {
+            var args = Environment.GetCommandLineArgs();
+            string[] pose = Argument("-commute-teleport")?.Split(',');
+            var values = new float[4];
+            double tickDuration = Math.Round((double)Traffic.Dt, 6);
+            if (!double.TryParse(Argument("-commute-repro-at"), NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out double seconds) || !double.IsFinite(seconds) ||
+                seconds < 0 || seconds / tickDuration >= int.MaxValue - simulationStartTick ||
+                (args.Contains("-commute-teleport") && (pose == null || pose.Length != values.Length ||
+                    !pose.Select((part, i) => float.TryParse(part, NumberStyles.Float, CultureInfo.InvariantCulture,
+                        out values[i]) && float.IsFinite(values[i])).All(valid => valid))))
+            {
+                Debug.LogError("Use -commute-repro-at SECONDS and optionally -commute-teleport X,Y,Z,HEADING.");
+                Application.Quit(2);
+                return false;
+            }
+
+            int targetTick = simulationStartTick + (int)Math.Round(seconds / tickDuration, MidpointRounding.AwayFromZero);
+            var mode = Physics.simulationMode;
+            view.enabled = false;
+            Physics.simulationMode = SimulationMode.Script;
+            Physics.SyncTransforms();
+            try
+            {
+                float dt = Time.fixedDeltaTime;
+                while (traffic.Tick < targetTick)
+                {
+                    StepSimulation(dt);
+                    Physics.Simulate(dt);
+                }
+            }
+            finally
+            {
+                Physics.simulationMode = mode;
+                view.enabled = true;
+            }
+
+            if (pose != null)
+            {
+                player.Teleport(new Vector3(values[0], values[1], values[2]),
+                    Quaternion.Euler(0, values[3], 0));
+                bridge.RefreshAfterTeleport();
+            }
+            var position = player.Body.position;
+            gps.Match(CityGeometry.Numeric(position), CityGeometry.Numeric(player.Body.rotation * Vector3.forward));
+            PositionCamera(true);
+            if (int.TryParse(Argument("-commute-inspect-npc"), out int id)) inspectedNpc = id;
+            diagnostics = true;
+            if (args.Contains("-commute-repro-hold")) ToggleDiagnosticsHold();
+            Debug.Log(FormattableString.Invariant(
+                $"COMMUTE REPRO tick={traffic.Tick} elapsed={(traffic.Tick - simulationStartTick) * tickDuration:F2} xyz={position.x:F3},{position.y:F3},{position.z:F3} heading={player.Body.rotation.eulerAngles.y:F2} lane={gps.MatchedLane} world={debugWorldSeed} seed={seed} density={traffic.Target} active={traffic.Active}"));
+            return true;
+        }
+
+        private void ToggleDiagnosticsHold()
+        {
+            diagnosticsHeld = !diagnosticsHeld;
+            Time.timeScale = diagnosticsHeld ? 0 : 1;
+        }
+
+        private void DrawDiagnostics(Rect bounds)
+        {
+            var p = player.Body.position;
+            var numericPosition = CityGeometry.Numeric(p);
+            int junction = -1;
+            float closest = float.PositiveInfinity;
+            foreach (int node in debugJunctions)
+            {
+                float distance = System.Numerics.Vector3.DistanceSquared(numericPosition, graph.Nodes[node]);
+                if (distance >= closest) continue;
+                closest = distance;
+                junction = node;
+            }
+            int lane = gps.MatchedLane;
+            int road = lane < 0 ? -1 : graph.Lanes[lane].Road;
+
+            GUI.Box(bounds, "");
+            GUILayout.BeginArea(new Rect(bounds.x + 10, bounds.y + 6, bounds.width - 20, bounds.height - 12));
+            GUILayout.Label(diagnosticsHeld ? "SIMULATION HELD   F5 resume" : "DEBUG OVERLAY   F5 hold simulation");
+            GUILayout.Label(FormattableString.Invariant($"X {p.x:F3}   Y {p.y:F3}   Z {p.z:F3}   Heading {player.Body.rotation.eulerAngles.y:F2}°"));
+            GUILayout.Label(FormattableString.Invariant(
+                $"World seed {debugWorldSeed}   Traffic seed {seed}   Sim {(traffic.Tick - simulationStartTick) * (double)Traffic.Dt:F2}s"));
+            GUILayout.Label($"Density {traffic.Target} target / {traffic.Active} active   Tick {traffic.Tick}");
+            GUILayout.Label($"Road {Id(road)}   Lane {Id(lane)}   Nearest junction {Id(junction)}");
+            GUILayout.Space(6);
+
+            var npc = inspectedNpc < 0 ? bridge.DebugNearest() : traffic.Drivers.Find(car => car.Id == inspectedNpc);
+            if (npc == null)
+                GUILayout.Label(inspectedNpc < 0 ? "No rendered NPC within 100 m" : $"NPC {inspectedNpc} has left traffic");
+            else
+            {
+                var (speed, stationaryTicks) = bridge.DebugMotion(npc);
+                string reason = npc.Displaced ? "Incident" : string.IsNullOrEmpty(npc.StopReason) ? "—" : npc.StopReason;
+                float target = npc.Displaced ? 0 : npc.TargetSpeed;
+                GUILayout.Label($"NPC {npc.Id} ({(inspectedNpc < 0 ? "nearest" : "pinned")})   Lane {npc.Lane}   Next {Id(npc.Next)}");
+                GUILayout.Label(FormattableString.Invariant($"Speed {speed * 3.6f:F1}   Target {target * 3.6f:F1} km/h"));
+                GUILayout.Label(FormattableString.Invariant($"Stop {reason}   Stationary {stationaryTicks * Traffic.Dt:F2}s"));
+            }
+            GUILayout.Label("F6 pin NPC under cursor / return to nearest");
+            GUILayout.EndArea();
+        }
+
+        private static string Id(int id) => id < 0 ? "—" : id.ToString(CultureInfo.InvariantCulture);
+    }
+}

@@ -22,6 +22,7 @@ namespace Commute.Gameplay
             public Vector3 Target, PreviousTarget, Velocity, Motion, AngularMotion;
             public Quaternion Rotation;
             public float ImpactTime, RecoveryTime, TargetTime;
+            public int IncidentStationaryTicks;
             public bool Recovering, ImpactOnConnector;
             public int FootprintStart, FootprintEnd, LaneAtImpact;
         }
@@ -119,6 +120,35 @@ namespace Commute.Gameplay
             }
         }
 
+        public int DebugPick(Ray ray)
+        {
+            if (Physics.Raycast(ray, out var hit, traffic.Network.VisibilityDistance))
+                foreach (var view in views.Values)
+                    if (view.Body == hit.rigidbody) return view.Car.Id;
+            return -1;
+        }
+
+        public Driver DebugNearest()
+        {
+            View nearest = null;
+            float distance = 100 * 100;
+            foreach (var view in views.Values)
+            {
+                float candidate = (view.Body.position - player.Body.position).sqrMagnitude;
+                if (candidate >= distance) continue;
+                distance = candidate;
+                nearest = view;
+            }
+            return nearest?.Car;
+        }
+
+        public (float speed, int stationaryTicks) DebugMotion(Driver car) =>
+            car.Displaced && views.TryGetValue(car.Id, out var view)
+                ? (view.Body.linearVelocity.magnitude, view.IncidentStationaryTicks)
+                : (car.Speed, car.StoppedTicks);
+
+        public void RefreshAfterTeleport() => UpdateViews();
+
         public void Tick()
         {
             traffic.PhysicalFootprints.Clear();
@@ -127,7 +157,13 @@ namespace Commute.Gameplay
                 PlayerLane = AddFootprint(player.Body.position, player.Body.rotation, player.Body.linearVelocity);
             foreach (var view in views.Values)
             {
-                if (!view.Car.Displaced) continue;
+                if (!view.Car.Displaced)
+                {
+                    view.IncidentStationaryTicks = 0;
+                    continue;
+                }
+                view.IncidentStationaryTicks = view.Body.linearVelocity.sqrMagnitude < .25f * .25f
+                    ? view.IncidentStationaryTicks + 1 : 0;
                 view.FootprintStart = obstacles.Count;
                 var body = view.Body;
                 view.LaneAtImpact = AddFootprint(body.position, body.rotation, body.linearVelocity);
@@ -388,6 +424,7 @@ namespace Commute.Gameplay
                 };
             }
             view.Car = car;
+            view.IncidentStationaryTicks = 0;
             view.Target = view.PreviousTarget = position;
             view.Rotation = rotation;
             view.TargetTime = time;

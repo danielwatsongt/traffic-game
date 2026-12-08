@@ -357,9 +357,11 @@ namespace Commute.Simulation
 
         public bool IsExternalDestination(int node) => Trips != null && Trips.Gateways.Any(gate => gate.Outbound == node);
 
-        public int JunctionCount => Enumerable.Range(0, Nodes.Length).Count(node =>
+        public int JunctionCount => Enumerable.Range(0, Nodes.Length).Count(IsJunction);
+
+        public bool IsJunction(int node) =>
             Outgoing[node].Select(id => Lanes[id].To).Concat(Incoming[node].Select(id => Lanes[id].From))
-                .Distinct().Count() >= 3);
+                .Distinct().Count() >= 3;
 
         public (int reachable, int returning) CommuteConnectivity()
         {

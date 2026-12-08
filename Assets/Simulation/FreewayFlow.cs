@@ -220,6 +220,7 @@ namespace Commute.Simulation
             float desired = limit * car.Desired;
             if (car.Id == SlowDriver) desired *= .65f;
             if (car.Id == FastDriver) desired *= 1.12f;
+            car.TargetSpeed = desired;
             float acceleration = Follow(car, desired, lead.Gap, lead.Speed);
             car.BrakeReason = acceleration < -.3f ? (float.IsPositiveInfinity(lead.Gap) ? "Ramp curve speed" : lead.Reason) : "";
             car.Speed = Math.Max(0, car.Speed + acceleration * Dt);

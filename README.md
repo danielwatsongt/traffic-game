@@ -42,7 +42,26 @@ Development is organized into epics and child issues. Each epic receives an appr
 
 Open \`Assets/FirstCommute.unity\` in Unity 6000.6.12f1 and enter Play Mode.
 Drive from home to work, choose among three GPS routes, or explore the city.
-Use F2 for live vehicle tuning and F3 or F4 for traffic diagnostics and scenarios.
+Use F2 for vehicle tuning, F3 for traffic scenarios, and F4 for the screenshot overlay.
+While the overlay is open, F5 holds or resumes simulation. The overlay shows the
+nearest rendered NPC within 100 m. Hover a vehicle body and press F6 to pin it.
+Press F6 over the same vehicle or empty space to return to nearest. Include the
+overlay in bug screenshots.
+
+Launch a Windows build from PowerShell to reproduce a snapshot:
+
+```powershell
+& .\BeThereInFive.exe -commute-world-seed 197 -commute-traffic-seed 197 -commute-density 3000 -commute-repro-at 90.25 -commute-teleport '123.456,42.000,-789.000,90.00' -commute-repro-hold
+```
+
+Use the screenshot's **Sim** time, target density, seeds and XYZ heading.
+Coordinates and heading are optional, and heading is Unity yaw in degrees
+(0 faces +Z and 90 faces +X). The game rounds time to the nearest 0.05-second
+traffic tick after startup warm-up. It runs the normal fixed simulation and
+physics steps without rendering during the fast-forward, then applies the pose.
+Use `-commute-inspect-npc ID` to pin a reported NPC at launch. F5 resumes from
+`-commute-repro-hold`. Earlier driving, collisions and changes to scenario
+settings can alter traffic, so include those details when they matter.
 
 Run automated validation on Windows from the repository root.
 

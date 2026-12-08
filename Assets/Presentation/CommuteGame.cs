@@ -11,7 +11,7 @@ using UnityEngine.InputSystem;
 
 namespace Commute.Presentation
 {
-    public sealed class CommuteGame : MonoBehaviour
+    public sealed partial class CommuteGame : MonoBehaviour
     {
         public Material MaterialTemplate;
         private RoadNetwork graph;
@@ -94,14 +94,17 @@ namespace Commute.Presentation
 
         private IEnumerator Start()
         {
-            seed = nextSeed;
+            var args = Environment.GetCommandLineArgs();
+            bool reproduction = args.Contains("-commute-repro-at");
+            seed = reproduction && int.TryParse(Argument("-commute-traffic-seed"), out int trafficSeed)
+                ? trafficSeed : nextSeed;
             string driveRoute = Argument("-commute-drive");
             bool pathRequested = int.TryParse(Argument("-commute-movement"), out int movementIndex);
             bool validateDrive = int.TryParse(driveRoute, out int selected) || pathRequested;
             if (int.TryParse(Argument("-commute-audit"), out int seconds))
                 auditTicks = Mathf.Clamp(seconds, 5, 3600) * 20 + 600;
             bool audit = auditTicks > 0;
-            demand = (validateDrive || audit) && int.TryParse(Argument("-commute-density"), out int requested)
+            demand = (validateDrive || audit || reproduction) && int.TryParse(Argument("-commute-density"), out int requested)
                 ? Mathf.Clamp(requested, 0, 5000) : nextDemand;
             testing = provingGround;
             seedEntry = seed.ToString();
@@ -121,6 +124,8 @@ namespace Commute.Presentation
             if (validateDrive && Environment.GetCommandLineArgs().Contains("-commute-reverse"))
                 (city.Home, city.Work) = (city.Work, city.Home);
             graph = city.Bake();
+            debugWorldSeed = legacy ? "fixed Sprint 0" : worldSeed.ToString();
+            debugJunctions = Enumerable.Range(0, graph.Nodes.Length).Where(graph.IsJunction).ToArray();
             int[] movement = pathRequested && graph.Trips != null && movementIndex >= 0 &&
                 movementIndex < graph.Trips.Movements.Length
                 ? graph.MovementRoute(graph.Trips.Movements[movementIndex]) : null;
@@ -240,6 +245,7 @@ namespace Commute.Presentation
                 Debug.Log($"DRIVE stepping type={(manualDrive ? "manual" : "unity")} requested={requestedRate}x " +
                     $"physics={PhysicsTick:F3}s traffic={Traffic.Dt:F3}s");
             }
+            if (reproduction && !validateDrive && !audit && !ReproduceStartup()) yield break;
             ready = true;
             Debug.Log($"COMMUTE startup ready in {generation.ElapsedMilliseconds} ms");
             if (Environment.GetCommandLineArgs().Contains("-commute-smoke"))
@@ -253,6 +259,8 @@ namespace Commute.Presentation
             gps = new Navigation(graph);
             director = new Director(seed);
             run = new CommuteRun();
+            inspectedNpc = -1;
+            simulationStartTick = 0;
             testStart = world.SetProvingGround(testing);
             player = PlayerCar.Create(testing ? testStart : commuteStart,
                 testing ? Quaternion.LookRotation(Vector3.right) : commuteRotation, world.Paint, world.Dark);
@@ -263,6 +271,7 @@ namespace Commute.Presentation
         private void FinishCommuteSetup(bool validation = false)
         {
             if (!testing) bridge.WarmUp(600, finishWhenFilled: graph.Trips != null && !validation);
+            simulationStartTick = traffic.Tick;
             traffic.InitialFill = false;
             if (auditTicks == 0 && !player.PlacementClear(player.Body.position, player.Body.rotation) && !PlaceOnRoad())
                 throw new InvalidOperationException("No clear supported position for the commuter");
@@ -402,7 +411,23 @@ namespace Commute.Presentation
                 return;
             }
             var key = Keyboard.current;
-            if (key?.f3Key.wasPressedThisFrame == true || key?.f4Key.wasPressedThisFrame == true) debug = !debug;
+            if (key?.f3Key.wasPressedThisFrame == true)
+            {
+                debug = !debug;
+                if (debug) diagnostics = false;
+            }
+            if (key?.f4Key.wasPressedThisFrame == true)
+            {
+                diagnostics = !diagnostics;
+                if (diagnostics) debug = false;
+            }
+            if ((diagnostics || diagnosticsHeld) && key?.f5Key.wasPressedThisFrame == true) ToggleDiagnosticsHold();
+            if (diagnostics && key?.f6Key.wasPressedThisFrame == true)
+            {
+                int picked = Mouse.current == null ? -1 : bridge.DebugPick(view.ScreenPointToRay(
+                    Mouse.current.position.ReadValue()));
+                inspectedNpc = picked == inspectedNpc ? -1 : picked;
+            }
             if (key?.mKey.wasPressedThisFrame == true) mapLarge = !mapLarge;
             if (key?.digit1Key.wasPressedThisFrame == true) routeChoice = 0;
             if (key?.digit2Key.wasPressedThisFrame == true) routeChoice = 1;
@@ -446,6 +471,7 @@ namespace Commute.Presentation
 
         private void OnDestroy()
         {
+            if (diagnosticsHeld) ToggleDiagnosticsHold();
             if (manualDrive) Physics.simulationMode = SimulationMode.FixedUpdate;
             if (qaTarget != null) { qaTarget.Release(); Destroy(qaTarget); }
             navigationMap?.Dispose();
@@ -526,6 +552,7 @@ namespace Commute.Presentation
         private void Restart(bool testArea, int newDemand)
         {
             if (!int.TryParse(seedEntry, out nextSeed)) nextSeed = seed;
+            if (diagnosticsHeld) ToggleDiagnosticsHold();
             var timer = System.Diagnostics.Stopwatch.StartNew();
             player.gameObject.SetActive(false);
             Destroy(player.gameObject);
@@ -564,7 +591,7 @@ namespace Commute.Presentation
                 " elapsed   " + (run.Elapsed < deadline ? Clock(deadline - run.Elapsed) + " left" : "LATE"));
             GUILayout.Label(RouteLabels[routeChoice] + " ? " + Clock(gps.Eta) + " to work");
             GUILayout.Label(Time.unscaledTime < recoveryNotice ? recentRecovery : gps.Guidance(routeChoice));
-            GUILayout.Label("M map   C camera   Backspace recover   F2/F3/F4");
+            GUILayout.Label(diagnosticsHeld ? "F5 resume simulation" : "M map   C camera   Backspace recover   F4 debug");
             GUILayout.EndArea();
 
             float size = mapLarge ? Mathf.Min(600, height - 125) : 242;
@@ -591,6 +618,7 @@ namespace Commute.Presentation
             }
             if (player.Tuning) Tuning(new Rect(18, 152, 305, 660));
             if (debug) DebugPanel(new Rect(370, 16, 380, 730));
+            if (diagnostics) DrawDiagnostics(new Rect(370, 16, 420, 230));
         }
 
         private static string Clock(float seconds) =>

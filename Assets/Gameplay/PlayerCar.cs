@@ -248,8 +248,14 @@ namespace Commute.Gameplay
             if (!PlacementClear(candidate, rotation) || !HasWheelSupport(candidate, rotation, surfaces))
                 return false;
 
-            transform.SetPositionAndRotation(candidate, rotation);
-            Body.position = candidate;
+            Teleport(candidate, rotation);
+            return true;
+        }
+
+        public void Teleport(Vector3 position, Quaternion rotation)
+        {
+            transform.SetPositionAndRotation(position, rotation);
+            Body.position = position;
             Body.rotation = rotation;
             Body.linearVelocity = Body.angularVelocity = Vector3.zero;
             steer = throttle = brake = 0;
@@ -265,7 +271,6 @@ namespace Commute.Gameplay
             }
             Body.WakeUp();
             Physics.SyncTransforms();
-            return true;
         }
 
         private static bool HasWheelSupport(Vector3 center, Quaternion rotation, int surfaces)

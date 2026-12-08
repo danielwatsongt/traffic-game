@@ -35,6 +35,7 @@ namespace Commute.Simulation
         internal bool SurfaceCommitted;
         internal float ObservedAlong, ObservedSpeed;
         public bool InJunction, Displaced;
+        public float TargetSpeed;
         public int StoppedTicks, BlockingId = -1;
         public string StopReason = "", BrakeReason = "";
         public int[] Route;
@@ -308,6 +309,7 @@ namespace Commute.Simulation
                 if (car.PreviousLane >= 0)
                     acceleration = Math.Min(acceleration, Acceleration(car, car.PreviousLane, desired));
 
+                car.TargetSpeed = desired;
                 car.LastAcceleration = acceleration;
             }
 
@@ -884,6 +886,7 @@ namespace Commute.Simulation
                     limit = Math.Min(limit, leading.ConnectorT - car.ConnectorT - CarLength - 1.6f);
             float desired = BlockedJunctions.Contains(lane.To) ? 0 :
                 Math.Min(travelSpeed, MathF.Sqrt(Math.Max(0, 2 * 4 * limit)));
+            car.TargetSpeed = desired;
             car.Speed += Math.Clamp(desired - car.Speed, -Dt * 7, Dt * 3);
             if (BlockedJunctions.Contains(lane.To)) return;
             float progress = Math.Min(car.Speed * Dt, Math.Max(0, limit));

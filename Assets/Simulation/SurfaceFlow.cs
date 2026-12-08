@@ -170,6 +170,7 @@ namespace Commute.Simulation
             }
             if (BlockedJunctions.Contains(lane.To)) gap = 0;
             float desired = SurfaceConnectorSpeed(lane, Network.Lanes[car.Next]) * car.Desired;
+            car.TargetSpeed = desired;
             float acceleration = Follow(car, desired, gap, speed);
             car.BrakeReason = acceleration < -.3f ?
                 (float.IsPositiveInfinity(gap) ? "Surface connector speed" : "Connector clearance") : "";
