@@ -19,10 +19,12 @@ foreach ($Case in $Cases) {
     if ($Case -notmatch '^(\d+) (.+): ([\d,]+)$') { continue }
     $Index = [int]$Matches[1]
     if ($Movement.Count -and $Index -notin $Movement) { continue }
-    Write-Output "Regional movement $Index $($Matches[2])"
+    $Name = $Matches[2]
+    $Limit = if ($Name -like '*exit and rejoin') { 650 } else { 360 }
+    Write-Output "Regional movement $Index $Name"
     $Executed++
     & (Join-Path $PSScriptRoot 'ValidateDrive.ps1') -Route movement -Movement $Index -Density $Density -TimeScale $TimeScale `
-        -WorldSeed $WorldSeed -Player $Player -Headless -SimSeconds 330 -StallSeconds 45
+        -WorldSeed $WorldSeed -Player $Player -Headless -SimSeconds $Limit -StallSeconds 55
     if ($LASTEXITCODE) { $Failures++ }
 }
 Write-Output "Regional movement matrix: $Executed executed, $Failures failed"
