@@ -190,7 +190,7 @@ namespace Commute.Simulation
                 if (car.Next < 0 || lane.Length - car.Along > StopSetback(lane) + 3 ||
                     occupancy[lane.Id].Count == 0 || occupancy[lane.Id][occupancy[lane.Id].Count - 1] != car)
                     continue;
-                bool merge = Network.Controls[lane.To] == Control.Merge;
+                bool merge = Network.Controls[lane.To] == Control.Merge && !Network.FreewayDiverge[lane.To];
                 // A merge claimant must be able to drain conflicting movements.
                 // Requiring an empty connector before competing for priority would
                 // let an uninterrupted mainline stream starve a conflicting turn.
@@ -217,9 +217,28 @@ namespace Commute.Simulation
                         acceleration = Math.Min(acceleration, Follow(car, desired, hold + 2.3f, 0));
                 }
 
-                if (remaining < 65 && car.Next >= 0 && !CanEnter(car, lane))
-                    acceleration = Math.Min(acceleration,
-                        Follow(car, desired, Math.Max(.2f, remaining - StopSetback(lane) + 2.1f), 0));
+                if (remaining < 65 && car.Next >= 0)
+                {
+                    var control = Network.Controls[lane.To];
+                    if (Network.Trips != null && control == Control.Merge)
+                    {
+                        float connectorSpeed = RegionalConnectorSpeed(lane, Network.Lanes[car.Next]);
+                        float speedAtApproach = MathF.Sqrt(connectorSpeed * connectorSpeed + 5 * remaining);
+                        acceleration = Math.Min(acceleration, (speedAtApproach - car.Speed) / Dt);
+                    }
+                    if (!CanEnter(car, lane))
+                    {
+                        float room = Math.Max(.2f, remaining - StopSetback(lane) + 2.1f);
+                        // On a diverge the gate still protects the connector. Approach its
+                        // hold line with braking room while the leader clears the reservation.
+                        if (Network.FreewayDiverge[lane.To])
+                        {
+                            float safeSpeed = MathF.Sqrt(7 * Math.Max(0, room - 2.1f));
+                            acceleration = Math.Min(acceleration, Math.Max(-7f, (safeSpeed - car.Speed) / Dt));
+                        }
+                        else acceleration = Math.Min(acceleration, Follow(car, desired, room, 0));
+                    }
+                }
 
                 int exitLane = -1;
                 if ((lane.Freeway || lane.Distributor) && remaining < 235 && car.RouteIndex < car.Route.Length)
@@ -288,7 +307,11 @@ namespace Commute.Simulation
                     (blocker < 0 ? "Physical obstacle" : "Following gap") :
                     yieldingChicane ? "Yielding at shared pavement" :
                     !cleared ? car.Next < 0 ? "Waiting for route" : AdmissionBlock(car, lane) : "Starting";
-                if (progress + .0001f < car.Speed * Dt) car.Speed = progress / Dt;
+                // Reaching a lane boundary consumes only part of this step. It is
+                // not a collision or a reason to enter the connector at crawl speed.
+                if ((next < lane.Length - .001f || Network.Trips == null ||
+                    Network.Controls[lane.To] != Control.Merge) && progress + .0001f < car.Speed * Dt)
+                    car.Speed = progress / Dt;
                 if (car.PreviousLane >= 0)
                     car.PreviousAlong += progress * Network.Lanes[car.PreviousLane].Length / lane.Length;
                 car.Along = next;
@@ -648,15 +671,20 @@ namespace Commute.Simulation
             if (BlockedJunctions.Contains(lane.To)) return "Junction blocked";
             if (Network.Controls[lane.To] == Control.Signal && !Green(lane)) return "Red signal";
             if (RequiresStop(lane) && car.WaitTicks < 16) return "Stop sign";
-            if (!HasPriority(car, lane)) return "Approach priority";
-            if (crossings[lane.To].Count > 0) return "Connector reserved";
-            var target = occupancy[car.Next];
-            if (target.Count > 0 && !DownstreamClear(car.Next))
+            if (!DownstreamClear(car.Next))
             {
-                car.BlockingId = target[0].Id;
-                return "Downstream occupied";
+                var target = occupancy[car.Next];
+                if (target.Count > 0) car.BlockingId = target[0].Id;
+                return target.Count > 0 ? "Downstream occupied" : "Downstream obstruction";
             }
-            return "Waiting for clear movement";
+            if (!HasPriority(car, lane)) return "Approach priority";
+            if (crossings[lane.To].Exists(other => Network.MovementsConflict(
+                lane.Id, car.Next, other.Lane, other.Next) &&
+                (other.Lane != lane.Id || other.Next != car.Next || other.ConnectorT < CarLength + 7)))
+                return "Connector reserved";
+            if (PhysicalClearance(Network.Movement(lane.Id, car.Next), 0) < 6)
+                return "Physical obstacle in connector";
+            return Network.Controls[lane.To] == Control.Merge ? "Waiting for merge gap" : "Waiting for clear movement";
         }
 
         private bool HasPriority(Driver car, Lane lane)
@@ -788,12 +816,16 @@ namespace Commute.Simulation
             return true;
         }
 
+        private static float RegionalConnectorSpeed(Lane approach, Lane exit) =>
+            Math.Min(approach.Speed, exit.Speed);
+
         private void AdvanceConnector(Driver car)
         {
             var lane = Network.Lanes[car.Lane];
             var movement = Network.Movement(lane.Id, car.Next);
             float travelSpeed = Network.Controls[lane.To] == Control.Merge
-                ? (movement.Freeway ? 21 : 13) : 8;
+                ? (Network.Trips != null ? RegionalConnectorSpeed(lane, Network.Lanes[car.Next]) :
+                    movement.Freeway ? 21 : 13) : 8;
             var target = occupancy[car.Next];
             float exitSpace = target.Count == 0 ? float.PositiveInfinity : Station(target[0], car.Next);
             foreach (var obstacle in obstructions[car.Next])

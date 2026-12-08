@@ -71,6 +71,7 @@ namespace Commute.Simulation
         public readonly Vector3[] Nodes;
         public readonly Lane[] Lanes;
         public readonly Control[] Controls;
+        public readonly bool[] FreewayDiverge;
         public readonly int[][] Outgoing, Incoming, LaneChanges;
         public readonly int[] OutsideLane, ChicaneOpposingLane;
         public readonly int Home, Work;
@@ -124,6 +125,12 @@ namespace Commute.Simulation
                     Math.Abs(other.Side - lane.Side) == 1 &&
                     (lane.Adjacent == id || other.Adjacent == lane.Id);
             }).ToArray()).ToArray();
+            FreewayDiverge = new bool[nodes.Length];
+            if (Trips != null)
+                for (int node = 0; node < nodes.Length; node++)
+                    FreewayDiverge[node] = Controls[node] == Control.Merge &&
+                        Incoming[node].Select(id => lanes[id].Road).Distinct().Count() == 1 &&
+                        Outgoing[node].Select(id => lanes[id].Road).Distinct().Count() > 1;
             foreach (var lane in lanes)
             foreach (int next in Outgoing[lane.To])
             {

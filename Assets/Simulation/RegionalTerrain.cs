@@ -27,8 +27,8 @@ namespace Commute.Simulation
 
         private readonly float phase;
         private const int GradeCell = 64;
-        private readonly Dictionary<(int, int), List<(Vector3 a, Vector3 b, float halfWidth, bool structure)>> grading = new();
-        private readonly Dictionary<(int, int), List<(Vector3 a, Vector3 b, float halfWidth, bool structure)>> seamCuts = new();
+        private readonly Dictionary<(int, int), List<(Vector3 a, Vector3 b, float halfWidth, bool structure, float bedDepth)>> grading = new();
+        private readonly Dictionary<(int, int), List<(Vector3 a, Vector3 b, float halfWidth, bool structure, float bedDepth)>> seamCuts = new();
 
         internal void ClearSeamCuts() => seamCuts.Clear();
 
@@ -51,16 +51,19 @@ namespace Commute.Simulation
             Apply(seams);
             return cut < natural ? cut : fill;
 
-            void Apply(List<(Vector3 a, Vector3 b, float halfWidth, bool structure)> segments)
+            void Apply(List<(Vector3 a, Vector3 b, float halfWidth, bool structure, float bedDepth)> segments)
             {
                 if (segments == null) return;
-                foreach (var (a, b, halfWidth, structure) in segments)
+                foreach (var (a, b, halfWidth, structure, bedDepth) in segments)
                 {
                     var origin = new Vector2(a.X, a.Z);
                     var delta = new Vector2(b.X - a.X, b.Z - a.Z);
                     float t = Math.Clamp(Vector2.Dot(position - origin, delta) / delta.LengthSquared(), 0, 1);
                     float distance = Vector2.Distance(position, origin + delta * t);
-                    float elevation = a.Y + (b.Y - a.Y) * t - .70f;
+                    // Keep the pavement bed below the deck and bring the grade
+                    // closer at its outer edge where the verge meets the terrain.
+                    float edgeBlend = Ease((distance - halfWidth + 1) / 4);
+                    float elevation = a.Y + (b.Y - a.Y) * t - (.70f + (bedDepth - .70f) * edgeBlend);
                     float influence = 1 - Ease((distance - halfWidth - 11) / 29);
                     if (elevation < natural)
                         cut = Math.Min(cut, natural + influence * (elevation - natural));
@@ -87,7 +90,8 @@ namespace Commute.Simulation
                 for (int z = Cell(Math.Min(a.Z, b.Z) - width); z <= Cell(Math.Max(a.Z, b.Z) + width); z++)
                 {
                     if (!index.TryGetValue((x, z), out var segments)) index[(x, z)] = segments = new();
-                    segments.Add((a, b, road.HalfPavement, pavement || road.Structure));
+                    segments.Add((a, b, road.HalfPavement, pavement || road.Structure,
+                        road.Freeway || road.Structure || road.Class == RoadClass.Ramp ? .70f : .22f));
                 }
             }
         }

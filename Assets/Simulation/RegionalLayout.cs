@@ -187,7 +187,7 @@ namespace Commute.Simulation
 
             private void Streets()
             {
-                At("Home", 69, 606); At("MesaLoop", 82, 628); At("MesaGate", 105, 626, Control.Stop);
+                At("Home", 69, 606, Control.Yield); At("MesaLoop", 82, 628); At("MesaGate", 105, 626, Control.Stop);
                 At("MesaShelf", 130, 600); At("MesaBend", 145, 543); At("WestCollector", 121, 484);
                 At("Creekside", 206, 487); At("CreeksideShops", 255, 506);
                 At("RavineWest", 304, 548, Control.Stop); At("RavineEast", 463, 568, Control.Signal);

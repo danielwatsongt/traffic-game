@@ -236,38 +236,46 @@ namespace Commute.Gameplay
                 QueryTriggerInteraction.Ignore).Any(c => c.attachedRigidbody != Body);
         }
 
-        public bool RecoverToGround()
+        public bool TryRecover(Vector3 surface, Vector3 forward, int surfaces = 1 << 9)
         {
-            var position = Body.position;
-            var forward = Vector3.ProjectOnPlane(transform.forward, Vector3.up);
-            if (forward.sqrMagnitude < .1f) forward = Vector3.forward;
-            var rotation = Quaternion.LookRotation(forward.normalized);
-            int surfaces = GroundLayers;
-            foreach (float radius in new[] { 0, 3, 6, 10, 16, 24, 32, 48 })
-            for (int i = 0; i < (radius == 0 ? 1 : 12); i++)
+            if (!Physics.Raycast(surface + Vector3.up * 1.5f, Vector3.down, out var ground, 2.6f, surfaces) ||
+                Mathf.Abs(ground.point.y - surface.y) > .7f || ground.normal.y < .88f)
+                return false;
+            var heading = Vector3.ProjectOnPlane(forward, ground.normal);
+            if (heading.sqrMagnitude < .1f) return false;
+            var rotation = Quaternion.LookRotation(heading, ground.normal);
+            var candidate = ground.point + ground.normal * .53f;
+            if (!PlacementClear(candidate, rotation) || !HasWheelSupport(candidate, rotation, surfaces))
+                return false;
+
+            transform.SetPositionAndRotation(candidate, rotation);
+            Body.position = candidate;
+            Body.rotation = rotation;
+            Body.linearVelocity = Body.angularVelocity = Vector3.zero;
+            steer = throttle = brake = 0;
+            direction = 1;
+            handbrake = false;
+            Array.Clear(looseContact, 0, looseContact.Length);
+            Array.Clear(grassContact, 0, grassContact.Length);
+            Array.Clear(sidewalkContact, 0, sidewalkContact.Length);
+            TiresOnGrass = 0;
+            foreach (var wheel in wheels)
             {
-                var offset = Quaternion.Euler(0, i * 30, 0) * Vector3.forward * radius;
-                var ray = position + offset + Vector3.up * 1.8f;
-                if (!Physics.Raycast(ray, Vector3.down, out var ground, 8, surfaces) || ground.normal.y < .85f)
-                    continue;
-                var candidate = ground.point + Vector3.up * .53f;
-                if (!PlacementClear(candidate, rotation)) continue;
-                if (!HasWheelSupport(candidate, rotation, ground.point.y, surfaces)) continue;
-                Body.position = candidate;
-                Body.rotation = rotation;
-                Body.linearVelocity = Body.angularVelocity = Vector3.zero;
-                return true;
+                wheel.motorTorque = wheel.brakeTorque = wheel.steerAngle = 0;
             }
-            return false;
+            Body.WakeUp();
+            Physics.SyncTransforms();
+            return true;
         }
 
-        private static bool HasWheelSupport(Vector3 center, Quaternion rotation, float height, int surfaces)
+        private static bool HasWheelSupport(Vector3 center, Quaternion rotation, int surfaces)
         {
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < 6; i++)
             {
-                var sample = center + rotation * new Vector3(i % 2 == 0 ? -.8f : .8f, .2f, i < 2 ? 1.3f : -1.3f);
-                if (!Physics.Raycast(sample, Vector3.down, out var hit, 1.25f, surfaces) ||
-                    Mathf.Abs(hit.point.y - height) > .32f) return false;
+                var sample = center + rotation * new Vector3(i % 2 == 0 ? -.81f : .81f, .15f,
+                    i < 2 ? 1.29f : i < 4 ? -1.29f : 3.3f);
+                if (!Physics.Raycast(sample, Vector3.down, out var hit, 1.1f, surfaces) ||
+                    Mathf.Abs(hit.point.y - sample.y + .68f) > .25f) return false;
             }
             return true;
         }

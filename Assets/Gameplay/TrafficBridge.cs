@@ -60,13 +60,21 @@ namespace Commute.Gameplay
                     $"{Vector3.Distance(position, player.Body.position):F1}");
         }
 
-        public void WarmUp(int ticks)
+        public void WarmUp(int ticks, bool finishWhenFilled = false)
         {
             traffic.VisibilityCenter = CityGeometry.Numeric(Center);
             traffic.PhysicalFootprints.Clear();
             if (!observeOnly)
                 AddFootprint(player.Body.position, player.Body.rotation, Vector3.zero);
-            for (int i = 0; i < ticks; i++) traffic.Step(obstacles);
+            int filledTicks = 0;
+            for (int i = 0; i < ticks; i++)
+            {
+                traffic.Step(obstacles);
+                if (!finishWhenFilled) continue;
+                // Give the admitted traffic three simulated seconds to settle.
+                filledTicks = traffic.Active >= traffic.Target * .99f ? filledTicks + 1 : 0;
+                if (filledTicks >= 60) break;
+            }
             Physics.SyncTransforms();
             UpdateViews();
         }
@@ -79,6 +87,36 @@ namespace Commute.Gameplay
             this.observeOnly = observeOnly;
             traffic.TripEnded = car => Record("TripCompleted", car,
                 CityGeometry.Unity(traffic.Network.Lanes[car.Lane].Points[^1]));
+        }
+
+        public bool RecoverySpaceClear(Vector3 point)
+        {
+            foreach (var driver in traffic.Drivers)
+            {
+                if (driver.Displaced) continue; // Physical bodies are checked by PlacementClear.
+                traffic.Pose(driver, out var position, out var forward);
+                var delta = point - CityGeometry.Unity(position);
+                if (Mathf.Abs(delta.y) > 1.7f || delta.sqrMagnitude > 64) continue;
+                var heading = CityGeometry.Unity(forward);
+                var lateral = Vector3.Cross(Vector3.up, heading).normalized;
+                if (Mathf.Abs(Vector3.Dot(delta, lateral)) < 2.35f &&
+                    Vector3.Dot(delta, heading) is > -5.8f and < 7.4f) return false;
+            }
+            return true;
+        }
+
+        public void Dispose()
+        {
+            foreach (var view in views.Values) Release(view);
+            foreach (var view in pool) Release(view);
+            views.Clear();
+            pool.Clear();
+
+            static void Release(View view)
+            {
+                view.Body.gameObject.SetActive(false);
+                UnityEngine.Object.Destroy(view.Body.gameObject);
+            }
         }
 
         public void Tick()

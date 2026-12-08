@@ -333,6 +333,74 @@ namespace Commute.Tests
         }
 
         [Test]
+        public void ClearRegionalFreewayMovementsRetainSpeedAtLaneBoundaries()
+        {
+            var graph = City.FreewayRevolution().Bake();
+            var movements = graph.Trips.Movements;
+            foreach (var fixture in new[] { movements[0], movements[2],
+                movements.First(item => item.Through && item.Name.EndsWith("through")),
+                movements.First(item => item.Name.EndsWith("off-ramp")),
+                movements.First(item => item.Name.EndsWith("on-ramp")) })
+            {
+                var route = graph.MovementRoute(fixture);
+                for (int i = 0; i < route.Length - 1; i++)
+                {
+                    var approach = graph.Lanes[route[i]];
+                    var exit = graph.Lanes[route[i + 1]];
+                    if (graph.Controls[approach.To] != Control.Merge) continue;
+                    var traffic = new Traffic(graph, 197, 0);
+                    var driver = new Driver { Id = 1, Lane = approach.Id, Along = approach.Length - .06f,
+                        Speed = Math.Min(approach.Speed, exit.Speed), Desired = 1, Headway = 1.2f,
+                        Route = new[] { exit.Id }, RouteIndex = 0, Destination = exit.To };
+                    traffic.Drivers.Add(driver);
+                    for (int tick = 0; tick < 700 && driver.Lane == approach.Id; tick++)
+                    {
+                        traffic.Step(Array.Empty<Obstacle>());
+                        Assert.That(driver.Speed, Is.GreaterThan(Math.Min(approach.Speed, exit.Speed) * .65f),
+                            $"{fixture.Name} {approach.Id}->{exit.Id} at tick {tick}: {driver.StopReason}");
+                    }
+                    Assert.That(driver.Lane, Is.EqualTo(exit.Id), fixture.Name);
+                }
+            }
+        }
+
+        [Test]
+        public void RegionalMergeDischargesAQueueAfterReceivingLaneOpens()
+        {
+            var graph = City.FreewayRevolution().Bake();
+            var route = graph.MovementRoute(graph.Trips.Movements[2]);
+            var incoming = graph.Lanes[route[1]];
+            var receiving = graph.Lanes[route[2]];
+            Assert.That(graph.FreewayDiverge[incoming.To], Is.False);
+            var traffic = new Traffic(graph, 197, 0);
+            const int count = 7;
+            for (int i = 0; i < count; i++)
+                traffic.Drivers.Add(new Driver { Id = i + 1, Lane = incoming.Id,
+                    Along = incoming.Length - 8 - i * 7.2f, Desired = 1, Headway = 1.2f,
+                    Route = new[] { receiving.Id }, Destination = receiving.To });
+
+            var closure = new[] { new Obstacle(receiving.Id, 0, 12, 0) };
+            for (int tick = 0; tick < 120; tick++) traffic.Step(closure);
+            Assert.That(traffic.CompletedMovements, Is.Zero);
+            Assert.That(traffic.Drivers[0].StopReason, Is.EqualTo("Downstream obstruction"));
+            var exits = new System.Collections.Generic.List<int>();
+            for (int tick = 0; tick < 800 && exits.Count < count; tick++)
+            {
+                traffic.Step(Array.Empty<Obstacle>());
+                int discharged = count - traffic.Drivers.Count(driver => driver.Lane == incoming.Id);
+                if (exits.Count < discharged) exits.Add(tick);
+                var crossing = traffic.Drivers.Where(driver => driver.InJunction &&
+                    driver.Lane == incoming.Id && driver.Next == receiving.Id)
+                    .OrderBy(driver => driver.ConnectorT).ToArray();
+                for (int i = 1; i < crossing.Length; i++)
+                    Assert.That(crossing[i].ConnectorT - crossing[i - 1].ConnectorT, Is.GreaterThan(Traffic.CarLength));
+            }
+            Assert.That(exits, Has.Count.EqualTo(count));
+            Assert.That(exits.Skip(1).Zip(exits, (one, previous) => (one - previous) * Traffic.Dt).Max(),
+                Is.LessThan(5.5f), "A queue held with clear downstream storage");
+        }
+
+        [Test]
         public void MovementPreservesMouthPositionAndHeading()
         {
             var graph = City.FirstCommute().Bake();

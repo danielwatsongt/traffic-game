@@ -250,6 +250,22 @@ namespace Commute.Simulation
                 if (edge.Count == 2)
                 {
                     var node = junctions[index];
+                    if (IsFreewayRevolution && index == Home)
+                    {
+                        // Preserve the exact mouth chord and wrap the turning head behind it.
+                        var towardMouth = Vector3.Normalize(new Vector3(
+                            (edge[0].X + edge[1].X) * .5f - node.X, 0,
+                            (edge[0].Z + edge[1].Z) * .5f - node.Z));
+                        var across = new Vector3(towardMouth.Z, 0, -towardMouth.X);
+                        const float radius = 11.5f;
+                        for (int i = 0; i <= 24; i++)
+                        {
+                            float angle = MathF.PI * (.38f + i * 1.24f / 24);
+                            var offset = radius * (towardMouth * MathF.Cos(angle) + across * MathF.Sin(angle));
+                            edge.Add(node + offset + Vector3.UnitY * Vector3.Dot(grades[index], offset));
+                        }
+                        return ConvexOutline(edge, node);
+                    }
                     var lateral = (edge[1] - edge[0]) * .85f;
                     var approach = Vector3.Normalize((edge[0] + edge[1]) * .5f - node);
                     edge.Add(node - approach * 4 + lateral);
