@@ -110,17 +110,17 @@ namespace Commute.Simulation
                     bend: curvature[i - 1], freeway: true, roadClass: RoadClass.Freeway);
             }
 
-            // Split off the on-ramp upstream of the arterial signal so that
-            // an arterial turn queue cannot hold the freeway approach.
+            // Put the terminal ramps on opposite sides of each mainline approach.
+            // Both exit ramps continue toward the southern surface connections.
             int westSlip = AddSlipJunction(nodes[0, commuteRow - 1], nodes[0, commuteRow]);
             int eastSlip = AddSlipJunction(nodes[blocks, commuteRow - 1], nodes[blocks, commuteRow]);
-            city.Road(westSlip, west, 35 * Mph, bend: 19,
+            city.Road(nodes[0, commuteRow], west, 35 * Mph, bend: -55,
                 oneWay: true, roadClass: RoadClass.Ramp);
-            city.Road(west, nodes[0, commuteRow + 1], 35 * Mph, bend: -20,
+            city.Road(west, westSlip, 35 * Mph, bend: 55,
                 oneWay: true, roadClass: RoadClass.Ramp);
-            city.Road(nodes[blocks, commuteRow + 1], east, 35 * Mph, bend: 19,
+            city.Road(nodes[blocks, commuteRow - 1], east, 35 * Mph, bend: 55,
                 oneWay: true, roadClass: RoadClass.Ramp);
-            city.Road(east, eastSlip, 35 * Mph, bend: -20,
+            city.Road(east, eastSlip, 35 * Mph, bend: -15,
                 oneWay: true, roadClass: RoadClass.Ramp);
 
             city.Home = nodes[0, commuteRow - 1];

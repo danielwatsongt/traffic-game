@@ -35,6 +35,52 @@ namespace Commute.Tests
             }
         }
 
+        [TestCase(197, 13)]
+        [TestCase(23, 11)]
+        [TestCase(812, 14)]
+        public void TerminalEntranceAndExitDoNotCrossOpposingTraffic(int seed, int blocks)
+        {
+            var graph = City.BuildingTheCity(seed, blocks).Bake();
+            int terminals = 0;
+            for (int node = 0; node < graph.Nodes.Length; node++)
+            {
+                var incoming = graph.Incoming[node].Select(id => graph.Lanes[id]).ToArray();
+                var outgoing = graph.Outgoing[node].Select(id => graph.Lanes[id]).ToArray();
+                var entry = incoming.SingleOrDefault(lane => lane.Class == RoadClass.Ramp &&
+                    graph.Controls[node] == Control.Merge);
+                var exit = outgoing.SingleOrDefault(lane => lane.Class == RoadClass.Ramp &&
+                    graph.Controls[node] == Control.Merge);
+                if (entry == null || exit == null) continue;
+                terminals++;
+                var mainline = outgoing.First(lane => lane.Freeway);
+                int acceleration = graph.FreewayLaneByRamp(mainline, entry);
+                Assert.That(graph.Lanes[acceleration].Side, Is.EqualTo(2));
+                foreach (var approach in incoming.Where(lane => lane.Freeway))
+                    Assert.That(graph.MovementsConflict(approach.Id, exit.Id, entry.Id, acceleration),
+                        Is.False, $"terminal={node} inbound lane={approach.Id}");
+            }
+            Assert.That(terminals, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void VisibleTripCompletionKeepsTheSameDriverMoving()
+        {
+            var graph = City.BuildingTheCity().Bake();
+            var lane = graph.Lanes.First(l => l.Class == RoadClass.Arterial && l.Length > 90);
+            var traffic = new Traffic(graph, 197, 0) { VisibilityCenter = lane.Points[^1] };
+            var driver = new Driver
+            {
+                Id = 1, Lane = lane.Id, Along = lane.Length - 16, Destination = lane.To,
+                Desired = 1, Speed = 6, Headway = 1.2f, Route = Array.Empty<int>()
+            };
+            traffic.Drivers.Add(driver);
+            for (int i = 0; i < 400 && traffic.CompletedMovements == 0; i++)
+                traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(traffic.Drivers.Single(), Is.SameAs(driver));
+            Assert.That(traffic.ExtendedTrips, Is.EqualTo(1));
+            Assert.That(traffic.CompletedMovements, Is.GreaterThan(0));
+        }
+
         [Test]
         public void OpposingDriversTakeTurnsAtParkedCarChicane()
         {

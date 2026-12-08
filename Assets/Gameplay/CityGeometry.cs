@@ -65,6 +65,10 @@ namespace Commute.Gameplay
             buildingCity = generatedCity;
             junctionOutlines = city.JunctionEdges;
             Ground();
+            if (generatedCity)
+                terminalDecks.UnionWith(city.Streets.Where(street => street.Freeway)
+                    .SelectMany(street => new[] { street.From, street.To })
+                    .GroupBy(node => node).Where(group => group.Count() == 1).Select(group => group.Key));
             foreach (var street in city.Streets)
             {
                 var deck = street.Pavement;
@@ -79,14 +83,14 @@ namespace Commute.Gameplay
                 {
                     Strip(deck, -.21f, -.08f, City.RoadHeight + .018f, Stripe, false, grade: street.CrossGrade);
                     Strip(deck, .08f, .21f, City.RoadHeight + .018f, Stripe, false, grade: street.CrossGrade);
-                    if (street.Class == RoadClass.Freeway) Guardrail(deck, 0);
+                    if (street.Class == RoadClass.Freeway) Guardrail(street, 0);
                 }
                 for (int direction = -1; direction <= 1; direction += 2)
                 {
                     float edge = direction * (half - (street.HasParking ? 2.5f : .35f));
                     Strip(deck, edge - .075f, edge + .075f, City.RoadHeight + .019f, white, false, grade: street.CrossGrade);
                     if (street.Elevated)
-                        Guardrail(deck, direction * (half - .10f));
+                        Guardrail(street, direction * (half - .10f));
                     else if (street.Class != RoadClass.Circulating)
                         Sidewalk(street, direction, half);
                     for (int line = 1; line < street.Lanes; line++)
@@ -108,7 +112,7 @@ namespace Commute.Gameplay
                         var position = Unity(deck[station]) + side * (half - .2f) + Vector3.up * 3.4f;
                         int destination = direction > 0 ? street.To : street.From;
                         bool exits = network.Outgoing[destination].Any(id => network.Lanes[id].Class == RoadClass.Ramp);
-                        Sign(exits ? "EXIT ONLY" : "MERGE LEFT", position, forward,
+                        Sign(exits ? "FREEWAY ENDS" : "MERGE LEFT", position, forward,
                             exits ? signBlue : Stripe, 3.4f, network);
                     }
                 }
@@ -120,6 +124,7 @@ namespace Commute.Gameplay
             }
             for (int node = 0; node < network.Nodes.Length; node++)
                 Junction(Unity(network.Nodes[node]), city.JunctionEdges[node], network.Controls[node] == Control.Merge, network);
+            if (generatedCity) JoinFreewayBarriers(city, network);
             MakeSurfaceCollider("Welded asphalt collision", pavementVertices, pavementTriangles, 9);
             if (generatedCity)
                 MakeSurfaceCollider("Welded sidewalk collision", sidewalkVertices, sidewalkTriangles, PlayerCar.SidewalkLayer);
@@ -364,18 +369,70 @@ namespace Commute.Gameplay
             Surface("Beveled curb and sidewalk", vertices, indices, Concrete, true, sidewalk: true);
         }
 
-        private void Guardrail(N3[] deck, float side)
+        private readonly HashSet<int> terminalDecks = new();
+
+        private void Guardrail(City.Street street, float side)
         {
-            // Keep both merge mouths clear. The outside edge can overlap the
-            // shared pavement at an oblique approach.
-            for (int i = 3; i < deck.Length - 4; i++)
+            var deck = street.Pavement;
+            bool mainline = generatedCity && street.Freeway;
+            int trim = mainline ? 0 : 3;
+            int first = generatedCity && terminalDecks.Contains(street.From) ? 0 : trim;
+            int last = generatedCity && terminalDecks.Contains(street.To) ? 0 : trim;
+            for (int i = first; i < deck.Length - 1 - last; i++)
+                GuardrailSegment(Unity(City.DeckPoint(street, i, side)),
+                    Unity(City.DeckPoint(street, i + 1, side)));
+        }
+
+        private void JoinFreewayBarriers(City city, RoadNetwork network)
+        {
+            foreach (var group in city.Streets.Where(street => street.Freeway)
+                .SelectMany(street => new[] { (node: street.From, street), (node: street.To, street) })
+                .GroupBy(end => end.node))
             {
-                Vector3 a = Unity(deck[i] + City.Right(deck, i) * side);
-                Vector3 b = Unity(deck[i + 1] + City.Right(deck, i + 1) * side);
-                var barrier = Box("Deck guardrail", (a + b) * .5f + Vector3.up * .48f,
-                    new Vector3(.32f, .73f, Vector3.Distance(a, b) + .08f), Concrete);
-                barrier.transform.rotation = Quaternion.LookRotation(b - a);
+                var roads = group.Select(end => end.street).ToArray();
+                if (roads.Length == 1)
+                {
+                    var outline = city.JunctionEdges[group.Key];
+                    var laneMouths = network.Incoming[group.Key].Select(id => network.Lanes[id].Points[^1])
+                        .Concat(network.Outgoing[group.Key].Select(id => network.Lanes[id].Points[0])).ToArray();
+                    for (int i = 0; i < outline.Length; i++)
+                    {
+                        var start = outline[i];
+                        var finish = outline[(i + 1) % outline.Length];
+                        if (mouths.Contains((start, finish)) || mouths.Contains((finish, start))) continue;
+                        // A convex deck edge can bridge two nearby ramp mouths.
+                        // Leave the traveled opening clear even when it has no exact mouth edge.
+                        var span = finish - start;
+                        if (laneMouths.Any(point =>
+                        {
+                            float t = Mathf.Clamp01(N3.Dot(point - start, span) / span.LengthSquared());
+                            return N3.DistanceSquared(point, start + t * span) < 1.5f * 1.5f;
+                        })) continue;
+                        GuardrailSegment(Unity(start), Unity(finish));
+                    }
+                    continue;
+                }
+                if (roads.Length != 2) continue;
+                var first = roads[0];
+                var second = roads[1];
+                bool firstEnds = first.To == group.Key, secondEnds = second.To == group.Key;
+                int a = firstEnds ? first.Pavement.Length - 1 : 0;
+                int b = secondEnds ? second.Pavement.Length - 1 : 0;
+                var middle = Unity(network.Nodes[group.Key]);
+                GuardrailSegment(Unity(first.Pavement[a]), middle);
+                GuardrailSegment(middle, Unity(second.Pavement[b]));
+                foreach (int side in new[] { -1, 1 })
+                    GuardrailSegment(Unity(City.DeckPoint(first, a, side * (first.HalfPavement - .10f))),
+                        Unity(City.DeckPoint(second, b, (firstEnds == secondEnds ? -side : side) *
+                            (second.HalfPavement - .10f))));
             }
+        }
+
+        private void GuardrailSegment(Vector3 a, Vector3 b)
+        {
+            var barrier = Box("Deck guardrail", (a + b) * .5f + Vector3.up * .48f,
+                new Vector3(.32f, .73f, Vector3.Distance(a, b) + .12f), Concrete);
+            barrier.transform.rotation = Quaternion.LookRotation(b - a);
         }
 
         private void Support(Vector3 deck, float width, RoadNetwork network)

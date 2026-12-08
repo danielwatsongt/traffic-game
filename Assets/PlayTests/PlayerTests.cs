@@ -118,6 +118,63 @@ namespace Commute.Tests
         }
 
         [UnityTest]
+        public IEnumerator HeavyCommutesRestartAndRecoverWithOccupiedPreferredPose()
+        {
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Static |
+                System.Reflection.BindingFlags.NonPublic;
+            var demand = typeof(CommuteGame).GetField("nextDemand", flags);
+            var seed = typeof(CommuteGame).GetField("nextSeed", flags);
+            var previousDemand = demand.GetValue(null);
+            var previousSeed = seed.GetValue(null);
+            try
+            {
+                foreach (int target in new[] { 3300, 5000 })
+                foreach (int trafficSeed in new[] { 23, 197, 812 })
+                {
+                    demand.SetValue(null, target);
+                    seed.SetValue(null, trafficSeed);
+                    yield return SceneManager.LoadSceneAsync(0);
+                    var car = Object.FindAnyObjectByType<PlayerCar>();
+                    var game = Object.FindAnyObjectByType<CommuteGame>();
+                    var traffic = (Traffic)typeof(CommuteGame).GetField("traffic",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(game);
+                    string label = $"target={target} seed={trafficSeed} active={traffic.Active}";
+                    Assert.That(traffic.Target, Is.EqualTo(target), label);
+                    Assert.That(traffic.Active, Is.GreaterThan(2800), label);
+                    for (int i = 0; i < 5; i++)
+                    {
+                        Assert.That(car.PlacementClear(car.Body.position, car.Body.rotation), Is.True, label);
+                        yield return new WaitForFixedUpdate();
+                    }
+
+                    var occupied = car.Body.position;
+                    var blocker = new GameObject("Occupied recovery pose");
+                    try
+                    {
+                        blocker.transform.SetPositionAndRotation(occupied + Vector3.up * .4f, car.Body.rotation);
+                        blocker.AddComponent<BoxCollider>().size = new Vector3(1.85f, 1.08f, Traffic.CarLength);
+                        blocker.AddComponent<Rigidbody>().isKinematic = true;
+                        Assert.That(car.PlacementClear(occupied, car.Body.rotation), Is.False, label);
+                        Assert.That(car.RecoverToGround(), Is.True, label);
+                        Assert.That(Vector3.Distance(occupied, car.Body.position), Is.GreaterThan(1.8f), label);
+                        Assert.That(car.PlacementClear(car.Body.position, car.Body.rotation), Is.True, label);
+                        for (int i = 0; i < 5; i++)
+                        {
+                            yield return new WaitForFixedUpdate();
+                            Assert.That(car.PlacementClear(car.Body.position, car.Body.rotation), Is.True, label);
+                        }
+                    }
+                    finally { Object.Destroy(blocker); }
+                }
+            }
+            finally
+            {
+                demand.SetValue(null, previousDemand);
+                seed.SetValue(null, previousSeed);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator SceneRestartsAndPlayerRespondsToThrottle()
         {
             yield return SceneManager.LoadSceneAsync(0);

@@ -128,9 +128,7 @@ namespace Commute.Presentation
             var first = graph.Lanes[graph.Route(graph.Home, graph.Work, lane => lane.Length / lane.Speed)[0]];
             var start = first.At(13, out var heading);
             traffic.SpawnExclusion = audit ? null : start;
-            if (!testing)
-                for (int tick = 0; tick < 600; tick++) traffic.Step(Array.Empty<Obstacle>());
-            traffic.InitialFill = false;
+
             traffic.CorridorDemand = corridorDemand;
             gps = new Navigation(graph);
             navigationMap = new NavigationMap(city, graph);
@@ -184,6 +182,11 @@ namespace Commute.Presentation
                 nextAuditReport = 600 + Math.Min(12000, auditTicks - 600);
                 auditStart = RealSeconds();
             }
+            if (!testing) bridge.WarmUp(600);
+            traffic.InitialFill = false;
+            if (!audit && !player.PlacementClear(player.Body.position, player.Body.rotation) && !player.RecoverToGround())
+                throw new InvalidOperationException("No clear supported position for the commuter");
+            PositionCamera(true);
             if (validateDrive || audit)
             {
                 routeChoice = Mathf.Clamp(selected, 0, RouteLabels.Length - 1);
@@ -308,12 +311,13 @@ namespace Commute.Presentation
                 $"maxStop={traffic.Drivers.Select(car => car.StoppedTicks).DefaultIfEmpty().Max() * Traffic.Dt:F1} " +
                 $"journeys={traffic.CompletedJourneys} unsupported={bridge.Unsupported} " +
                 $"elevationErrors={bridge.ElevatedErrors} maxElevation={bridge.MaximumElevationError:F3} " +
-                $"proxyErrors={bridge.ProxyErrors} maxProxyError={bridge.MaximumProxyError:F3} " +
+                $"proxyErrors={bridge.ProxyErrors} visibleRemovals={bridge.VisibleRemovals} maxProxyError={bridge.MaximumProxyError:F3} " +
                 $"incidents={traffic.Incidents} airborne={bridge.AirborneIncidents} offRoad={bridge.OffRoadIncidents} " +
                 $"frameP95ms={p95:F2} managedMiB={managed} wallSeconds={RealSeconds() - auditStart:F1} " +
-                $"queues=[{string.Join(", ", queues)}]");
+                $"queues=[{string.Join(", ", queues)}] extended={traffic.ExtendedTrips} repairs={traffic.RouteRepairs} {bridge.LifecycleSummary}");
             if (tick >= auditTicks)
-                Application.Quit(bridge.Unsupported == 0 && bridge.ElevatedErrors == 0 && bridge.ProxyErrors == 0 ? 0 : 4);
+                Application.Quit(bridge.Unsupported == 0 && bridge.ElevatedErrors == 0 && bridge.ProxyErrors == 0 &&
+                    bridge.VisibleRemovals == 0 ? 0 : 4);
         }
 
         private static double RealSeconds() => (double)System.Diagnostics.Stopwatch.GetTimestamp() /

@@ -228,6 +228,14 @@ namespace Commute.Gameplay
 
         public void SetCameraForValidation(bool cockpit) => Cockpit = cockpit;
 
+        public bool PlacementClear(Vector3 position, Quaternion rotation)
+        {
+            Physics.SyncTransforms();
+            return !Physics.OverlapBox(position + rotation * (Vector3.up * .41f),
+                new Vector3(1.05f, .60f, 2.2f), rotation, ~GroundLayers,
+                QueryTriggerInteraction.Ignore).Any(c => c.attachedRigidbody != Body);
+        }
+
         public bool RecoverToGround()
         {
             var position = Body.position;
@@ -235,7 +243,7 @@ namespace Commute.Gameplay
             if (forward.sqrMagnitude < .1f) forward = Vector3.forward;
             var rotation = Quaternion.LookRotation(forward.normalized);
             int surfaces = GroundLayers;
-            foreach (float radius in new[] { 0, 3, 6, 10, 16 })
+            foreach (float radius in new[] { 0, 3, 6, 10, 16, 24, 32, 48 })
             for (int i = 0; i < (radius == 0 ? 1 : 12); i++)
             {
                 var offset = Quaternion.Euler(0, i * 30, 0) * Vector3.forward * radius;
@@ -243,9 +251,7 @@ namespace Commute.Gameplay
                 if (!Physics.Raycast(ray, Vector3.down, out var ground, 8, surfaces) || ground.normal.y < .85f)
                     continue;
                 var candidate = ground.point + Vector3.up * .53f;
-                if (Physics.OverlapBox(candidate + Vector3.up * .41f, new Vector3(1.05f, .60f, 2.2f),
-                    rotation, ~surfaces, QueryTriggerInteraction.Ignore).Any(c => c.attachedRigidbody != Body))
-                    continue;
+                if (!PlacementClear(candidate, rotation)) continue;
                 if (!HasWheelSupport(candidate, rotation, ground.point.y, surfaces)) continue;
                 Body.position = candidate;
                 Body.rotation = rotation;
