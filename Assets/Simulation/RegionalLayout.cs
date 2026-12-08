@@ -235,6 +235,17 @@ namespace Commute.Simulation
                 Local("EastValley", "Foothills", "Pasture");
                 MakeShared(city.Streets[city.Streets.Count - 1]);
 
+                string southAccess = Midpoint("SouthValley", "EastValley");
+                At("SouthWestGate", 535, 593, Control.Priority);
+                At("SouthWest", 540, 635, Control.Stop);
+                At("SouthPark", 565, 674);
+                At("SouthEast", 610, 656, Control.Stop);
+                At("SouthShops", 619, 623);
+                Collector("SouthValley", "SouthWestGate", "SouthWest", "SouthPark", "SouthEast",
+                    "SouthShops", southAccess);
+                AddNeighborhood("SouthWest", "SouthPark", "South", -19, 6);
+                AddNeighborhood("SouthEast", "SouthShops", "South Shops", 21, 4);
+
                 DowntownBlock("BenchCenterNorth", "BenchEastNorth", "Work", "BenchEastShops");
                 DowntownBlock("Work", "BenchEastShops", "BenchCenter", "BenchEast");
                 DowntownBlock("BenchWestShops", "Work", "BenchWest", "BenchCenter");
@@ -702,12 +713,13 @@ namespace Commute.Simulation
                 city.Trips = new RegionalTrips
                 {
                     Residential = Stops("MesaGate", "MesaShelf", "MesaBend", "West West block",
-                        "Creekside", "Creekside West block", "CreeksideShops", "Midtown", "SouthShelf"),
+                        "Creekside", "Creekside West block", "CreeksideShops", "Midtown",
+                        "SouthWest", "SouthPark", "SouthEast", "South West block"),
                     Employment = Stops("Work", "BenchWestShops", "BenchEastShops", "BenchNorth",
                         "BenchEastNorth", "MidtownNorth", "MidtownEast"),
                     Freight = Stops("FreightWest", "FreightEast", "Freight East block",
                         "Logistics", "LogisticsEast", "LogisticsSouth"),
-                    Shops = Stops("CreeksideShops", "BenchWestShops", "BenchEastShops", "SouthValley"),
+                    Shops = Stops("CreeksideShops", "BenchWestShops", "BenchEastShops", "SouthShops"),
                     Gateways = gateways.ToArray(), StackTransfer = stackTransfer,
                     Movements = movements.ToArray(), DiamondSignals = diamondSignals
                 };

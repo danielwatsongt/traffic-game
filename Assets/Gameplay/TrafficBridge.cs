@@ -262,6 +262,12 @@ namespace Commute.Gameplay
                     views.Add(car.Id, view);
                     Record("Activated", car, position);
                 }
+                if (traffic.Network.Trips != null && view.Body.isKinematic)
+                {
+                    float colliderRange = view.Body.detectCollisions ? 180 : 160;
+                    bool collisions = !observeOnly && distance < colliderRange;
+                    if (view.Body.detectCollisions != collisions) view.Body.detectCollisions = collisions;
+                }
                 seen.Add(car.Id);
                 view.PreviousTarget = view.Target;
                 view.Target = position;

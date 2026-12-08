@@ -114,6 +114,38 @@ namespace Commute.Tests
         }
 
         [Test]
+        public void SharedStreetQueuesUseTheLeadDriversForPriority()
+        {
+            var city = City.FreewayRevolution();
+            var graph = city.Bake();
+            int road = city.Streets.FindIndex(street => street.Shared && street.Pavement.Length > 20);
+            var first = graph.Lanes.First(lane => lane.Road == road);
+            var opposing = graph.Lanes[graph.ChicaneOpposingLane[first.Id]];
+            var traffic = new Traffic(graph, 197, 0);
+
+            Driver Approach(Lane lane, int id, float distance) => new Driver
+            {
+                Id = id, Lane = lane.Id, Destination = lane.To,
+                Along = lane.ChicaneCenter - Lane.ChicaneClearance - distance,
+                Desired = 1, Headway = 1.2f, Route = Array.Empty<int>()
+            };
+
+            traffic.Drivers.Add(Approach(first, 3, 0));
+            traffic.Drivers.Add(Approach(first, 1, 8));
+            traffic.Drivers.Add(Approach(opposing, 4, 0));
+            traffic.Drivers.Add(Approach(opposing, 2, 8));
+            for (int i = 0; i < 2600 && traffic.CompletedJourneys < 4; i++)
+            {
+                traffic.Step(Array.Empty<Obstacle>());
+                bool Inside(Driver car, Lane lane) => car.Lane == lane.Id &&
+                    Math.Abs(car.Along - lane.ChicaneCenter) < 22;
+                Assert.That(traffic.Drivers.Any(car => Inside(car, first)) &&
+                    traffic.Drivers.Any(car => Inside(car, opposing)), Is.False);
+            }
+            Assert.That(traffic.CompletedJourneys, Is.EqualTo(4));
+        }
+
+        [Test]
         public void CityHasDistinctRoutesAndValidConnections()
         {
             var graph = City.FirstCommute().Bake();

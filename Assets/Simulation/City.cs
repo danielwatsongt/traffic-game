@@ -179,8 +179,14 @@ namespace Commute.Simulation
                 {
                     Vector3 p = road.Pavement[i];
                     Vector3 right = Right(road.Pavement, i);
-                    float start = Fade(Vector3.Distance(p, firstPoint));
-                    float finish = Fade(Vector3.Distance(p, lastPoint));
+                    float start = Fade(Vector3.Distance(p, firstPoint) - ProfileSeam(road.From));
+                    float finish = Fade(Vector3.Distance(p, lastPoint) - ProfileSeam(road.To));
+                    if (Terrain != null && start + finish > 1)
+                    {
+                        float weight = start + finish;
+                        start /= weight;
+                        finish /= weight;
+                    }
                     float startPlane = junctions[road.From].Y + Vector3.Dot(grades[road.From], p - junctions[road.From]);
                     float finishPlane = junctions[road.To].Y + Vector3.Dot(grades[road.To], p - junctions[road.To]);
                     p.Y += (startPlane - p.Y) * start + (finishPlane - p.Y) * finish;
@@ -260,6 +266,10 @@ namespace Commute.Simulation
             float distance = Math.Max(.1f, horizontal.Length());
             return horizontal / distance * Math.Clamp(delta.Y / distance, -.085f, .085f);
         }
+
+        // The shoulder and the neighbouring travel lane can share pavement beyond
+        // the nominal merge mouth. Keep both strips on the junction plane there.
+        private float ProfileSeam(int node) => Terrain == null ? 0 : Controls[node] == Control.Merge ? 24 : 6;
 
         private static float Fade(float distance)
         {

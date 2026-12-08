@@ -277,9 +277,13 @@ namespace Commute.Simulation
                 else if (next < lane.Length - StopSetback(lane) - 1) car.WaitTicks = 0;
                 car.StoppedTicks = progress < .25f * Dt ? car.StoppedTicks + 1 : 0;
                 car.BlockingId = blocker;
+                if (car.StoppedTicks > 0 && gap >= 4 && lane.ChicaneCenter >= 0 &&
+                    Math.Abs(next - (lane.ChicaneCenter - Lane.ChicaneClearance)) < 1f)
+                    yieldingChicane |= ChicaneOccupied(car, lane);
                 car.StopReason = car.StoppedTicks == 0 ? "" : gap < 4 ?
                     (blocker < 0 ? "Physical obstacle" : "Following gap") :
-                    !cleared ? car.Next < 0 ? "Waiting for route" : AdmissionBlock(car, lane) : yieldingChicane ? "Yielding around parked cars" : "Starting";
+                    yieldingChicane ? "Yielding at shared pavement" :
+                    !cleared ? car.Next < 0 ? "Waiting for route" : AdmissionBlock(car, lane) : "Starting";
                 if (progress + .0001f < car.Speed * Dt) car.Speed = progress / Dt;
                 if (car.PreviousLane >= 0)
                     car.PreviousAlong += progress * Network.Lanes[car.PreviousLane].Length / lane.Length;
@@ -314,17 +318,35 @@ namespace Commute.Simulation
 
         private bool ChicaneOccupied(Driver car, Lane lane)
         {
+            if (Network.Trips != null && !ChicaneExitClear(lane)) return true;
+
             int opposing = Network.ChicaneOpposingLane[lane.Id];
             var other = Network.Lanes[opposing];
             float entry = other.ChicaneCenter - Lane.ChicaneClearance;
             float exit = other.ChicaneCenter + Lane.ChicaneClearance;
+            Driver approaching = null;
             foreach (var driver in occupancy[opposing])
             {
                 float position = Station(driver, opposing);
                 if (position > entry && position < exit) return true;
-                if (position <= entry && position >= entry - 9 && driver.Id < car.Id) return true;
+                if (position <= entry && position >= entry - 9) approaching = driver;
             }
-            return false;
+
+            // Only the head of each approach can claim the shared section.
+            // A lower-ID follower cannot yield on behalf of the vehicle ahead of it.
+            return approaching != null && approaching.Id < car.Id &&
+                (Network.Trips == null || ChicaneExitClear(other));
+        }
+
+        private bool ChicaneExitClear(Lane lane)
+        {
+            float exit = lane.ChicaneCenter + Lane.ChicaneClearance;
+            foreach (var driver in occupancy[lane.Id])
+            {
+                float position = Station(driver, lane.Id);
+                if (position >= exit && position < exit + CarLength + 3) return false;
+            }
+            return !obstructions[lane.Id].Any(item => item.End >= exit && item.Start < exit + CarLength + 3);
         }
 
         private static float Station(Driver car, int lane) =>
