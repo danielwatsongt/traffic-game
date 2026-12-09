@@ -1,4 +1,6 @@
+using Commute.Gameplay;
 using Commute.Presentation;
+using Commute.Simulation;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -76,6 +78,83 @@ namespace Commute.Tests
                 else PlayerPrefs.DeleteKey(key);
                 PlayerPrefs.Save();
             }
+        }
+
+        [Test]
+        public void FullCityCompositeShowsReportedTrafficAndKeepsTheLowerRouteUnderTheBridge()
+        {
+            var city = new City();
+            city.Home = city.Junction(-1200, 0, Control.Priority);
+            int bend = city.Junction(700, 0, Control.Priority);
+            city.Work = city.Junction(700, 1200, Control.Priority);
+            int south = city.Junction(0, -1200, Control.Priority, 12);
+            int north = city.Junction(0, 1200, Control.Priority, 12);
+            city.Road(city.Home, bend, 16, oneWay: true, roadClass: RoadClass.Arterial);
+            city.Road(bend, city.Work, 16, oneWay: true);
+            city.Road(south, north, 30, oneWay: true, freeway: true);
+            var graph = city.Bake();
+            var geometry = new NavigationMapGeometry(city);
+            Assert.That(geometry.Bridges, Is.Not.Empty);
+            foreach (var bridge in geometry.Bridges) Assert.That(bridge.Road, Is.EqualTo(2));
+            Assert.That(graph.Movement(0, 1), Is.Not.Null);
+            Assert.That(graph.AllowsMovement(0, 2), Is.False);
+
+            var map = new NavigationMap(city, graph);
+            try
+            {
+                var traffic = new Traffic(graph, 37, 0);
+                var gps = new Navigation(graph, new BridgePenalty());
+                var frame = new Color32[600 * 560];
+                var viewport = new RectInt(52, 19, 512, 512);
+                var start = graph.Lanes[0].At(360, out _);
+                for (int choice = 0; choice < 3; choice++)
+                {
+                    gps.Update(traffic, 0, graph.Lanes[0].Length - 360, choice);
+                    Assert.That(gps.ActiveRoute.Legs.Count, Is.EqualTo(2));
+                    map.Composite(frame, 600, 560, viewport, gps, true, CityGeometry.Unity(start),
+                        Vector3.right, CityGeometry.Unity(graph.Nodes[city.Work]));
+                    var route = At(-350, 0);
+                    Assert.That(route.g, Is.GreaterThan(route.r));
+                    Assert.That(route.g, Is.GreaterThan(230));
+                    Assert.That(At(-1060, 0).g, Is.LessThan(200), "The completed part of the lane is unhighlighted");
+                    var cross = At(0, 0);
+                    Assert.That(cross.r, Is.GreaterThan(225), "The upper road shows the reported slowdown");
+                    Assert.That(cross.g, Is.LessThan(120), "The lower route passes beneath the freeway");
+                }
+                Assert.That(frame[0].a, Is.Zero, "Composite remains within the top-left viewport");
+
+                gps.Update(traffic, -1, 0, 0);
+                map.Composite(frame, 600, 560, viewport, gps, true, Vector3.zero, Vector3.right,
+                    CityGeometry.Unity(graph.Nodes[city.Work]));
+                Assert.That(At(-350, 0).g, Is.LessThan(200), "An unreliable match clears the route");
+
+                Color32 At(float x, float z)
+                {
+                    float scale = 511 / (city.WorldHalfSize * 2 * 1.08f);
+                    int px = viewport.x + Mathf.RoundToInt(255.5f + x * scale);
+                    int py = 560 - viewport.yMax + Mathf.RoundToInt(255.5f + z * scale);
+                    return frame[py * 600 + px];
+                }
+            }
+            finally
+            {
+                map.Dispose();
+            }
+        }
+
+        [Test]
+        public void AutoZoomWidensWithSpeedAndHasAnUpperLimit()
+        {
+            Assert.That(NavigationMap.AutoSpan(18), Is.GreaterThan(NavigationMap.AutoSpan(0)));
+            Assert.That(NavigationMap.AutoSpan(37), Is.GreaterThan(NavigationMap.AutoSpan(18)));
+            Assert.That(NavigationMap.AutoSpan(90), Is.EqualTo(NavigationMap.AutoSpan(37)));
+        }
+
+        private sealed class BridgePenalty : ITrafficReportingProvider
+        {
+            public string Name => "Bridge slowdown";
+            public TrafficSample Report(TrafficSample sample) =>
+                sample.WithCosts((lane, observation) => observation.CostSeconds + (lane == 2 ? 120 : 0));
         }
 
         private static void AssertInside(Rect outer, Rect inner)

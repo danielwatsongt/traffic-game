@@ -413,6 +413,7 @@ namespace Commute.Presentation
         private void Update()
         {
             if (!ready) return;
+            navigationMap.UpdateSpeed(player.Speed, Time.unscaledDeltaTime);
             if (driveValidation != null || auditTicks > 0)
             {
                 if (auditTicks > 0 && !Application.isBatchMode)
@@ -474,8 +475,8 @@ namespace Commute.Presentation
             RenderTexture.active = previous;
             var pixels = frame.GetPixels32();
             var layout = new NavigationHudLayout(frame.width, frame.height, navigationHud.Size, capture.expanded);
-            navigationMap.Composite(pixels, frame.width, frame.height, layout.MapPixels(), gps, traffic,
-                routeChoice, player.Body.position, player.transform.forward, destination);
+            navigationMap.Composite(pixels, frame.width, frame.height, layout.MapPixels(), gps,
+                capture.expanded, player.Body.position, player.transform.forward, destination);
             frame.SetPixels32(pixels);
             File.WriteAllBytes(capture.path, frame.EncodeToPNG());
             Destroy(frame);
@@ -601,7 +602,8 @@ namespace Commute.Presentation
             var matrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(layout.UiScale, layout.UiScale, 1));
             navigationHud.Draw(layout, gps, testing, RouteLabels, routeChoice, SelectRoute);
-            navigationMap.Draw(layout.Map, gps, traffic, routeChoice, debug, player.Body.position, player.transform.forward, destination);
+            if (navigationMap.Draw(layout.Map, gps, mapLarge, player.Body.position, player.transform.forward, destination))
+                mapLarge = !mapLarge;
             DrawStatus(layout.Status);
             if (player.Tuning) Tuning(layout.Tuning);
             if (debug) DebugPanel(new Rect(layout.Diagnostics.x, layout.Diagnostics.y,
