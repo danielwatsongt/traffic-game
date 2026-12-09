@@ -258,6 +258,9 @@ namespace Commute.Simulation
                 At("SouthShops", 619, 623);
                 Collector("SouthValley", "SouthWestGate", "SouthWest", "SouthPark", "SouthEast",
                     "SouthShops", southAccess);
+                BendApproach("SouthValley", "MidtownEast", -25);
+                BendApproach("SouthValley", "BenchCenter", 32);
+                BendApproach("SouthValley", "SouthWestGate", -151);
                 AddNeighborhood("SouthWest", "SouthPark", "South", -19, 6);
                 AddNeighborhood("SouthEast", "SouthShops", "South Shops", 21, 4);
 
@@ -270,6 +273,31 @@ namespace Commute.Simulation
                 AddNeighborhood("FreightWest", "FreightEast", "Freight", 4, 28);
                 AddNeighborhood("Midtown", "MidtownNorth", "Midtown", -26, 1);
                 AddNeighborhood("BenchEastShops", "BenchEastNorth", "EastBench", 21, 1);
+            }
+
+            private void BendApproach(string junction, string neighbor, float bearing)
+            {
+                int node = junctions[junction], far = junctions[neighbor];
+                var road = city.Streets.Single(item => item.From == node && item.To == far ||
+                    item.To == node && item.From == far);
+                var points = road.Alignment;
+                bool atStart = road.From == node;
+                var origin = city.Nodes[node];
+                var first = points[atStart ? 1 : points.Length - 2] - origin;
+                float angle = bearing * MathF.PI / 180 - MathF.Atan2(first.X, first.Z);
+                // Rotate the near end of the alignment and ease back to the existing road.
+                const float transition = 220;
+                for (int i = 1; i < points.Length - 1; i++)
+                {
+                    int index = atStart ? i : points.Length - 1 - i;
+                    var offset = points[index] - origin;
+                    float taper = 1 - new Vector2(offset.X, offset.Z).Length() / transition;
+                    if (taper <= 0) break;
+                    float rotation = angle * taper * taper;
+                    float cosine = MathF.Cos(rotation), sine = MathF.Sin(rotation);
+                    points[index] = origin + new Vector3(offset.X * cosine + offset.Z * sine, offset.Y,
+                        offset.Z * cosine - offset.X * sine);
+                }
             }
 
             private readonly Dictionary<(int, int), string> blockMidpoints = new();

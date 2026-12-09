@@ -387,6 +387,19 @@ namespace Commute.Tests
         }
 
         [Test]
+        public void SouthValleyKeepsAllFiveApproachesInACompactJunction()
+        {
+            var city = City.FreewayRevolution(197);
+            var graph = city.Bake();
+            const int southValley = 25;
+            var outline = city.JunctionEdges[southValley];
+            Assert.That(graph.Controls[southValley], Is.EqualTo(Control.Signal));
+            Assert.That(graph.Incoming[southValley].Select(id => graph.Lanes[id].From).Distinct().Count(), Is.EqualTo(5));
+            Assert.That(outline.Max(point => point.X) - outline.Min(point => point.X), Is.LessThan(60));
+            Assert.That(outline.Max(point => point.Z) - outline.Min(point => point.Z), Is.LessThan(60));
+        }
+
+        [Test]
         public void StraightTrafficKeepsItsLaneAcrossSignalBeforePreparingForNextTurn()
         {
             var graph = City.FreewayRevolution(197).Bake();
