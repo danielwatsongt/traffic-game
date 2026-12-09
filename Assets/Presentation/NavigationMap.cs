@@ -30,6 +30,8 @@ namespace Commute.Presentation
 
         public void Dispose() => Object.Destroy(texture);
 
+        public void InvalidateRoute() => incoming = -2;
+
         public void Draw(Rect map, Navigation navigation, Traffic traffic, int selected, bool debug,
             Vector3 position, Vector3 forward, Vector3 destination)
         {
@@ -69,6 +71,7 @@ namespace Commute.Presentation
             var activePlan = navigation.Plans[selected];
             int sample = traffic.Tick / 40;
             if (active != route || activePlan?.Legs[0].DepartureLane != plan?.Legs[0].DepartureLane ||
+                (activePlan?.FirstConnectorRemaining >= 0) != (plan?.FirstConnectorRemaining >= 0) ||
                 incoming != navigation.MatchedLane || diagnostics != debug ||
                 (debug ? sampled != sample : reported != navigation.ReportedTraffic))
             {
@@ -148,7 +151,14 @@ namespace Commute.Presentation
                 {
                     var leg = plan.Legs[i];
                     int previous = i == 0 ? -1 : plan.Legs[i - 1].DepartureLane;
-                    if (previous >= 0) Path(graph.Movement(previous, leg.EntryLane).Points, 4, color);
+                    if (previous >= 0)
+                    {
+                        var connector = graph.Movement(previous, leg.EntryLane);
+                        float start = i == 1 && plan.FirstConnectorRemaining >= 0
+                            ? connector.Length - plan.FirstConnectorRemaining : 0;
+                        LanePath(connector, start, connector.Length, color);
+                    }
+                    if (i == 0 && plan.FirstConnectorRemaining >= 0) continue;
                     int lane = leg.EntryLane;
                     float along = i == 0 ? plan.StartAlong : 0;
                     foreach (var change in leg.LaneChanges)

@@ -15,11 +15,14 @@ namespace Commute.Simulation
         private readonly HashSet<int> nearby = new();
         private readonly PlayerRoute[] plans = new PlayerRoute[3];
         private int lastSearchTick = -RecoveryRetryTicks;
+        private int lastSearchLane = -1;
         private int lastCandidateTick = -SampleIntervalTicks;
         private int connectorTarget = -1;
         private float connectorRemaining = -1;
         private int currentLane = -1;
         private float currentAlong;
+        private PlayerRoute suspendedRoute;
+        private bool arrived;
 
         public TrafficSample ActualTraffic { get; private set; }
         public TrafficSample ReportedTraffic { get; private set; }
@@ -33,7 +36,12 @@ namespace Commute.Simulation
         public float ActualEta { get; private set; }
         public bool HasEta { get; private set; }
         public int MatchedLane { get; private set; } = -1;
+        // Remaining distance on the matched lane, for the pose update API.
         public float Remaining { get; private set; }
+        public NavigationStatus Status { get; private set; }
+        public float? RemainingTripMeters { get; private set; }
+        public RouteManeuver? UpcomingManeuver { get; private set; }
+        public RouteManeuver? FollowingManeuver { get; private set; }
 
         public Navigation(RoadNetwork network, ITrafficReportingProvider reporting = null)
         {
@@ -70,63 +78,91 @@ namespace Commute.Simulation
             connectorRemaining = -1;
             if (MatchedLane >= 0 && Remaining < 24)
             {
-                foreach (int target in graph.LegalMovements[MatchedLane])
+                CheckConnectors(MatchedLane);
+                foreach (int adjacent in graph.LaneChanges[MatchedLane]) CheckConnectors(adjacent);
+            }
+            if (connectorTarget < 0 && (best < 0 || MatchedLane < 0 &&
+                Math.Min(remaining, graph.Lanes[best].Length - remaining) < 4))
+            {
+                foreach (int source in nearby)
+                    if (source != MatchedLane) CheckConnectors(source);
+            }
+            MatchedLane = best;
+            Remaining = connectorTarget >= 0 ? 0 : remaining;
+
+            void CheckConnectors(int source)
+            {
+                var lane = graph.Lanes[source];
+                float reach = lane.Width / 2 + 1.2f;
+                float toMouth = Vector3.Distance(position, lane.Points[^1]);
+                foreach (int target in graph.LegalMovements[source])
                 {
-                    var connector = graph.Movement(MatchedLane, target);
+                    var connector = graph.Movement(source, target);
+                    if (toMouth > connector.Length + reach + 2.4f) continue;
                     float along = connector.Project(position, out var point);
                     if (along <= .1f || along >= connector.Length - .1f || Math.Abs(point.Y - position.Y) > 2.4f)
                         continue;
                     connector.At(along, out var heading);
                     float alignment = Vector3.Dot(heading, bearing);
-                    float lateral = Vector3.Distance(position, point);
-                    float value = lateral + (1 - alignment) * 8;
-                    if (alignment < .5f || lateral > 6 || value >= score) continue;
+                    var offset = position - point;
+                    float value = offset.Length() + (1 - alignment) * 8;
+                    if (alignment < .5f || offset.X * offset.X + offset.Z * offset.Z > reach * reach ||
+                        value > score || value == score && (connectorTarget < 0 || source > best ||
+                            source == best && target >= connectorTarget)) continue;
+                    best = source;
                     connectorTarget = target;
                     connectorRemaining = connector.Length - along;
                     score = value;
                 }
-                if (connectorTarget >= 0)
-                {
-                    Remaining = 0;
-                    return;
-                }
             }
-            MatchedLane = best;
-            Remaining = remaining;
         }
 
         // Use when the car is explicitly repositioned. Keep the driver's preference and the current samples.
         public void InvalidateMatch()
         {
+            suspendedRoute = ActiveRoute ?? suspendedRoute;
             MatchedLane = currentLane = connectorTarget = -1;
             connectorRemaining = -1;
             Remaining = 0;
             lastSearchTick = -RecoveryRetryTicks;
-            for (int i = 0; i < plans.Length; i++) SetPlan(i, null);
-            PublishEta();
+            ClearPlans();
+            Publish();
+        }
+
+        public void MarkArrived()
+        {
+            arrived = true;
+            suspendedRoute = null;
+            ClearPlans();
+            Publish();
         }
 
         public string Guidance(int choice)
         {
-            if (MatchedLane < 0) return "Find a nearby road";
-            var path = plans[Math.Clamp(choice, 0, plans.Length - 1)];
-            if (path == null) return "Finding a route";
-            if (path.Legs.Count == 1) return "Work ahead - slow into arrival area";
-            var lane = graph.Lanes[path.Legs[0].DepartureLane];
-            var next = graph.Lanes[path.Legs[1].EntryLane];
-            lane.At(lane.Length, out var entry);
-            next.At(0, out var exit);
-            float side = entry.Z * exit.X - entry.X * exit.Z;
-            float straight = Vector3.Dot(entry, exit);
-            string turn = straight > .82f ? "Continue straight" : straight < -.8f ? "Turn around safely" :
-                side > 0 ? "Turn right" : "Turn left";
-            bool ramp = next.Class == RoadClass.Ramp && graph.Controls[next.To] == Control.Merge ||
-                next.Class == RoadClass.Unclassified && !next.Freeway && next.Speed >= 20 && graph.Controls[next.To] == Control.Merge;
-            if (ramp || !lane.Freeway && next.Freeway) turn += graph.Trips == null ? " onto I-5" : " onto the freeway";
-            else if (lane.Freeway && !next.Freeway) turn += " to take the exit";
-            else if (next.Freeway) turn += graph.Trips == null ? " on I-5" : " on the freeway";
-            else if (next.Speed >= 17) turn += " onto the arterial";
-            return turn + (Remaining >= 1000 ? $" in {Remaining / 1000f:F1} km" : $" in {Math.Max(0, Math.Round(Remaining / 10) * 10):F0} m");
+            if (arrived) return "Arrived at work";
+            if (currentLane < 0) return "Find a nearby road";
+            int index = Math.Clamp(choice, 0, plans.Length - 1);
+            var maneuver = index == (int)Preference ? UpcomingManeuver :
+                plans[index] is { } path ? RouteGuidance.Describe(path).upcoming : null;
+            if (!maneuver.HasValue) return "Finding a route";
+            var next = maneuver.Value;
+            if (next.Kind == ManeuverKind.Arrival) return "Work ahead - slow into arrival area";
+            string side = next.Arrow is ManeuverArrow.Left or ManeuverArrow.SlightLeft ? "left" : "right";
+            string instruction = next.Kind switch
+            {
+                ManeuverKind.LaneChange => $"Move one lane {side}",
+                ManeuverKind.Turn => $"Turn {side} onto {next.RoadName}",
+                ManeuverKind.UTurn => "Make a U-turn",
+                ManeuverKind.EnterRamp => $"Enter {next.RoadName}",
+                ManeuverKind.Exit => $"Take {next.RoadName}",
+                ManeuverKind.Merge => $"Merge onto {next.RoadName}",
+                ManeuverKind.Fork => next.Arrow == ManeuverArrow.Straight ? $"Stay on {next.RoadName}" :
+                    $"Keep {side} for {next.RoadName}",
+                _ => $"Continue onto {next.RoadName}"
+            };
+            if (next.InProgress) return instruction + " now";
+            float meters = next.DistanceMeters;
+            return instruction + (meters >= 1000 ? $" in {meters / 1000f:F1} km" : $" in {Math.Round(meters):F0} m");
         }
 
         public float Cost(int lane) => routing.LaneSeconds(ReportedTraffic, lane, graph.Lanes[lane].Length, true);
@@ -134,7 +170,7 @@ namespace Commute.Simulation
         public float EstimateRouteSeconds(TrafficSample sample, PlayerRoute route) => routing.Estimate(sample, route);
 
         // Explicit query for future offers. The caller controls cadence and offer policy.
-        public PlayerRoute FindFastestRoute() => currentLane < 0 ? null : Search(null);
+        public PlayerRoute FindFastestRoute() => currentLane < 0 || arrived ? null : Search(null);
 
         // Recheck the proposed path at the latest updated pose and publish its ETA from the latest samples.
         public bool TryActivateAlternative(PlayerRoute proposed)
@@ -142,7 +178,7 @@ namespace Commute.Simulation
             var aligned = RevalidateRoute(proposed);
             if (aligned == null) return false;
             SetPlan((int)Preference, aligned);
-            PublishEta();
+            Publish();
             return true;
         }
 
@@ -161,34 +197,51 @@ namespace Commute.Simulation
             int selected = Math.Clamp(choice, 0, plans.Length - 1);
             bool switched = selected != (int)Preference;
             Preference = (RoutePreference)selected;
+            int previousLane = currentLane;
             currentLane = lane;
             currentAlong = lane < 0 ? 0 : Math.Clamp(graph.Lanes[lane].Length - remaining, 0, graph.Lanes[lane].Length);
-            if (lane != MatchedLane)
+            if (lane != MatchedLane || remaining > 0)
             {
                 connectorTarget = -1;
                 connectorRemaining = -1;
             }
+            MatchedLane = lane;
+            Remaining = lane < 0 ? 0 : graph.Lanes[lane].Length - currentAlong;
 
+            if (switched) suspendedRoute = null;
+            if (arrived || lane < 0)
+            {
+                if (!switched && !arrived) suspendedRoute = ActiveRoute ?? suspendedRoute;
+                ClearPlans();
+                Publish();
+                return;
+            }
+
+            bool hadRoute = ActiveRoute != null;
             for (int i = 0; i < plans.Length; i++)
                 SetPlan(i, RevalidateRoute(plans[i]));
-
-            if (lane >= 0)
+            if (suspendedRoute != null)
             {
-                bool searched = switched || ActiveRoute == null && traffic.Tick - lastSearchTick >= RecoveryRetryTicks;
-                if (searched)
-                {
-                    lastSearchTick = traffic.Tick;
-                    SetPlan(selected, Search(Preference));
-                }
-
-                if (searched || traffic.Tick - lastCandidateTick >= SampleIntervalTicks)
-                {
-                    lastCandidateTick = traffic.Tick;
-                    for (int i = 0; i < plans.Length; i++)
-                        if (i != selected) SetPlan(i, Search((RoutePreference)i));
-                }
+                SetPlan(selected, ResumeRoute(suspendedRoute));
+                suspendedRoute = null;
             }
-            PublishEta();
+
+            bool searched = switched || ActiveRoute == null && (hadRoute || previousLane < 0 ||
+                lane != lastSearchLane || traffic.Tick - lastSearchTick >= RecoveryRetryTicks);
+            if (searched)
+            {
+                lastSearchTick = traffic.Tick;
+                lastSearchLane = lane;
+                SetPlan(selected, Search(Preference));
+            }
+
+            if (searched || previousLane < 0 || traffic.Tick - lastCandidateTick >= SampleIntervalTicks)
+            {
+                lastCandidateTick = traffic.Tick;
+                for (int i = 0; i < plans.Length; i++)
+                    if (i != selected) SetPlan(i, Search((RoutePreference)i));
+            }
+            Publish();
         }
 
         private PlayerRoute Search(RoutePreference? preference) =>
@@ -197,7 +250,7 @@ namespace Commute.Simulation
         // Rebase a candidate to the latest updated pose without selecting it.
         public PlayerRoute RevalidateRoute(PlayerRoute route)
         {
-            if (route == null || route.Network != graph || currentLane < 0) return null;
+            if (route == null || route.Network != graph || currentLane < 0 || arrived) return null;
             var first = route.Legs[0];
             int next = route.Legs.Count > 1 ? route.Legs[1].EntryLane : -1;
             if (connectorTarget >= 0)
@@ -214,12 +267,31 @@ namespace Commute.Simulation
                 var onNext = AlignLeg(second);
                 return onNext == null ? null : Rebase(route, 1, onNext);
             }
-            if (route.FirstConnectorRemaining >= 0) return null;
             var leg = AlignLeg(first);
             if (leg == null) return null;
             if (leg == first)
-                return route.StartAlong == currentAlong ? route : new PlayerRoute(graph, route.Legs, currentAlong, -1);
+                return route.FirstConnectorRemaining < 0 && route.StartAlong == currentAlong ? route :
+                    new PlayerRoute(graph, route.Legs, currentAlong, -1);
             return Rebase(route, 0, leg);
+        }
+
+        private PlayerRoute ResumeRoute(PlayerRoute route)
+        {
+            var aligned = RevalidateRoute(route);
+            if (aligned != null) return aligned;
+            for (int i = 1; i < route.Legs.Count; i++)
+            {
+                var leg = route.Legs[i];
+                if (connectorTarget < 0)
+                {
+                    var onLane = AlignLeg(leg);
+                    if (onLane != null) return Rebase(route, i, onLane);
+                }
+                else if (currentLane == leg.DepartureLane && i + 1 < route.Legs.Count &&
+                    connectorTarget == route.Legs[i + 1].EntryLane)
+                    return Rebase(route, i, new PlayerRouteLeg(currentLane, currentLane, PlayerRouteLeg.NoChanges));
+            }
+            return null;
         }
 
         private PlayerRouteLeg AlignLeg(PlayerRouteLeg leg)
@@ -254,11 +326,26 @@ namespace Commute.Simulation
                 Routes[index] = route.Legs.Skip(1).Select(leg => leg.EntryLane).ToArray();
         }
 
-        private void PublishEta()
+        private void ClearPlans()
         {
-            HasEta = ActiveRoute != null && ReportedTraffic != null;
-            Eta = HasEta ? EstimateRouteSeconds(ReportedTraffic, ActiveRoute) : 0;
-            ActualEta = HasEta ? EstimateRouteSeconds(ActualTraffic, ActiveRoute) : 0;
+            for (int i = 0; i < plans.Length; i++) SetPlan(i, null);
+        }
+
+        private void Publish()
+        {
+            var route = ActiveRoute;
+            Status = arrived ? NavigationStatus.Arrived : currentLane < 0 ? NavigationStatus.NoRoadMatch :
+                route == null ? NavigationStatus.FindingRoute : NavigationStatus.EnRoute;
+            HasEta = route != null && ReportedTraffic != null;
+            Eta = HasEta ? EstimateRouteSeconds(ReportedTraffic, route) : 0;
+            ActualEta = HasEta ? EstimateRouteSeconds(ActualTraffic, route) : 0;
+            if (route != null)
+                (RemainingTripMeters, UpcomingManeuver, FollowingManeuver) = RouteGuidance.Describe(route);
+            else
+            {
+                RemainingTripMeters = arrived ? 0 : null;
+                UpcomingManeuver = FollowingManeuver = null;
+            }
         }
     }
 }

@@ -25,19 +25,30 @@ namespace Commute.Tests
             var type = typeof(CommuteGame);
             var graph = (RoadNetwork)type.GetField("graph", members).GetValue(game);
             var traffic = (Traffic)type.GetField("traffic", members).GetValue(game);
+            var gps = (Navigation)type.GetField("gps", members).GetValue(game);
             var nodes = (int[])type.GetField("debugJunctions", members).GetValue(game);
             var cursor = type.GetField("junctionCursor", members);
             var blocked = type.GetField("junctionJumpBlocked", members);
             var jump = type.GetMethod("JumpToJunction", members);
             var hold = type.GetMethod("ToggleDiagnosticsHold", members);
-            int start = (int)type.GetMethod("NearestDebugJunction", members).Invoke(game, null);
             Assert.That(nodes.Length, Is.EqualTo(graph.JunctionCount));
             Assert.That(nodes.Length, Is.GreaterThan(0));
+            Assert.That(gps.Status, Is.EqualTo(NavigationStatus.EnRoute));
+            type.GetMethod("SelectRoute", members).Invoke(game, new object[] { 2 });
             int tick = traffic.Tick;
             int population = traffic.Active;
-            hold.Invoke(game, null);
+            var repro = type.GetMethod("ReproduceStartup", members);
+            var reproArgs = new[] { "-commute-repro-at", "0", "-commute-teleport", "0,500,0,90", "-commute-repro-hold" };
+            Assert.That(repro.Invoke(game, new object[] { reproArgs }), Is.EqualTo(true));
             try
             {
+                Assert.That(Time.timeScale, Is.Zero);
+                Assert.That(gps.Status, Is.EqualTo(NavigationStatus.NoRoadMatch));
+                Assert.That(gps.ActiveRoute, Is.Null);
+                Assert.That(gps.RemainingTripMeters, Is.Null);
+                Assert.That(gps.UpcomingManeuver, Is.Null);
+                int start = (int)type.GetMethod("NearestDebugJunction", members).Invoke(game, null);
+                int routed = 0;
                 for (int offset = 1; offset <= nodes.Length; offset++)
                 {
                     jump.Invoke(game, new object[] { 1 });
@@ -47,7 +58,25 @@ namespace Commute.Tests
                     Assert.That(Vector3.Distance(player.Body.position, CityGeometry.Unity(graph.Nodes[nodes[expected]])),
                         Is.LessThan(255), $"Junction {nodes[expected]}");
                     Assert.That(player.Speed, Is.Zero);
+                    Assert.That(gps.Preference, Is.EqualTo(RoutePreference.Backroads));
+                    Assert.That(gps.MatchedLane, Is.GreaterThanOrEqualTo(0));
+                    if (gps.ActiveRoute is { } route)
+                    {
+                        routed++;
+                        Assert.That(gps.Status, Is.EqualTo(NavigationStatus.EnRoute));
+                        Assert.That(route.Legs[0].EntryLane, Is.EqualTo(gps.MatchedLane));
+                        Assert.That(gps.UpcomingManeuver, Is.Not.Null);
+                    }
+                    else
+                    {
+                        Assert.That(gps.Status, Is.EqualTo(NavigationStatus.FindingRoute));
+                        Assert.That(gps.HasEta, Is.False);
+                        Assert.That(gps.UpcomingManeuver, Is.Null);
+                        Assert.That(gps.FollowingManeuver, Is.Null);
+                        Assert.That(gps.RemainingTripMeters, Is.Null);
+                    }
                 }
+                Assert.That(routed, Is.GreaterThan(0));
                 jump.Invoke(game, new object[] { -1 });
                 Assert.That(cursor.GetValue(game), Is.EqualTo((start + nodes.Length - 1) % nodes.Length));
                 Assert.That(traffic.Tick, Is.EqualTo(tick));
@@ -252,6 +281,7 @@ namespace Commute.Tests
             var recovery = typeof(CommuteGame).GetMethod("Recover", members);
             var run = (CommuteRun)typeof(CommuteGame).GetField("run", members).GetValue(game);
             var graph = (RoadNetwork)typeof(CommuteGame).GetField("graph", members).GetValue(game);
+            var gps = (Navigation)typeof(CommuteGame).GetField("gps", members).GetValue(game);
             var geometry = typeof(CommuteGame).GetField("world", members).GetValue(game);
             var city = (City)typeof(CityGeometry).GetField("city", members).GetValue(geometry);
             var car = Object.FindAnyObjectByType<PlayerCar>();
@@ -315,6 +345,9 @@ namespace Commute.Tests
                 float elapsed = run.Elapsed;
                 Assert.That(recovery.Invoke(game, null), Is.EqualTo(true), label);
                 Assert.That(run.Elapsed, Is.EqualTo(elapsed + 15), label);
+                Assert.That(gps.MatchedLane, Is.GreaterThanOrEqualTo(0), label);
+                Assert.That(gps.ActiveRoute.Legs[0].EntryLane, Is.EqualTo(gps.MatchedLane), label);
+                Assert.That(gps.RemainingTripMeters, Is.GreaterThan(0), label);
                 Vector3 placed = car.Body.position;
                 Assert.That(Mathf.Abs(placed.y - before.y), Is.LessThan(3.5f), label);
                 Assert.That(Vector3.Distance(before, placed), Is.LessThan(35), label);
@@ -491,9 +524,17 @@ namespace Commute.Tests
             var world = typeof(CommuteGame).GetField("world", fields);
             var initialGraph = graph.GetValue(game);
             var initialWorld = world.GetValue(game);
+            var navigation = typeof(CommuteGame).GetField("gps", fields);
+            typeof(CommuteGame).GetMethod("SelectRoute", fields).Invoke(game, new object[] { 1 });
             for (int i = 0; i < 3; i++)
             {
+                var oldGps = (Navigation)navigation.GetValue(game);
                 typeof(CommuteGame).GetMethod("Restart", fields).Invoke(game, new object[] { false, 300 });
+                var gps = (Navigation)navigation.GetValue(game);
+                Assert.That(gps, Is.Not.SameAs(oldGps));
+                Assert.That(gps.Preference, Is.EqualTo(RoutePreference.Freeway));
+                Assert.That(gps.Status, Is.EqualTo(NavigationStatus.EnRoute));
+                Assert.That(gps.UpcomingManeuver, Is.Not.Null);
                 yield return null;
                 Assert.That(graph.GetValue(game), Is.SameAs(initialGraph));
                 Assert.That(world.GetValue(game), Is.SameAs(initialWorld));
@@ -503,6 +544,25 @@ namespace Commute.Tests
             Assert.That(restarted, Is.Not.Null);
             Assert.That(restarted.Scripted, Is.False);
             Assert.That(Vector3.Distance(initial, restarted.Body.position), Is.LessThan(2));
+
+            var finalGps = (Navigation)navigation.GetValue(game);
+            var run = (CommuteRun)typeof(CommuteGame).GetField("run", fields).GetValue(game);
+            var work = (Vector3)typeof(CommuteGame).GetField("destination",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).GetValue(null);
+            var step = typeof(CommuteGame).GetField("step", fields);
+            var simulate = typeof(CommuteGame).GetMethod("StepSimulation", fields);
+            restarted.Teleport(work + Vector3.up, Quaternion.identity);
+            restarted.Body.linearVelocity = Vector3.forward * 10;
+            step.SetValue(game, true);
+            simulate.Invoke(game, new object[] { 0f });
+            Assert.That(run.Arrival, Is.LessThan(0));
+            restarted.Body.linearVelocity = Vector3.zero;
+            step.SetValue(game, true);
+            simulate.Invoke(game, new object[] { 0f });
+            Assert.That(run.Arrival, Is.GreaterThanOrEqualTo(0));
+            Assert.That(finalGps.Status, Is.EqualTo(NavigationStatus.Arrived));
+            Assert.That(finalGps.ActiveRoute, Is.Null);
+            Assert.That(finalGps.RemainingTripMeters, Is.Zero);
         }
     }
 }

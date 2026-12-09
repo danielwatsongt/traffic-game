@@ -14,6 +14,7 @@ namespace Commute.Simulation
             public float Width, Speed, Bend;
             public bool Freeway, OneWay, Distributor;
             public RoadClass Class;
+            public string Name;
             public int PocketAt = -1;
             public Vector3[] Center, Pavement;
             public Vector3[] Alignment;
@@ -64,11 +65,11 @@ namespace Commute.Simulation
         }
 
         public void Road(int from, int to, float speed, int lanes = 1, float bend = 0,
-            bool freeway = false, bool oneWay = false, RoadClass roadClass = RoadClass.Unclassified)
+            bool freeway = false, bool oneWay = false, RoadClass roadClass = RoadClass.Unclassified, string name = null)
         {
             Streets.Add(new Street { From = from, To = to, Lanes = lanes,
                 Speed = speed, Width = freeway ? 3.7f : 3.5f, Bend = bend,
-                Freeway = freeway, OneWay = oneWay, Class = roadClass });
+                Freeway = freeway, OneWay = oneWay, Class = roadClass, Name = name });
         }
 
         public static float Ground(float x, float z) =>
@@ -254,7 +255,7 @@ namespace Commute.Simulation
                             points, road.Width, road.Speed, road.Freeway, road.Class,
                             (road.HasParkingChicane || road.Shared) ? (direction == 1 ? center.Length / 2 :
                                 center.Length - 1 - center.Length / 2) : -1, road.PocketAt == to && lane == 0, road.Distributor,
-                            Terrain != null && (road.Freeway && lane >= 2 || road.Distributor && lane >= 1)));
+                            Terrain != null && (road.Freeway && lane >= 2 || road.Distributor && lane >= 1), road.Name));
                     }
                 }
             }
@@ -410,13 +411,13 @@ namespace Commute.Simulation
                 city.Junction(1870, 310, Control.Merge, 10)
             };
             for (int i = 1; i < highway.Length; i++)
-                city.Road(highway[i - 1], highway[i], 32, 3, MathF.Sin(i * .7f) * 140, true);
-            city.Road(nodes[0, 3], highway[0], 21, bend: 50);
-            city.Road(nodes[1, 3], highway[1], 21, bend: -310);
-            city.Road(nodes[4, 4], highway[3], 21, bend: -155);
-            city.Road(nodes[5, 3], highway[4], 21, bend: -60);
+                city.Road(highway[i - 1], highway[i], 32, 3, MathF.Sin(i * .7f) * 140, true, name: "I-5");
+            city.Road(nodes[0, 3], highway[0], 21, bend: 50, name: "I-5 west ramp");
+            city.Road(nodes[1, 3], highway[1], 21, bend: -310, name: "I-5 northwest ramp");
+            city.Road(nodes[4, 4], highway[3], 21, bend: -155, name: "I-5 north ramp");
+            city.Road(nodes[5, 3], highway[4], 21, bend: -60, name: "I-5 northeast ramp");
             int eastExit = city.Junction(1940, -190, Control.Yield);
-            city.Road(eastExit, highway[5], 21, bend: 38);
+            city.Road(eastExit, highway[5], 21, bend: 38, name: "I-5 east ramp");
             city.Road(nodes[6, 2], eastExit, 14, bend: 10);
             var civic = city.Nodes[nodes[3, 2]];
             int northCourt = city.Junction(civic.X + 12, civic.Z + 95, Control.Stop);

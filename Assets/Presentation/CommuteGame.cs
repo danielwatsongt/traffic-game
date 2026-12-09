@@ -72,9 +72,11 @@ namespace Commute.Presentation
                 ? Mathf.Clamp(density, .25f, 1.5f) : 1;
         }
 
-        private static string Argument(string key, string fallback = null)
+        private static string Argument(string key, string fallback = null) =>
+            Argument(Environment.GetCommandLineArgs(), key, fallback);
+
+        private static string Argument(string[] args, string key, string fallback = null)
         {
-            var args = Environment.GetCommandLineArgs();
             int index = Array.IndexOf(args, key);
             return index >= 0 && index < args.Length - 1 ? args[index + 1] : fallback;
         }
@@ -210,6 +212,7 @@ namespace Commute.Presentation
                 auditStart = RealSeconds();
             }
             FinishCommuteSetup(validateDrive || audit);
+            if (!validateDrive && !audit && !reproduction) RefreshNavigation();
             if (validateDrive || audit)
             {
                 routeChoice = Mathf.Clamp(selected, 0, RouteLabels.Length - 1);
@@ -245,7 +248,7 @@ namespace Commute.Presentation
                 Debug.Log($"DRIVE stepping type={(manualDrive ? "manual" : "unity")} requested={requestedRate}x " +
                     $"physics={PhysicsTick:F3}s traffic={Traffic.Dt:F3}s");
             }
-            if (reproduction && !validateDrive && !audit && !ReproduceStartup()) yield break;
+            if (reproduction && !validateDrive && !audit && !ReproduceStartup(args)) yield break;
             ready = true;
             Debug.Log($"COMMUTE startup ready in {generation.ElapsedMilliseconds} ms");
             if (Environment.GetCommandLineArgs().Contains("-commute-smoke"))
@@ -324,6 +327,7 @@ namespace Commute.Presentation
             driveValidation?.Step(gps, value => mapLarge = value, Recover, dt);
             player.PhysicsStep();
             bridge.PhysicsStep();
+            if (paused && !step && tickTime < Traffic.Dt) RefreshNavigation(sampleTraffic: false);
             if (!paused) tickTime += dt * timeScale;
             while (step || tickTime >= Traffic.Dt)
             {
@@ -332,14 +336,16 @@ namespace Commute.Presentation
                 if (auditTicks > 0) AuditTraffic();
                 else if (debug) bridge.AuditTrajectories();
                 world.UpdateSignals(traffic);
-                gps.Match(CityGeometry.Numeric(player.Body.position), CityGeometry.Numeric(player.Body.rotation * Vector3.forward));
-                int lane = gps.MatchedLane;
-                gps.Update(traffic, lane, gps.Remaining, routeChoice);
+                RefreshNavigation();
                 var route = gps.Routes.Length == 0 ? Array.Empty<int>() : gps.Routes[routeChoice];
                 if (!testing)
                 {
                     director.Step(traffic, bridge.PlayerLane, route, deadline - run.Elapsed);
-                    run.Step(Traffic.Dt, (player.Body.position - destination).sqrMagnitude < 21 * 21, player.Speed);
+                    if (run.Arrival < 0)
+                    {
+                        run.Step(Traffic.Dt, (player.Body.position - destination).sqrMagnitude < 21 * 21, player.Speed);
+                        if (run.Arrival >= 0) gps.MarkArrived();
+                    }
                 }
             }
         }
@@ -523,6 +529,7 @@ namespace Commute.Presentation
             if (success)
             {
                 run.ApplyPenalty(recoveryPenalty);
+                RefreshNavigationAfterPlacement();
                 PositionCamera(true);
             }
             recentRecovery = success ? $"Recovered ? +{recoveryPenalty:0} s" : "Recovery unavailable - no clear road";
@@ -566,11 +573,12 @@ namespace Commute.Presentation
             tickTime = 0;
             timeScale = 1;
             paused = step = mapLarge = debug = false;
-            routeChoice = 0;
             recoveryNotice = 0;
             tuningStatus = "";
             BeginCommute();
             FinishCommuteSetup();
+            navigationMap.InvalidateRoute();
+            RefreshNavigation();
             Debug.Log($"COMMUTE same-world restart {timer.ElapsedMilliseconds} ms at demand {demand}");
             if (Environment.GetCommandLineArgs().Contains("-commute-smoke"))
                 StartCoroutine(StandaloneSmoke());
@@ -591,7 +599,8 @@ namespace Commute.Presentation
             GUILayout.Label(testing ? "HANDLING PROVING GROUND" : "BE THERE IN FIVE");
             GUILayout.Label(Mathf.RoundToInt(player.Speed * 3.6f) + " km/h   " + Clock(run.Elapsed) +
                 " elapsed   " + (run.Elapsed < deadline ? Clock(deadline - run.Elapsed) + " left" : "LATE"));
-            GUILayout.Label(RouteLabels[routeChoice] + "  " + (gps.HasEta ? Clock(gps.Eta) + " to work" : "ETA unavailable"));
+            GUILayout.Label(RouteLabels[routeChoice] + "  " + (gps.Status == NavigationStatus.Arrived ? "Arrived" :
+                gps.HasEta ? Clock(gps.Eta) + " to work" : "ETA unavailable"));
             GUILayout.Label(Time.unscaledTime < recoveryNotice ? recentRecovery : gps.Guidance(routeChoice));
             GUILayout.Label(diagnosticsHeld ? "F5 resume simulation" : "M map   C camera   Backspace recover   F4 debug");
             GUILayout.EndArea();
@@ -627,7 +636,21 @@ namespace Commute.Presentation
         {
             if (routeChoice == choice) return;
             routeChoice = choice;
-            gps.Update(traffic, gps.MatchedLane, gps.Remaining, routeChoice, sampleTraffic: false);
+            RefreshNavigation(sampleTraffic: false);
+        }
+
+        private void RefreshNavigation(bool sampleTraffic = true)
+        {
+            if (!testing)
+                gps.Match(CityGeometry.Numeric(player.Body.position), CityGeometry.Numeric(player.Body.rotation * Vector3.forward));
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, routeChoice, sampleTraffic);
+        }
+
+        private void RefreshNavigationAfterPlacement()
+        {
+            gps.InvalidateMatch();
+            navigationMap.InvalidateRoute();
+            RefreshNavigation(sampleTraffic: gps.ReportedTraffic == null);
         }
 
         private static string Clock(float seconds) =>

@@ -17,13 +17,12 @@ namespace Commute.Presentation
         private bool junctionJumpBlocked;
         private static readonly float[] JunctionApproachDistances = { 32, 44, 22, 56, 14, 70, 86, 105, 130 };
 
-        private bool ReproduceStartup()
+        private bool ReproduceStartup(string[] args)
         {
-            var args = Environment.GetCommandLineArgs();
-            string[] pose = Argument("-commute-teleport")?.Split(',');
+            string[] pose = Argument(args, "-commute-teleport")?.Split(',');
             var values = new float[4];
             double tickDuration = Math.Round((double)Traffic.Dt, 6);
-            if (!double.TryParse(Argument("-commute-repro-at"), NumberStyles.Float,
+            if (!double.TryParse(Argument(args, "-commute-repro-at"), NumberStyles.Float,
                     CultureInfo.InvariantCulture, out double seconds) || !double.IsFinite(seconds) ||
                 seconds < 0 || seconds / tickDuration >= int.MaxValue - simulationStartTick ||
                 (args.Contains("-commute-teleport") && (pose == null || pose.Length != values.Length ||
@@ -60,11 +59,12 @@ namespace Commute.Presentation
                 player.Teleport(new Vector3(values[0], values[1], values[2]),
                     Quaternion.Euler(0, values[3], 0));
                 bridge.RefreshAfterTeleport();
+                RefreshNavigationAfterPlacement();
             }
+            else RefreshNavigation();
             var position = player.Body.position;
-            gps.Match(CityGeometry.Numeric(position), CityGeometry.Numeric(player.Body.rotation * Vector3.forward));
             PositionCamera(true);
-            if (int.TryParse(Argument("-commute-inspect-npc"), out int id)) inspectedNpc = id;
+            if (int.TryParse(Argument(args, "-commute-inspect-npc"), out int id)) inspectedNpc = id;
             diagnostics = true;
             if (args.Contains("-commute-repro-hold")) ToggleDiagnosticsHold();
             Debug.Log(FormattableString.Invariant(
@@ -106,8 +106,7 @@ namespace Commute.Presentation
 
             inspectedNpc = -1;
             bridge.RefreshAfterTeleport();
-            gps.Match(CityGeometry.Numeric(player.Body.position), CityGeometry.Numeric(player.Body.rotation * Vector3.forward));
-            gps.Update(traffic, gps.MatchedLane, gps.Remaining, routeChoice, sampleTraffic: false);
+            RefreshNavigationAfterPlacement();
             PositionCamera(true);
         }
 

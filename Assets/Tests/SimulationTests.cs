@@ -237,8 +237,17 @@ namespace Commute.Tests
             Assert.That(earlier.Legs[0].DepartureLane, Is.EqualTo(457));
             Assert.That(earlier.Legs[1].EntryLane, Is.EqualTo(459));
             Assert.That(graph.AllowsMovement(lane.Id, 459), Is.False);
+            var change = earlier.Legs[0].LaneChanges[0];
+            Assert.That(gps.UpcomingManeuver.Value.Kind, Is.EqualTo(ManeuverKind.LaneChange));
+            Assert.That(gps.UpcomingManeuver.Value.Arrow, Is.EqualTo(ManeuverArrow.Right));
+            var following = gps.FollowingManeuver.Value;
+            Assert.That(following.Kind, Is.EqualTo(ManeuverKind.LaneChange));
+            Assert.That(earlier.Legs.Skip(1).SelectMany(leg => leg.LaneChanges).Select(item => (item.FromLane, item.ToLane)),
+                Does.Contain((following.FromLane, following.ToLane)));
+            float laneTravel = change.StartAlong - earlier.StartAlong + change.EndAlong - change.StartAlong +
+                graph.Lanes[change.ToLane].Length - change.TargetAlong;
+            Assert.That(following.DistanceMeters, Is.GreaterThan(laneTravel));
 
-            for (int i = 0; i < 12; i++) traffic.Step(Array.Empty<Obstacle>());
             UpdateAt(lane.Length - 5);
             var recovery = gps.ActiveRoute;
             CheckLegalRoute(graph, recovery);
@@ -261,6 +270,120 @@ namespace Commute.Tests
             gps.Update(traffic, gps.MatchedLane, gps.Remaining, (int)RoutePreference.Freeway);
             Assert.That(gps.ActiveRoute.Legs[0].EntryLane, Is.EqualTo(458));
             CollectionAssert.AreEqual(recovery.Legs.Skip(2), gps.ActiveRoute.Legs.Skip(1));
+        }
+
+        [Test]
+        public void GuidanceTracksForkRampMergeAndExitAlongTheLegalRoute()
+        {
+            var nodes = new[] { new System.Numerics.Vector3(0, 0, 0), new(100, 0, 0), new(200, 0, 30),
+                new(200, 0, -30), new(300, 0, 65), new(400, 0, 95), new(500, 0, 70), new(500, 0, 0) };
+            Lane MakeLane(int id, int from, int to, RoadClass cls, string name = null)
+            {
+                var direction = System.Numerics.Vector3.Normalize(nodes[to] - nodes[from]);
+                return new Lane(id, from, to, id, -1, 0,
+                    new[] { nodes[from] + 5 * direction, nodes[to] - 5 * direction },
+                    4, 10, cls == RoadClass.Freeway, cls, name: name);
+            }
+            var graph = new RoadNetwork(nodes, new[]
+            {
+                MakeLane(0, 0, 1, RoadClass.Collector), MakeLane(1, 1, 2, RoadClass.Collector),
+                MakeLane(2, 1, 3, RoadClass.Local), MakeLane(3, 2, 4, RoadClass.Ramp, "Park entrance"),
+                MakeLane(4, 4, 5, RoadClass.Freeway, "Park Freeway"), MakeLane(5, 5, 6, RoadClass.Ramp, "Market exit"),
+                MakeLane(6, 6, 7, RoadClass.Local)
+            }, new[] { Control.Priority, Control.Merge, Control.Priority, Control.Priority,
+                Control.Merge, Control.Merge, Control.Signal, Control.Priority }, 0, 7);
+            var gps = new Navigation(graph);
+            var traffic = new Traffic(graph, 197, 0);
+
+            void Check(ManeuverKind kind, int from, int to, string name)
+            {
+                var maneuver = gps.UpcomingManeuver.Value;
+                Assert.That(maneuver.Kind, Is.EqualTo(kind));
+                Assert.That((maneuver.FromLane, maneuver.ToLane), Is.EqualTo((from, to)));
+                Assert.That(maneuver.RoadName, Is.EqualTo(name));
+                if (to >= 0) Assert.That(graph.AllowsMovement(from, to), Is.True);
+            }
+
+            gps.Update(traffic, 0, 30, 1);
+            Check(ManeuverKind.Fork, 0, 1, "collector road");
+            Assert.That(gps.UpcomingManeuver.Value.Arrow, Is.EqualTo(ManeuverArrow.SlightLeft));
+            float forkLength = graph.Movement(0, 1).Length;
+            Assert.That(gps.FollowingManeuver.Value.Kind, Is.EqualTo(ManeuverKind.EnterRamp));
+            Assert.That(gps.FollowingManeuver.Value.DistanceMeters,
+                Is.EqualTo(30 + forkLength + graph.Lanes[1].Length).Within(.001f));
+            float total = 30 + graph.Lanes.Skip(1).Where(lane => lane.Id != 2).Sum(lane => lane.Length);
+            for (int i = 1; i < gps.ActiveRoute.Legs.Count; i++)
+                total += graph.Movement(gps.ActiveRoute.Legs[i - 1].DepartureLane, gps.ActiveRoute.Legs[i].EntryLane).Length;
+            Assert.That(gps.RemainingTripMeters, Is.EqualTo(total).Within(.001f));
+
+            gps.Update(traffic, 0, 10, 1);
+            Assert.That(gps.UpcomingManeuver.Value.DistanceMeters, Is.EqualTo(10).Within(.001f));
+            Assert.That(gps.RemainingTripMeters, Is.EqualTo(total - 20).Within(.001f));
+            var fork = graph.Movement(0, 1);
+            var point = fork.At(forkLength * .6f, out var heading);
+            gps.InvalidateMatch();
+            gps.Match(point + System.Numerics.Vector3.UnitY * .92f, heading);
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, 1, sampleTraffic: false);
+            Check(ManeuverKind.Fork, 0, 1, "collector road");
+            Assert.That(gps.UpcomingManeuver.Value.InProgress, Is.True);
+            Assert.That(gps.RemainingTripMeters, Is.EqualTo(total - 30 - forkLength * .6f).Within(.01f));
+
+            gps.Update(traffic, 1, 50, 1);
+            Check(ManeuverKind.EnterRamp, 1, 3, "Park entrance");
+            gps.Update(traffic, 3, 50, 1);
+            Check(ManeuverKind.Merge, 3, 4, "Park Freeway");
+            gps.Update(traffic, 4, 50, 1);
+            Check(ManeuverKind.Exit, 4, 5, "Market exit");
+            gps.Update(traffic, 5, 50, 1);
+            Check(ManeuverKind.Turn, 5, 6, "local road");
+            Assert.That(gps.UpcomingManeuver.Value.Arrow, Is.EqualTo(ManeuverArrow.Right));
+            gps.Update(traffic, 6, 1, 1);
+            Check(ManeuverKind.Arrival, 6, -1, "Work");
+            Assert.That(gps.FollowingManeuver, Is.Null);
+            Assert.That(gps.Status, Is.EqualTo(NavigationStatus.EnRoute));
+            gps.MarkArrived();
+            gps.InvalidateMatch();
+            gps.Update(traffic, 0, 10, 0);
+            Assert.That(gps.Status, Is.EqualTo(NavigationStatus.Arrived));
+            Assert.That(gps.RemainingTripMeters, Is.Zero);
+            Assert.That(gps.ActiveRoute, Is.Null);
+            Assert.That(gps.FindFastestRoute(), Is.Null);
+            Assert.That(gps.UpcomingManeuver, Is.Null);
+            Assert.That(gps.HasEta, Is.False);
+        }
+
+        [Test]
+        public void MissedTurnAndRoadReacquisitionRefreshWithoutAdvancingTraffic()
+        {
+            var graph = NavigationFixture();
+            var gps = new Navigation(graph);
+            var traffic = new Traffic(graph, 197, 0);
+            int choice = (int)RoutePreference.Backroads;
+            gps.Update(traffic, 0, 5, choice);
+            Assert.That(gps.ActiveRoute.Legs[1].EntryLane, Is.EqualTo(1));
+            var connector = graph.Movement(0, 2);
+            var point = connector.At(connector.Length * .7f, out var bearing);
+            gps.Match(point, bearing);
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, choice);
+            Assert.That(gps.ActiveRoute.Legs[1].EntryLane, Is.EqualTo(2));
+            Assert.That(gps.UpcomingManeuver.Value.ToLane, Is.EqualTo(2));
+            Assert.That(gps.UpcomingManeuver.Value.InProgress, Is.True);
+            CheckLegalRoute(graph, gps.ActiveRoute);
+
+            gps.Match(point + System.Numerics.Vector3.UnitY * 10, bearing);
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, choice);
+            Assert.That(gps.Status, Is.EqualTo(NavigationStatus.NoRoadMatch));
+            Assert.That(gps.ActiveRoute, Is.Null);
+            Assert.That(gps.UpcomingManeuver, Is.Null);
+            Assert.That(gps.FollowingManeuver, Is.Null);
+            Assert.That(gps.RemainingTripMeters, Is.Null);
+            point = graph.Lanes[2].At(15, out bearing);
+            gps.Match(point, bearing);
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, choice);
+            Assert.That(gps.Preference, Is.EqualTo(RoutePreference.Backroads));
+            Assert.That(gps.ActiveRoute.Legs[0].EntryLane, Is.EqualTo(2));
+            CheckLegalRoute(graph, gps.ActiveRoute);
+            Assert.That(traffic.Tick, Is.Zero);
         }
 
         [Test]
@@ -393,6 +516,11 @@ namespace Commute.Tests
             Assert.That(gps.Preference, Is.EqualTo(RoutePreference.Arterial));
             Assert.That(gps.Routes[0], Is.EqualTo(new[] { 2, 3 }));
             gps.Update(simulated, 0, remaining, 0);
+            Assert.That(gps.Routes[0], Is.EqualTo(new[] { 2, 3 }));
+            gps.InvalidateMatch();
+            Assert.That(gps.ActiveRoute, Is.Null);
+            Assert.That(gps.UpcomingManeuver, Is.Null);
+            gps.Update(simulated, 0, remaining - 3, 0, sampleTraffic: false);
             Assert.That(gps.Routes[0], Is.EqualTo(new[] { 2, 3 }));
             Assert.That(simulated.Active, Is.EqualTo(1));
             CollectionAssert.AreEqual(actual.Drivers.Select(car => (car.Id, car.Lane, car.Along, car.Speed, car.Next)),

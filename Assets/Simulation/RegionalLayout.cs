@@ -509,6 +509,8 @@ namespace Commute.Simulation
                         way.IsDistributor ? RoadClass.Ramp : RoadClass.Freeway, points, true,
                         points.Any(p => p.Y - city.GroundAt(p.X, p.Z) > 3));
                     city.Streets[city.Streets.Count - 1].Distributor = way.IsDistributor;
+                    city.Streets[city.Streets.Count - 1].Name = way.IsDistributor
+                        ? $"Cloverleaf {way.Name} distributor" : $"Freeway {way.Name}";
                 }
             }
 
@@ -564,7 +566,7 @@ namespace Commute.Simulation
                     var second = Cubic(outer, outer + tangent * 65, finish - arrive * 76 + rightArrival * 25, finish);
                     var loop = first.Concat(second.Skip(1)).ToArray();
                     FitRampGrade(loop);
-                    Ramp(fromNode, toNode, loop, 43);
+                    Ramp(fromNode, toNode, loop, 43, movement);
                     movements.Add(new RegionalMovement(movement, fromNode, toNode));
                     return;
                 }
@@ -620,7 +622,7 @@ namespace Commute.Simulation
                     Vector3 tangent = Vector3.Normalize(landing - endControl);
                     var tail = Cubic(landing, landing + tangent * 32, endPoint - endHeading * 42, endPoint);
                     FitRampGrade(tail);
-                    Ramp(a, b, line.Concat(tail.Skip(1)).ToArray(), 65);
+                    Ramp(a, b, line.Concat(tail.Skip(1)).ToArray(), 65, movement);
                 }
                 else
                 {
@@ -629,7 +631,7 @@ namespace Commute.Simulation
                     var line = Cubic(startPoint, startPoint + startHeading * handle + rightIn * outward,
                         endPoint - endHeading * handle + rightOut * outward, endPoint);
                     if (!stack) FitRampGrade(line);
-                    Ramp(a, b, line, 68);
+                    Ramp(a, b, line, 68, movement);
                 }
             }
 
@@ -662,8 +664,11 @@ namespace Commute.Simulation
                 return low + (high - low) * distance / (length - ease);
             }
 
-            private void Ramp(int from, int to, Vector3[] points, float kmh) =>
+            private void Ramp(int from, int to, Vector3[] points, float kmh, string name = null)
+            {
                 Road(from, to, kmh / 3.6f, 1, RoadClass.Ramp, points, true, structure: true);
+                city.Streets[city.Streets.Count - 1].Name = name;
+            }
 
             private void Diamond(Carriageway way, string name)
             {
@@ -682,8 +687,9 @@ namespace Commute.Simulation
                 city.Controls[terminal] = Control.Priority;
                 diamondSignals.Add(rampTerminal, (name[1] - '1') * 140 + (way.Direction > 0 ? 0 : 220));
                 var rampEnd = city.Nodes[rampTerminal];
-                movements.Add(new RegionalMovement($"{name} {way.Name} off-ramp", from, rampTerminal));
-                movements.Add(new RegionalMovement($"{name} {way.Name} on-ramp", rampTerminal, to));
+                string exitName = $"{name} {way.Name} off-ramp", entranceName = $"{name} {way.Name} on-ramp";
+                movements.Add(new RegionalMovement(exitName, from, rampTerminal));
+                movements.Add(new RegionalMovement(entranceName, rampTerminal, to));
 
                 var entry = Outside(way, diverge);
                 var exit = Outside(way, join);
@@ -693,8 +699,8 @@ namespace Commute.Simulation
                     exit - way.Heading(join) * 116 + right * 24, exit);
                 FitRampGrade(off);
                 FitRampGrade(on);
-                Ramp(from, rampTerminal, off, 55);
-                Ramp(rampTerminal, to, on, 55);
+                Ramp(from, rampTerminal, off, 55, exitName);
+                Ramp(rampTerminal, to, on, 55, entranceName);
             }
 
             private static void FitRampGrade(Vector3[] line)
