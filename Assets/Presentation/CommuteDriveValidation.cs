@@ -117,12 +117,20 @@ namespace Commute.Presentation
                     Add(CurbPoint(first, along, distance, transition), first, false, 6.5f);
                 return;
             }
+            if (fixedRoute == null)
+            {
+                BuildPlannedRoute(gps.Plans[choice]);
+                Debug.Log($"DRIVE start route={choice} target={traffic.Target} routeMeters={path[path.Count - 1].Distance:F0} " +
+                    $"roads={string.Join(",", gps.Routes[choice])}");
+                return;
+            }
+
             foreach (var point in first.Points)
             {
                 if (first.Project(point, out _) > along + .15f)
                     Add(CityGeometry.Unity(point), first, false, first.Speed);
             }
-            var route = fixedRoute == null ? gps.Routes[choice] : fixedRoute.Skip(1).ToArray();
+            var route = fixedRoute.Skip(1).ToArray();
             foreach (int id in route)
             {
                 var lane = graph.Lanes[id];
@@ -131,7 +139,7 @@ namespace Commute.Presentation
                 foreach (var point in movement.Points)
                     Add(CityGeometry.Unity(point), prior, true,
                         movement.Freeway ? 18 : graph.Controls[prior.To] == Control.Merge ? 8 : 9);
-                if (fixedRoute != null && id == route[^1])
+                if (id == route[^1])
                 {
                     float endpoint = Mathf.Min(lane.Length - 4, 125);
                     foreach (var point in lane.Points)
@@ -146,9 +154,53 @@ namespace Commute.Presentation
                         Add(CityGeometry.Unity(point), lane, false, lane.Speed);
                 incoming = id;
             }
-            if (fixedRoute == null) Add(CityGeometry.Unity(graph.Nodes[graph.Work]), graph.Lanes[incoming], true, 4);
+
             Debug.Log($"DRIVE start route={choice} target={traffic.Target} routeMeters={path[path.Count - 1].Distance:F0} " +
                 $"roads={string.Join(",", route)}");
+        }
+
+        private void BuildPlannedRoute(PlayerRoute plan)
+        {
+            Lane previous = null;
+            for (int i = 0; i < plan.Legs.Count; i++)
+            {
+                var leg = plan.Legs[i];
+                var lane = graph.Lanes[leg.EntryLane];
+                if (previous != null)
+                {
+                    var connector = graph.Movement(previous.Id, lane.Id);
+                    foreach (var point in connector.Points)
+                        Add(CityGeometry.Unity(point), previous, true,
+                            connector.Freeway ? 18 : graph.Controls[previous.To] == Control.Merge ? 8 : 9);
+                }
+                float along = i == 0 ? plan.StartAlong : 0;
+                foreach (var change in leg.LaneChanges)
+                {
+                    AddLaneSegment(lane, along, change.StartAlong);
+                    var next = graph.Lanes[change.ToLane];
+                    float targetStart = next.Project(lane.At(change.StartAlong, out _), out _);
+                    for (int sample = 1; sample <= 10; sample++)
+                    {
+                        float t = sample / 10f;
+                        var from = lane.At(Mathf.Lerp(change.StartAlong, change.EndAlong, t), out _);
+                        var to = next.At(Mathf.Lerp(targetStart, change.TargetAlong, t), out _);
+                        var point = Vector3.Lerp(CityGeometry.Unity(from), CityGeometry.Unity(to), Mathf.SmoothStep(0, 1, t));
+                        Add(point, t < .5f ? lane : next, false, Mathf.Min(lane.Speed, next.Speed));
+                    }
+                    lane = next;
+                    along = change.TargetAlong;
+                }
+                AddLaneSegment(lane, along, lane.Length);
+                previous = lane;
+            }
+            Add(CityGeometry.Unity(graph.Nodes[graph.Work]), previous, true, 4);
+        }
+
+        private void AddLaneSegment(Lane lane, float start, float end)
+        {
+            for (int i = 1; i < lane.Points.Length && lane.Distances[i] < end; i++)
+                if (lane.Distances[i] > start) Add(CityGeometry.Unity(lane.Points[i]), lane, false, lane.Speed);
+            Add(CityGeometry.Unity(lane.At(end, out _)), lane, false, lane.Speed);
         }
 
         private Vector3 CurbPoint(Lane lane, float along, float travel, int transition)
@@ -168,7 +220,7 @@ namespace Commute.Presentation
             if (path.Count == 0)
             {
                 car.DriveForSmokeTest(0, 1, 0);
-                if (fixedRoute == null && (gps.MatchedLane < 0 || gps.Routes.Length <= choice)) return;
+                if (fixedRoute == null && (gps.MatchedLane < 0 || gps.Plans[choice] == null)) return;
                 Build(gps);
             }
 

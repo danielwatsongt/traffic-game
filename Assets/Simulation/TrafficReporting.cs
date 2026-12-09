@@ -8,13 +8,15 @@ namespace Commute.Simulation
         public int QueuedVehicles { get; }
         public float SignalDelaySeconds { get; }
         public float CostSeconds { get; }
+        internal float ObservedCostSeconds { get; }
 
-        internal LaneObservation(float averageSpeed, int queuedVehicles, float signalDelaySeconds, float costSeconds)
+        internal LaneObservation(float averageSpeed, int queuedVehicles, float signalDelaySeconds, float costSeconds, float observedCostSeconds)
         {
             AverageSpeed = averageSpeed;
             QueuedVehicles = queuedVehicles;
             SignalDelaySeconds = signalDelaySeconds;
             CostSeconds = costSeconds;
+            ObservedCostSeconds = observedCostSeconds;
         }
     }
 
@@ -46,7 +48,7 @@ namespace Commute.Simulation
                 if (float.IsNaN(seconds) || float.IsInfinity(seconds) || seconds < 0)
                     throw new ArgumentOutOfRangeException(nameof(estimate), "Lane costs must be finite travel seconds.");
                 adjusted[i] = new LaneObservation(lane.AverageSpeed, lane.QueuedVehicles,
-                    lane.SignalDelaySeconds, seconds);
+                    lane.SignalDelaySeconds, seconds, lane.ObservedCostSeconds);
             }
             return new TrafficSample(source, SourceTick, adjusted);
         }

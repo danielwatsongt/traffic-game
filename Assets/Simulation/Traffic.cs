@@ -154,10 +154,28 @@ namespace Commute.Simulation
 
             var lanes = new LaneObservation[Network.Lanes.Length];
             foreach (var lane in Network.Lanes)
-                lanes[lane.Id] = new LaneObservation(speeds[lane.Id], queued[lane.Id],
-                    EstimatedSignalDelay(lane), Cost(lane));
+            {
+                float delay = ObservedSignalDelay(lane);
+                float cost = lane.Length / Math.Max(lane.Speed * .15f, speeds[lane.Id]) + delay;
+                lanes[lane.Id] = new LaneObservation(speeds[lane.Id], queued[lane.Id], delay, cost, cost);
+            }
+
             return new TrafficSample(observationSource, Tick, lanes);
         }
+
+        private float ObservedSignalDelay(Lane lane)
+        {
+            if (Network.Controls[lane.To] != Control.Signal) return 0;
+            const int cycle = 960;
+            int boundary = 460 + signalShift[lane.To];
+            bool major = MajorSignalApproach(lane);
+            int green = major ? boundary : 920 - (boundary + 31);
+            if (protectedLeftPhase[lane.To, major ? 0 : 1] && !protectedLeftApproach[lane.Id]) green -= 50;
+            int red = cycle - green;
+            // Expected residual red for an approach with an unknown arrival phase.
+            return red * red * Dt / (2 * cycle);
+        }
+
         private int[] TrafficRoute(int from, int to, Func<Lane, float> cost, int avoidFirstReturn = -1) =>
             Network.Route(from, to, cost, avoidFirstReturn, includePlayerReturns: false);
 

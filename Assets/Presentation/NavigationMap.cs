@@ -14,6 +14,7 @@ namespace Commute.Presentation
         private readonly City city;
         private readonly RoadNetwork graph;
         private int[] route;
+        private PlayerRoute plan;
         private int incoming = -2, sampled = -1;
         private TrafficSample reported;
         private bool diagnostics;
@@ -65,11 +66,14 @@ namespace Commute.Presentation
         private void Prepare(Navigation navigation, Traffic traffic, int selected, bool debug)
         {
             int[] active = navigation.Routes.Length > selected ? navigation.Routes[selected] : null;
+            var activePlan = navigation.Plans[selected];
             int sample = traffic.Tick / 40;
-            if (active != route || incoming != navigation.MatchedLane || diagnostics != debug ||
+            if (active != route || activePlan?.Legs[0].DepartureLane != plan?.Legs[0].DepartureLane ||
+                incoming != navigation.MatchedLane || diagnostics != debug ||
                 (debug ? sampled != sample : reported != navigation.ReportedTraffic))
             {
                 route = active;
+                plan = activePlan;
                 incoming = navigation.MatchedLane;
                 diagnostics = debug;
                 sampled = sample;
@@ -137,40 +141,62 @@ namespace Commute.Presentation
                 if (kind == 2) Path(street.Center, 6, new Color(.15f, .30f, .51f));
                 Path(street.Center, kind + 2, Color.Lerp(color, new Color(.93f, .40f, .28f), Mathf.Clamp01(load)));
             }
-            if (route != null)
+            if (plan != null)
             {
                 var color = new Color(.26f, .98f, .76f);
-                int previous = incoming;
-                if (previous >= 0) Path(graph.Lanes[previous].Points, 3, color);
-                foreach (int id in route)
+                for (int i = 0; i < plan.Legs.Count; i++)
                 {
-                    if (previous >= 0 && graph.AllowsMovement(previous, id))
-                        Path(graph.Movement(previous, id).Points, 4, color);
-                    Path(graph.Lanes[id].Points, 4, color);
-                    previous = id;
+                    var leg = plan.Legs[i];
+                    int previous = i == 0 ? -1 : plan.Legs[i - 1].DepartureLane;
+                    if (previous >= 0) Path(graph.Movement(previous, leg.EntryLane).Points, 4, color);
+                    int lane = leg.EntryLane;
+                    float along = i == 0 ? plan.StartAlong : 0;
+                    foreach (var change in leg.LaneChanges)
+                    {
+                        var from = graph.Lanes[lane];
+                        LanePath(from, along, change.StartAlong, color);
+                        Segment(from.At(change.StartAlong, out _), graph.Lanes[change.ToLane].At(change.TargetAlong, out _), 4, color);
+                        lane = change.ToLane;
+                        along = change.TargetAlong;
+                    }
+                    LanePath(graph.Lanes[lane], along, graph.Lanes[lane].Length, color);
                 }
             }
             texture.SetPixels32(pixels);
             texture.Apply(true);
         }
 
+        private void LanePath(Lane lane, float start, float end, Color color)
+        {
+            if (end <= start) return;
+            var previous = lane.At(start, out _);
+            for (int i = 1; i < lane.Points.Length && lane.Distances[i] < end; i++)
+            {
+                if (lane.Distances[i] <= start) continue;
+                Segment(previous, lane.Points[i], 4, color);
+                previous = lane.Points[i];
+            }
+            Segment(previous, lane.At(end, out _), 4, color);
+        }
+
         private void Path(N3[] points, int radius, Color32 color)
         {
-            for (int i = 1; i < points.Length; i++)
+            for (int i = 1; i < points.Length; i++) Segment(points[i - 1], points[i], radius, color);
+        }
+
+        private void Segment(N3 start, N3 end, int radius, Color32 color)
+        {
+            var a = Pixel(start);
+            var b = Pixel(end);
+            int steps = Mathf.Max(1, Mathf.CeilToInt(Vector2.Distance(a, b)));
+            for (int j = 0; j <= steps; j++)
             {
-                var a = Pixel(points[i - 1]); var b = Pixel(points[i]);
-                int steps = Mathf.Max(1, Mathf.CeilToInt(Vector2.Distance(a, b)));
-                for (int j = 0; j <= steps; j++)
+                var p = Vector2.Lerp(a, b, (float)j / steps);
+                for (int x = -radius; x <= radius; x++)
+                for (int y = -radius; y <= radius; y++)
                 {
-                    var p = Vector2.Lerp(a, b, (float)j / steps);
-                    int x = Mathf.RoundToInt(p.x), y = Mathf.RoundToInt(p.y);
-                    for (int dy = -radius; dy <= radius; dy++)
-                    for (int dx = -radius; dx <= radius; dx++)
-                    {
-                        if (dx * dx + dy * dy > radius * radius) continue;
-                        int px = x + dx, py = y + dy;
-                        if ((uint)px < Size && (uint)py < Size) pixels[py * Size + px] = color;
-                    }
+                    int px = (int)p.x + x, py = (int)p.y + y;
+                    if ((uint)px < Size && (uint)py < Size) pixels[py * Size + px] = color;
                 }
             }
         }
