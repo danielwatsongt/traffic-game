@@ -620,7 +620,7 @@ namespace Commute.Presentation
             }
             if (player.Tuning) Tuning(new Rect(18, 152, 305, 660));
             if (debug) DebugPanel(new Rect(370, 16, 380, 730));
-            if (diagnostics) DrawDiagnostics(new Rect(370, 16, 420, 264));
+            if (diagnostics) DrawDiagnostics(new Rect(370, 16, 420, 328));
         }
 
         private static string Clock(float seconds) =>
