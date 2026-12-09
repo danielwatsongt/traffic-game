@@ -138,9 +138,9 @@ namespace Commute.Simulation
             return best;
         }
 
-        public void Update(Traffic traffic, int lane, float remaining, int choice)
+        public void Update(Traffic traffic, int lane, float remaining, int choice, bool sampleTraffic = true)
         {
-            if (traffic.Tick % 40 == 0)
+            if (sampleTraffic && traffic.Tick % 40 == 0)
             {
                 reports.Enqueue(graph.Lanes.Select(traffic.Cost).ToArray());
                 if (reports.Count > DelayReports)

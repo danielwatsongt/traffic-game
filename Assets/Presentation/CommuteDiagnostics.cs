@@ -13,6 +13,9 @@ namespace Commute.Presentation
         private int simulationStartTick, inspectedNpc = -1;
         private string debugWorldSeed;
         private int[] debugJunctions;
+        private int junctionCursor = -1;
+        private bool junctionJumpBlocked;
+        private static readonly float[] JunctionApproachDistances = { 32, 44, 22, 56, 14, 70, 86, 105, 130 };
 
         private bool ReproduceStartup()
         {
@@ -75,19 +78,60 @@ namespace Commute.Presentation
             Time.timeScale = diagnosticsHeld ? 0 : 1;
         }
 
+        private int NearestDebugJunction()
+        {
+            var position = CityGeometry.Numeric(player.Body.position);
+            int nearest = -1;
+            float closest = float.PositiveInfinity;
+            for (int i = 0; i < debugJunctions.Length; i++)
+            {
+                float distance = System.Numerics.Vector3.DistanceSquared(position, graph.Nodes[debugJunctions[i]]);
+                if (distance >= closest) continue;
+                closest = distance;
+                nearest = i;
+            }
+            return nearest;
+        }
+
+        private void JumpToJunction(int direction)
+        {
+            int count = debugJunctions.Length;
+            if (testing || count == 0) return;
+            int current = junctionCursor >= 0 ? junctionCursor : NearestDebugJunction();
+            junctionCursor = (current + direction + count) % count;
+            int node = debugJunctions[junctionCursor];
+            junctionJumpBlocked = !TryJunctionApproach(graph.Incoming[node], incoming: true) &&
+                !TryJunctionApproach(graph.Outgoing[node], incoming: false);
+            if (junctionJumpBlocked) return;
+
+            inspectedNpc = -1;
+            bridge.RefreshAfterTeleport();
+            gps.Match(CityGeometry.Numeric(player.Body.position), CityGeometry.Numeric(player.Body.rotation * Vector3.forward));
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, routeChoice, sampleTraffic: false);
+            PositionCamera(true);
+        }
+
+        private bool TryJunctionApproach(int[] lanes, bool incoming)
+        {
+            foreach (float distance in JunctionApproachDistances)
+            foreach (int id in lanes)
+            {
+                var lane = graph.Lanes[id];
+                if (lane.Length < 10) continue;
+                float inset = Mathf.Min(distance, lane.Length - 5);
+                float station = incoming ? lane.Length - inset : inset;
+                var pavement = CityGeometry.Unity(lane.At(station, out var heading)) + Vector3.up * City.RoadHeight;
+                if (bridge.RecoverySpaceClear(pavement) && player.TryRecover(pavement, CityGeometry.Unity(heading)))
+                    return true;
+            }
+            return false;
+        }
+
         private void DrawDiagnostics(Rect bounds)
         {
             var p = player.Body.position;
-            var numericPosition = CityGeometry.Numeric(p);
-            int junction = -1;
-            float closest = float.PositiveInfinity;
-            foreach (int node in debugJunctions)
-            {
-                float distance = System.Numerics.Vector3.DistanceSquared(numericPosition, graph.Nodes[node]);
-                if (distance >= closest) continue;
-                closest = distance;
-                junction = node;
-            }
+            int nearest = NearestDebugJunction();
+            int junction = nearest < 0 ? -1 : debugJunctions[nearest];
             int lane = gps.MatchedLane;
             int road = lane < 0 ? -1 : graph.Lanes[lane].Road;
 
@@ -114,6 +158,17 @@ namespace Commute.Presentation
                 GUILayout.Label(FormattableString.Invariant($"Stop {reason}   Stationary {stationaryTicks * Traffic.Dt:F2}s"));
             }
             GUILayout.Label("F6 pin NPC under cursor / return to nearest");
+
+            if (!testing && nearest >= 0)
+            {
+                int selected = junctionCursor < 0 ? nearest : junctionCursor;
+                string status = junctionJumpBlocked ? " ? No clear landing" : "";
+                GUILayout.Label($"Junction {debugJunctions[selected]} ({selected + 1}/{debugJunctions.Length}){status}");
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Previous junction")) JumpToJunction(-1);
+                if (GUILayout.Button("Next junction")) JumpToJunction(1);
+                GUILayout.EndHorizontal();
+            }
             GUILayout.EndArea();
         }
 

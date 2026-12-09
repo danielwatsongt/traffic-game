@@ -260,6 +260,8 @@ namespace Commute.Presentation
             director = new Director(seed);
             run = new CommuteRun();
             inspectedNpc = -1;
+            junctionCursor = -1;
+            junctionJumpBlocked = false;
             simulationStartTick = 0;
             testStart = world.SetProvingGround(testing);
             player = PlayerCar.Create(testing ? testStart : commuteStart,
@@ -618,7 +620,7 @@ namespace Commute.Presentation
             }
             if (player.Tuning) Tuning(new Rect(18, 152, 305, 660));
             if (debug) DebugPanel(new Rect(370, 16, 380, 730));
-            if (diagnostics) DrawDiagnostics(new Rect(370, 16, 420, 230));
+            if (diagnostics) DrawDiagnostics(new Rect(370, 16, 420, 264));
         }
 
         private static string Clock(float seconds) =>

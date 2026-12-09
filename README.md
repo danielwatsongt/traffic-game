@@ -43,6 +43,8 @@ Development is organized into epics and child issues. Each epic receives an appr
 Open \`Assets/FirstCommute.unity\` in Unity 6000.6.12f1 and enter Play Mode.
 Drive from home to work, choose among three GPS routes, or explore the city.
 Use F2 for vehicle tuning, F3 for traffic scenarios, and F4 for the screenshot overlay.
+Use Previous junction and Next junction in F4 to visit junctions in ID order.
+The list wraps at either end. The buttons work while simulation is held.
 While the overlay is open, F5 holds or resumes simulation. The overlay shows the
 nearest rendered NPC within 100 m. Hover a vehicle body and press F6 to pin it.
 Press F6 over the same vehicle or empty space to return to nearest. Include the

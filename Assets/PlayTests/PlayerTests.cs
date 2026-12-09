@@ -14,6 +14,52 @@ namespace Commute.Tests
     public sealed class PlayerTests
     {
         [UnityTest]
+        public IEnumerator JunctionTourVisitsEveryJunctionWhileTrafficIsHeld()
+        {
+            yield return SceneManager.LoadSceneAsync(0);
+            yield return new WaitUntil(() => Object.FindAnyObjectByType<CommuteGame>() is { Ready: true });
+            var game = Object.FindAnyObjectByType<CommuteGame>();
+            var player = Object.FindAnyObjectByType<PlayerCar>();
+            const System.Reflection.BindingFlags members = System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic;
+            var type = typeof(CommuteGame);
+            var graph = (RoadNetwork)type.GetField("graph", members).GetValue(game);
+            var traffic = (Traffic)type.GetField("traffic", members).GetValue(game);
+            var nodes = (int[])type.GetField("debugJunctions", members).GetValue(game);
+            var cursor = type.GetField("junctionCursor", members);
+            var blocked = type.GetField("junctionJumpBlocked", members);
+            var jump = type.GetMethod("JumpToJunction", members);
+            var hold = type.GetMethod("ToggleDiagnosticsHold", members);
+            int start = (int)type.GetMethod("NearestDebugJunction", members).Invoke(game, null);
+            Assert.That(nodes.Length, Is.EqualTo(graph.JunctionCount));
+            Assert.That(nodes.Length, Is.GreaterThan(0));
+            int tick = traffic.Tick;
+            int population = traffic.Active;
+            hold.Invoke(game, null);
+            try
+            {
+                for (int offset = 1; offset <= nodes.Length; offset++)
+                {
+                    jump.Invoke(game, new object[] { 1 });
+                    int expected = (start + offset) % nodes.Length;
+                    Assert.That(cursor.GetValue(game), Is.EqualTo(expected));
+                    Assert.That(blocked.GetValue(game), Is.False, $"Junction {nodes[expected]}");
+                    Assert.That(Vector3.Distance(player.Body.position, CityGeometry.Unity(graph.Nodes[nodes[expected]])),
+                        Is.LessThan(255), $"Junction {nodes[expected]}");
+                    Assert.That(player.Speed, Is.Zero);
+                }
+                jump.Invoke(game, new object[] { -1 });
+                Assert.That(cursor.GetValue(game), Is.EqualTo((start + nodes.Length - 1) % nodes.Length));
+                Assert.That(traffic.Tick, Is.EqualTo(tick));
+                Assert.That(traffic.Active, Is.EqualTo(population));
+            }
+            finally
+            {
+                hold.Invoke(game, null);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator BakedRoadsAndJunctionsHavePhysicalSupportAtLaneMouths()
         {
             yield return SceneManager.LoadSceneAsync(0);
