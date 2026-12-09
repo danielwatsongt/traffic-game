@@ -15,6 +15,7 @@ namespace Commute.Presentation
         private readonly RoadNetwork graph;
         private int[] route;
         private int incoming = -2, sampled = -1;
+        private TrafficSample reported;
         private bool diagnostics;
         private static readonly Color Background = new(.055f, .095f, .119f);
 
@@ -65,12 +66,14 @@ namespace Commute.Presentation
         {
             int[] active = navigation.Routes.Length > selected ? navigation.Routes[selected] : null;
             int sample = traffic.Tick / 40;
-            if (active != route || incoming != navigation.MatchedLane || diagnostics != debug || sampled != sample)
+            if (active != route || incoming != navigation.MatchedLane || diagnostics != debug ||
+                (debug ? sampled != sample : reported != navigation.ReportedTraffic))
             {
                 route = active;
                 incoming = navigation.MatchedLane;
                 diagnostics = debug;
                 sampled = sample;
+                reported = navigation.ReportedTraffic;
                 Raster(navigation, traffic);
             }
         }

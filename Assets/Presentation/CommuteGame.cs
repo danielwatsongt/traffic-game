@@ -431,9 +431,9 @@ namespace Commute.Presentation
                 inspectedNpc = picked == inspectedNpc ? -1 : picked;
             }
             if (key?.mKey.wasPressedThisFrame == true) mapLarge = !mapLarge;
-            if (key?.digit1Key.wasPressedThisFrame == true) routeChoice = 0;
-            if (key?.digit2Key.wasPressedThisFrame == true) routeChoice = 1;
-            if (key?.digit3Key.wasPressedThisFrame == true) routeChoice = 2;
+            if (key?.digit1Key.wasPressedThisFrame == true) SelectRoute(0);
+            if (key?.digit2Key.wasPressedThisFrame == true) SelectRoute(1);
+            if (key?.digit3Key.wasPressedThisFrame == true) SelectRoute(2);
             if (key?.backspaceKey.wasPressedThisFrame == true) Recover();
             if (key?.rKey.wasPressedThisFrame == true && !debug && !player.Tuning) Restart(testing, demand);
             if (key?.escapeKey.wasPressedThisFrame == true)
@@ -591,7 +591,7 @@ namespace Commute.Presentation
             GUILayout.Label(testing ? "HANDLING PROVING GROUND" : "BE THERE IN FIVE");
             GUILayout.Label(Mathf.RoundToInt(player.Speed * 3.6f) + " km/h   " + Clock(run.Elapsed) +
                 " elapsed   " + (run.Elapsed < deadline ? Clock(deadline - run.Elapsed) + " left" : "LATE"));
-            GUILayout.Label(RouteLabels[routeChoice] + " ? " + Clock(gps.Eta) + " to work");
+            GUILayout.Label(RouteLabels[routeChoice] + "  " + (gps.HasEta ? Clock(gps.Eta) + " to work" : "ETA unavailable"));
             GUILayout.Label(Time.unscaledTime < recoveryNotice ? recentRecovery : gps.Guidance(routeChoice));
             GUILayout.Label(diagnosticsHeld ? "F5 resume simulation" : "M map   C camera   Backspace recover   F4 debug");
             GUILayout.EndArea();
@@ -603,7 +603,7 @@ namespace Commute.Presentation
             GUILayout.BeginHorizontal();
             for (int i = 0; i < RouteLabels.Length; i++)
                 if (GUILayout.Toggle(routeChoice == i, (i + 1) + " " + RouteLabels[i], GUI.skin.button))
-                    routeChoice = i;
+                    SelectRoute(i);
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
             if (GUILayout.Button(testing ? "Commute" : "Test track")) Restart(!testing, demand);
@@ -621,6 +621,13 @@ namespace Commute.Presentation
             if (player.Tuning) Tuning(new Rect(18, 152, 305, 660));
             if (debug) DebugPanel(new Rect(370, 16, 380, 730));
             if (diagnostics) DrawDiagnostics(new Rect(370, 16, 420, 328));
+        }
+
+        private void SelectRoute(int choice)
+        {
+            if (routeChoice == choice) return;
+            routeChoice = choice;
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, routeChoice, sampleTraffic: false);
         }
 
         private static string Clock(float seconds) =>
@@ -679,8 +686,12 @@ namespace Commute.Presentation
             paused = GUILayout.Toggle(paused, "Pause traffic");
             if (GUILayout.Button("Step traffic tick")) { paused = true; step = true; }
             timeScale = Slider("Tick speed", timeScale, .25f, 3);
-            gps.Bias = Slider("GPS reporting error", gps.Bias, 0, .55f);
-            gps.DelayReports = Mathf.RoundToInt(Slider("GPS lag (two-second samples)", gps.DelayReports, 0, 12));
+            GUILayout.Label(gps.HasEta
+                ? $"ETA to work   Actual model {gps.ActualEta:F1}s   Reported {gps.Eta:F1}s"
+                : "ETA to work unavailable");
+            if (gps.ReportedTraffic is { } report)
+                GUILayout.Label($"{gps.ReportingProviderName}   Sample age {(traffic.Tick - report.SourceTick) * Traffic.Dt:F2}s");
+            GUILayout.Label("Offer provenance   None");
             director.Enabled = GUILayout.Toggle(director.Enabled, "Inconvenience director");
             director.Probability = Slider("Intervention probability", director.Probability, 0, 1);
             if (GUILayout.Button("Trigger eligible event"))

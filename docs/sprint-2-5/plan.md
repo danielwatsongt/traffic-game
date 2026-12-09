@@ -28,4 +28,7 @@ Smoke all three preferences, Medium and Heavy traffic, restart/recovery, F2–F6
 
 ## Progress
 
-- Created the epic worktree at the approved base. #41 is next.
+- Created the epic worktree at the approved base.
+- #41 complete in the reporting boundary commit. The default provider returns the current read-only observation. Navigation samples on first update and at most once per 40 traffic ticks thereafter. GPS ETA and the standard map use the reported sample. The debugger shows both ETAs for the same path, report source and age, and a placeholder for offer provenance.
+- #41 validation passed the 34 Unity Edit Mode simulation tests, the TrafficBench Release build, both generated-city and regional world checks, and the regional layout audit. A delayed test report reversed a candidate ranking with identical driver state.
+- #39 is next. Connect reported costs to legal player route search and candidate ranking while preserving the chosen preference and active path across traffic refreshes. The legacy ETA still prorates the current lane cost. #40 can populate the offer provenance line when it introduces offers.

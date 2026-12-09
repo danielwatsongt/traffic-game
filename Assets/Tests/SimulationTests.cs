@@ -207,6 +207,112 @@ namespace Commute.Tests
         }
 
         [Test]
+        public void GpsReportsObservedTrafficAtABoundedCadence()
+        {
+            var graph = City.FirstCommute().Bake();
+            var traffic = new Traffic(graph, 197, 0);
+            var gps = new Navigation(graph);
+            int lane = graph.Route(graph.Home, graph.Work, road => road.Length / road.Speed)[0];
+            float remaining = graph.Lanes[lane].Length / 2;
+            for (int i = 0; i < 3; i++) traffic.Step(Array.Empty<Obstacle>());
+
+            gps.Update(traffic, lane, remaining, 1);
+            var initial = gps.ReportedTraffic;
+            var route = gps.Routes[1];
+            Assert.That(initial, Is.SameAs(gps.ActualTraffic));
+            Assert.That(initial.SourceTick, Is.EqualTo(3));
+            Assert.That(gps.HasEta, Is.True);
+            Assert.That(gps.ActualEta, Is.EqualTo(gps.Eta));
+            Assert.That(gps.Eta, Is.EqualTo(traffic.Cost(graph.Lanes[lane]) / 2 +
+                route.Sum(id => traffic.Cost(graph.Lanes[id]))).Within(.001f));
+            foreach (var road in graph.Lanes)
+                Assert.That(gps.Cost(road.Id), Is.EqualTo(traffic.Cost(road)));
+            Assert.That(initial[graph.Lanes.First(road => graph.Controls[road.To] == Control.Signal).Id]
+                .SignalDelaySeconds, Is.GreaterThan(0));
+
+            for (int i = 0; i < 40; i++) traffic.Step(Array.Empty<Obstacle>());
+            gps.Update(traffic, lane, remaining, 1, sampleTraffic: false);
+            Assert.That(gps.ReportedTraffic, Is.SameAs(initial));
+            gps.Update(traffic, lane, remaining, 1);
+            var refreshed = gps.ReportedTraffic;
+            Assert.That(refreshed.SourceTick, Is.EqualTo(43));
+            Assert.That(gps.Routes[1], Is.SameAs(route));
+            gps.Update(traffic, lane, remaining, 1);
+            Assert.That(gps.ReportedTraffic, Is.SameAs(refreshed));
+            traffic.Step(Array.Empty<Obstacle>());
+            gps.Update(traffic, lane, remaining, 1);
+            Assert.That(gps.ReportedTraffic, Is.SameAs(refreshed));
+            int next = route[0];
+            gps.Update(traffic, next, graph.Lanes[next].Length, 1);
+            CollectionAssert.AreEqual(route.Skip(1), gps.Routes[1]);
+            gps.Update(traffic, -1, 0, 1);
+            Assert.That(gps.HasEta, Is.False);
+        }
+
+        [Test]
+        public void FakeReportChangesEtaAndCandidateRankingWithIdenticalTraffic()
+        {
+            var graph = City.FirstCommute().Bake();
+            var actual = new Traffic(graph, 671, 100);
+            var simulated = new Traffic(graph, 671, 100);
+            var honest = new Navigation(graph);
+            int lane = graph.Route(graph.Home, graph.Work, road => road.Length / road.Speed)[0];
+            float remaining = graph.Lanes[lane].Length / 2;
+            honest.Update(actual, lane, remaining, 0);
+
+            int[] ranked = Enumerable.Range(0, honest.Routes.Length)
+                .OrderBy(i => honest.EstimateRouteSeconds(honest.ReportedTraffic, lane, remaining, honest.Routes[i]))
+                .ToArray();
+            int preferred = ranked[0];
+            int alternate = ranked.First(i => honest.Routes[preferred].Except(honest.Routes[i]).Any());
+            int penalizedLane = honest.Routes[preferred].Except(honest.Routes[alternate]).First();
+            var provider = new DelayedPenaltyReport(penalizedLane);
+            var injected = new Navigation(graph, provider);
+
+            for (int i = 0; i <= 160; i++)
+            {
+                honest.Update(actual, lane, remaining, preferred);
+                injected.Update(simulated, lane, remaining, preferred);
+                if (i == 160) break;
+                actual.Step(Array.Empty<Obstacle>());
+                simulated.Step(Array.Empty<Obstacle>());
+            }
+
+            Assert.That(provider.Calls, Is.EqualTo(5));
+            Assert.That(injected.ReportedTraffic.SourceTick, Is.EqualTo(120));
+            Assert.That(injected.ActualTraffic.SourceTick, Is.EqualTo(160));
+            Assert.That(injected.ActualEta, Is.EqualTo(honest.Eta));
+            Assert.That(injected.Eta, Is.GreaterThan(injected.ActualEta));
+            Assert.That(injected.EstimateRouteSeconds(injected.ActualTraffic, lane, remaining,
+                injected.Routes[alternate]), Is.GreaterThan(injected.ActualEta));
+            Assert.That(injected.EstimateRouteSeconds(injected.ReportedTraffic, lane, remaining,
+                injected.Routes[alternate]), Is.LessThan(injected.Eta));
+            for (int i = 0; i < honest.Routes.Length; i++)
+                CollectionAssert.AreEqual(honest.Routes[i], injected.Routes[i]);
+            Assert.That(simulated.Active, Is.GreaterThan(0));
+            CollectionAssert.AreEqual(actual.Drivers.Select(car => (car.Id, car.Lane, car.Along, car.Speed, car.Next)),
+                simulated.Drivers.Select(car => (car.Id, car.Lane, car.Along, car.Speed, car.Next)));
+        }
+
+        private sealed class DelayedPenaltyReport : ITrafficReportingProvider
+        {
+            private readonly int penalizedLane;
+            private TrafficSample previous;
+            public int Calls { get; private set; }
+            public string Name => "Test delay and penalty";
+
+            public DelayedPenaltyReport(int penalizedLane) => this.penalizedLane = penalizedLane;
+
+            public TrafficSample Report(TrafficSample observation)
+            {
+                Calls++;
+                var source = previous ?? observation;
+                previous = observation;
+                return source.WithCosts((id, lane) => lane.CostSeconds + (id == penalizedLane ? 600 : 0));
+            }
+        }
+
+        [Test]
         public void SeededWorldProducesIdenticalTraffic()
         {
             var graph = City.FirstCommute().Bake();

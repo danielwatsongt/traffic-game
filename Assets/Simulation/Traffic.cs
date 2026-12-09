@@ -65,6 +65,7 @@ namespace Commute.Simulation
         private readonly List<Driver> surfaceCandidates = new();
         private readonly int[] lastMergeFeeder;
         private readonly float[] speeds;
+        private readonly object observationSource = new();
         private readonly Dictionary<(int, int), int[]> routes = new();
         private const int LaneChangeTicks = 36;
         private int nextId;
@@ -139,8 +140,24 @@ namespace Commute.Simulation
                 .Where(i => network.Outgoing[i].Any(id => network.Lanes[id].Freeway)).ToArray();
         }
 
+        private float EstimatedSignalDelay(Lane lane) => Network.Controls[lane.To] == Control.Signal ? 9 : 0;
+
         public float Cost(Lane lane) => lane.Length / Math.Max(lane.Speed * .15f, speeds[lane.Id])
-            + (Network.Controls[lane.To] == Control.Signal ? 9 : 0);
+            + EstimatedSignalDelay(lane);
+
+        public TrafficSample Observe()
+        {
+            var queued = new int[Network.Lanes.Length];
+            foreach (var driver in Drivers)
+                if (!driver.Displaced && !driver.InJunction && driver.StoppedTicks > 20)
+                    queued[driver.Lane]++;
+
+            var lanes = new LaneObservation[Network.Lanes.Length];
+            foreach (var lane in Network.Lanes)
+                lanes[lane.Id] = new LaneObservation(speeds[lane.Id], queued[lane.Id],
+                    EstimatedSignalDelay(lane), Cost(lane));
+            return new TrafficSample(observationSource, Tick, lanes);
+        }
         private int[] TrafficRoute(int from, int to, Func<Lane, float> cost, int avoidFirstReturn = -1) =>
             Network.Route(from, to, cost, avoidFirstReturn, includePlayerReturns: false);
 

@@ -7,13 +7,17 @@ namespace Commute.Simulation
 {
     public sealed class Navigation
     {
+        private const int SampleIntervalTicks = 40;
         private readonly RoadNetwork graph;
-        private readonly float[] perceived;
-        private readonly Queue<float[]> reports = new();
-        public int DelayReports = 3;
-        public float Bias = .12f;
+        private readonly ITrafficReportingProvider reporting;
+        private readonly float[] freeFlowCosts;
+        public TrafficSample ActualTraffic { get; private set; }
+        public TrafficSample ReportedTraffic { get; private set; }
+        public string ReportingProviderName => reporting.Name;
         public int[][] Routes { get; private set; } = Array.Empty<int[]>();
         public float Eta { get; private set; }
+        public float ActualEta { get; private set; }
+        public bool HasEta { get; private set; }
         private int lastNode = -1;
         private readonly HashSet<int> candidates = new();
         public int MatchedLane { get; private set; } = -1;
@@ -72,13 +76,25 @@ namespace Commute.Simulation
             return turn + (Remaining >= 1000 ? $" in {Remaining / 1000f:F1} km" : $" in {Math.Max(0, Math.Round(Remaining / 10) * 10):F0} m");
         }
 
-        public Navigation(RoadNetwork network)
+        public Navigation(RoadNetwork network, ITrafficReportingProvider reporting = null)
         {
             graph = network;
-            perceived = graph.Lanes.Select(lane => lane.Length / lane.Speed).ToArray();
+            this.reporting = reporting ?? new ObservedTrafficReporting();
+            freeFlowCosts = graph.Lanes.Select(lane => lane.Length / lane.Speed).ToArray();
         }
 
-        public float Cost(int lane) => perceived[lane];
+        public float Cost(int lane) => ReportedTraffic?[lane].CostSeconds ?? freeFlowCosts[lane];
+
+        private float ActualCost(int lane) => ActualTraffic?[lane].CostSeconds ?? freeFlowCosts[lane];
+
+        // Preference weights are search inputs. Estimate the same path from each sample in travel seconds.
+        public float EstimateRouteSeconds(TrafficSample sample, int lane, float remaining, IReadOnlyList<int> route)
+        {
+            float fraction = Math.Clamp(remaining / graph.Lanes[lane].Length, 0, 1);
+            float seconds = fraction * sample[lane].CostSeconds;
+            for (int i = 0; i < route.Count; i++) seconds += sample[route[i]].CostSeconds;
+            return seconds;
+        }
 
         private int[] FreewayRoute(int origin, int current, int[] fallback)
         {
@@ -95,15 +111,15 @@ namespace Commute.Simulation
                 if (System.Numerics.Vector3.Distance(graph.Nodes[origin], graph.Nodes[graph.Home]) < 1300)
                 {
                     var access = graph.Route(origin, region.StackTransfer.Exit,
-                        road => perceived[road.Id] * (road.Freeway ? 1 : 2), avoidReturn);
+                        road => ActualCost(road.Id) * (road.Freeway ? 1 : 2), avoidReturn);
                     var transfer = graph.Route(region.StackTransfer.Exit, region.StackTransfer.Entrance,
-                        road => perceived[road.Id]);
-                    var local = graph.Route(region.StackTransfer.Entrance, graph.Work, road => perceived[road.Id]);
+                        road => ActualCost(road.Id));
+                    var local = graph.Route(region.StackTransfer.Entrance, graph.Work, road => ActualCost(road.Id));
                     if (access.Length > 0 && transfer.Length > 0 && local.Length > 0)
                         return access.Concat(transfer).Concat(local).Select(id => graph.Lanes[id].Freeway
                             ? graph.OutsideLane[id] : id).ToArray();
                 }
-                return graph.Route(origin, graph.Work, road => perceived[road.Id] *
+                return graph.Route(origin, graph.Work, road => ActualCost(road.Id) *
                     (road.Freeway || road.Class == RoadClass.Ramp ? 1 : 1.5f), avoidReturn);
             }
             var ramps = Enumerable.Range(0, graph.Nodes.Length)
@@ -117,19 +133,18 @@ namespace Commute.Simulation
             {
                 if ((graph.Nodes[entry].X - graph.Nodes[origin].X) * axis < -600) continue;
                 var access = graph.Route(origin, entry, road => road.Freeway ||
-                    (road.From == origin && road.To == avoid) ? float.PositiveInfinity : perceived[road.Id]);
+                    (road.From == origin && road.To == avoid) ? float.PositiveInfinity : ActualCost(road.Id));
                 if (access.Length == 0 && origin != entry) continue;
                 foreach (int exit in ramps)
                 {
                     if ((graph.Nodes[exit].X - graph.Nodes[entry].X) * axis < 1000) continue;
                     var freeway = graph.Route(entry, exit,
-                        road => road.Freeway ? perceived[road.Id] : float.PositiveInfinity);
+                        road => road.Freeway ? ActualCost(road.Id) : float.PositiveInfinity);
                     if (freeway.Length == 0) continue;
                     var local = graph.Route(exit, graph.Work,
-                        road => road.Freeway ? float.PositiveInfinity : perceived[road.Id]);
+                        road => road.Freeway ? float.PositiveInfinity : ActualCost(road.Id));
                     if (local.Length == 0 && exit != graph.Work) continue;
-                    float cost = access.Sum(id => perceived[id]) + freeway.Sum(id => perceived[id]) +
-                        local.Sum(id => perceived[id]);
+                    float cost = access.Sum(ActualCost) + freeway.Sum(ActualCost) + local.Sum(ActualCost);
                     if (cost >= bestCost) continue;
                     bestCost = cost;
                     best = access.Concat(freeway.Select(id => graph.OutsideLane[id])).Concat(local).ToArray();
@@ -140,45 +155,57 @@ namespace Commute.Simulation
 
         public void Update(Traffic traffic, int lane, float remaining, int choice, bool sampleTraffic = true)
         {
-            if (sampleTraffic && traffic.Tick % 40 == 0)
+            if (sampleTraffic && (ActualTraffic == null || traffic.Tick - ActualTraffic.SourceTick >= SampleIntervalTicks))
             {
-                reports.Enqueue(graph.Lanes.Select(traffic.Cost).ToArray());
-                if (reports.Count > DelayReports)
-                {
-                    var report = reports.Dequeue();
-                    for (int i = 0; i < report.Length; i++)
-                        perceived[i] = Math.Max(graph.Lanes[i].Length / graph.Lanes[i].Speed,
-                            report[i] * (1 + Bias * MathF.Sin(i * 1.31f)));
-                }
+                var observation = traffic.Observe();
+                var report = reporting.Report(observation);
+                if (report == null || !report.HasSameSource(observation) || report.SourceTick > observation.SourceTick)
+                    throw new InvalidOperationException("The reporting provider returned an incompatible traffic sample.");
+                ActualTraffic = observation;
+                ReportedTraffic = report;
             }
 
+            HasEta = false;
+            Eta = ActualEta = 0;
             if (lane < 0) return;
             int origin = graph.Lanes[lane].To;
-            if (lastNode != origin || traffic.Tick % 140 == 0)
+            // Keep the current choice's path through traffic refreshes. The legacy search runs at junctions.
+            if (lastNode != origin)
             {
+                int active = Math.Clamp(choice, 0, 2);
+                var previous = Routes.Length > active ? Routes[active] : Array.Empty<int>();
+                if (previous.Length > 0 && previous[0] == lane)
+                {
+                    // Keep the selected path as the player enters its next lane.
+                    previous = previous.Skip(1).ToArray();
+                }
+                else previous = null;
                 lastNode = origin;
-                var arterial = graph.Route(origin, graph.Work, road => perceived[road.Id] *
+                var arterial = graph.Route(origin, graph.Work, road => ActualCost(road.Id) *
                     (road.Freeway ? 10 : road.Class == RoadClass.Arterial ||
                         road.Class == RoadClass.Unclassified && road.Speed >= 17 && road.Speed < 20 ? 1 : 2.7f));
                 var freeway = FreewayRoute(origin, lane, arterial);
                 var backroad = graph.Route(origin, graph.Work,
-                    road => perceived[road.Id] * (road.Freeway || road.Class == RoadClass.Arterial || road.Class == RoadClass.Ramp ||
+                    road => ActualCost(road.Id) * (road.Freeway || road.Class == RoadClass.Arterial || road.Class == RoadClass.Ramp ||
                         road.Class == RoadClass.Unclassified && road.Speed > 16 ? 5f : 1));
                 if (backroad.SequenceEqual(arterial))
                 {
                     var usedRoads = new HashSet<int>(arterial.Select(id => graph.Lanes[id].Road));
                     var alternative = graph.Route(origin, graph.Work,
-                        road => perceived[road.Id] * (road.Freeway ? 9 : usedRoads.Contains(road.Road) ? 3 : 1));
+                        road => ActualCost(road.Id) * (road.Freeway ? 9 : usedRoads.Contains(road.Road) ? 3 : 1));
                     if (alternative.Length > 0) backroad = alternative;
                 }
                 Routes = new[] { arterial, freeway, backroad };
                 foreach (var route in Routes)
                     for (int i = 0; i < route.Length - 1; i++)
                         route[i] = graph.LaneForPocket(graph.Lanes[route[i]], graph.Lanes[route[i + 1]]).Id;
+                if (previous != null) Routes[active] = previous;
             }
-            if (Routes.Length == 0) return;
-            Eta = remaining * perceived[lane] / graph.Lanes[lane].Length
-                + Routes[Math.Clamp(choice, 0, Routes.Length - 1)].Sum(id => perceived[id]);
+            var selected = Routes[Math.Clamp(choice, 0, Routes.Length - 1)];
+            if (ReportedTraffic == null || (selected.Length == 0 && origin != graph.Work)) return;
+            ActualEta = EstimateRouteSeconds(ActualTraffic, lane, remaining, selected);
+            Eta = EstimateRouteSeconds(ReportedTraffic, lane, remaining, selected);
+            HasEta = true;
         }
     }
 
