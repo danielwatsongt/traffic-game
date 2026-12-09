@@ -57,6 +57,13 @@ namespace Commute.Tests
 
             AssertRail(new Vector3(-2050.014f, 65.65f, -1880.559f), 142.53f, 9.5f, 10.5f);
             AssertRail(new Vector3(-1718.172f, 43.25f, -1949.195f), 145.27f, 16, 17);
+            AssertRail(new Vector3(-1985.243f, 37.45f, 26.513f), 359.69f, 10.5f, 16);
+            AssertRail(new Vector3(-1706.006f, 26.05f, 527.837f), 307.45f, 4, 9);
+
+            var abovePatch = new Vector3(-2087.5044f, 47, -611.8573f);
+            Assert.That(Physics.Raycast(abovePatch, Vector3.down, out var pavement, 12, 1 << 9), Is.True);
+            Assert.That(Physics.Raycast(abovePatch, Vector3.down, out var grass, 12, 1 << 8), Is.True);
+            Assert.That(grass.point.y, Is.LessThan(pavement.point.y - .02f));
 
             static void AssertRail(Vector3 origin, float heading, float minimum, float maximum)
             {

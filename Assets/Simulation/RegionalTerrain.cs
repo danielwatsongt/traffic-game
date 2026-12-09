@@ -47,11 +47,13 @@ namespace Commute.Simulation
 
             float cut = natural, fill = natural, bestFill = 0;
             var position = new Vector2(x, z);
-            Apply(profile);
-            Apply(seams);
-            return cut < natural ? cut : fill;
+            float surface = natural, pavementCeiling = natural;
+            Apply(profile, paved: false);
+            surface = pavementCeiling = cut < natural ? cut : fill;
+            Apply(seams, paved: true);
+            return pavementCeiling;
 
-            void Apply(List<(Vector3 a, Vector3 b, float halfWidth, bool structure, float bedDepth)> segments)
+            void Apply(List<(Vector3 a, Vector3 b, float halfWidth, bool structure, float bedDepth)> segments, bool paved)
             {
                 if (segments == null) return;
                 foreach (var (a, b, halfWidth, structure, bedDepth) in segments)
@@ -65,7 +67,10 @@ namespace Commute.Simulation
                     float edgeBlend = Ease((distance - halfWidth + 1) / 4);
                     float elevation = a.Y + (b.Y - a.Y) * t - (.70f + (bedDepth - .70f) * edgeBlend);
                     float influence = 1 - Ease((distance - halfWidth - 11) / 29);
-                    if (elevation < natural)
+                    // The finished deck can be lower than fill from the original alignment.
+                    if (paved)
+                        pavementCeiling = Math.Min(pavementCeiling, surface + influence * (elevation - surface));
+                    else if (elevation < natural)
                         cut = Math.Min(cut, natural + influence * (elevation - natural));
                     else if (!structure && influence > bestFill)
                     {

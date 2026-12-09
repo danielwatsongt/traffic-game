@@ -41,6 +41,7 @@ namespace Commute.Gameplay
         private readonly Material green, red, signBlue, white, roof;
         private Material creek;
         private Font signFont;
+        private Material signInk;
         private Transform provingGround;
         private Vector3 provingSpawn;
         private const int SignFontSize = 48;
@@ -81,7 +82,7 @@ namespace Commute.Gameplay
             roads = network;
             generatedCity = city.WorldSeed.HasValue;
             buildingCity = generatedCity;
-            junctionOutlines = city.JunctionEdges;
+            junctionOutlines = (N3[][])city.JunctionEdges.Clone();
             if (city.IsFreewayRevolution)
             {
                 foreach (var street in city.Streets.Where(street => street.Structure))
@@ -184,8 +185,11 @@ namespace Commute.Gameplay
             Debug.Log($"COMMUTE road and frontage build {stageTimer.ElapsedMilliseconds} ms");
             yield return "Joining roads and baking collision";
             stageTimer.Restart();
+            if (city.IsFreewayRevolution) ExtendJunctionRailEdges(network);
             for (int node = 0; node < network.Nodes.Length; node++)
-                Junction(Unity(network.Nodes[node]), city.JunctionEdges[node], network.Controls[node] == Control.Merge, network, city.IsFreewayRevolution && node == city.Home);
+                Junction(Unity(network.Nodes[node]), junctionOutlines[node],
+                    network.Controls[node] == Control.Merge || elevatedSurfaceJunctions.Contains(node),
+                    network, city.IsFreewayRevolution && node == city.Home);
             if (city.IsFreewayRevolution)
             {
                 JoinRegionalBarriers(network);
@@ -734,6 +738,45 @@ namespace Commute.Gameplay
             }
         }
 
+        private bool IsRoadMouth(N3 a, N3 b) => mouths.Contains((a, b)) || mouths.Contains((b, a));
+
+        private void ExtendJunctionRailEdges(RoadNetwork network)
+        {
+            for (int node = 0; node < network.Nodes.Length; node++)
+            {
+                var outline = junctionOutlines[node];
+                // Grow the exposed corner only at surface bridges and two-mouth
+                // freeway seams. Interchange openings keep their established shape.
+                if (!elevatedSurfaceJunctions.Contains(node) &&
+                    (network.Controls[node] != Control.Merge || outline.Length != 4 ||
+                        Enumerable.Range(0, 4).Count(i => IsRoadMouth(outline[i], outline[(i + 1) % 4])) != 2))
+                    continue;
+                var extended = new List<N3>(outline.Length);
+                for (int i = 0; i < outline.Length; i++)
+                {
+                    var a = outline[i];
+                    var b = outline[(i + 1) % outline.Length];
+                    extended.Add(a);
+                    if (IsRoadMouth(a, b) || RailSpanClear(a, b)) continue;
+                    var delta = b - a;
+                    var normal = new N3(delta.Z, 0, -delta.X);
+                    if (normal.LengthSquared() < .01f) continue;
+                    normal = N3.Normalize(normal);
+                    if (N3.Dot(normal, (a + b) * .5f - network.Nodes[node]) < 0) normal = -normal;
+                    for (float width = 1; width <= 4; width++)
+                    {
+                        var first = N3.Lerp(a, b, .20f) + normal * width;
+                        var last = N3.Lerp(a, b, .80f) + normal * width;
+                        if (!RailSpanClear(a, first) || !RailSpanClear(first, last) || !RailSpanClear(last, b)) continue;
+                        extended.Add(first);
+                        extended.Add(last);
+                        break;
+                    }
+                }
+                junctionOutlines[node] = extended.ToArray();
+            }
+        }
+
         private void JoinRegionalBarriers(RoadNetwork network)
         {
             for (int node = 0; node < network.Nodes.Length; node++)
@@ -750,7 +793,7 @@ namespace Commute.Gameplay
                 {
                     var a = outline[i];
                     var b = outline[(i + 1) % outline.Length];
-                    if (mouths.Contains((a, b)) || mouths.Contains((b, a))) continue;
+                    if (IsRoadMouth(a, b)) continue;
                     var run = b - a;
                     if (run.LengthSquared() < .01f) continue;
                     var midpoint = (a + b) * .5f;
@@ -848,27 +891,30 @@ namespace Commute.Gameplay
             return false;
         }
 
-        private void GuardrailSegment(Vector3 a, Vector3 b)
+        private bool RailSpanClear(N3 a, N3 b)
         {
-            if (city.IsFreewayRevolution)
+            if (RailCrossesConnector(a, b)) return false;
+            float length = N3.Distance(a, b);
+            roads.Nearby((a + b) * .5f, length * .5f + 5, railCandidates);
+            int steps = Mathf.Max(1, Mathf.CeilToInt(length / 2));
+            foreach (int id in railCandidates)
             {
-                if (RailCrossesConnector(Numeric(a), Numeric(b))) return;
-                var center = Numeric((a + b) * .5f);
-                roads.Nearby(center, Vector3.Distance(a, b) * .5f + 5, railCandidates);
-                foreach (int id in railCandidates)
+                var lane = roads.Lanes[id];
+                for (int i = 0; i <= steps; i++)
                 {
-                    var lane = roads.Lanes[id];
-                    int steps = Mathf.Max(1, Mathf.CeilToInt(Vector3.Distance(a, b) / 2));
-                    for (int i = 0; i <= steps; i++)
-                    {
-                        var p = Numeric(Vector3.Lerp(a, b, (float)i / steps));
-                        lane.Project(p, out var closest);
-                        var delta = closest - p;
-                        if (Mathf.Abs(delta.Y) < 2.5f && delta.X * delta.X + delta.Z * delta.Z < RailClearance * RailClearance)
-                            return;
-                    }
+                    var p = N3.Lerp(a, b, (float)i / steps);
+                    lane.Project(p, out var closest);
+                    var delta = closest - p;
+                    if (Mathf.Abs(delta.Y) < 2.5f && delta.X * delta.X + delta.Z * delta.Z < RailClearance * RailClearance)
+                        return false;
                 }
             }
+            return true;
+        }
+
+        private void GuardrailSegment(Vector3 a, Vector3 b)
+        {
+            if (city.IsFreewayRevolution && !RailSpanClear(Numeric(a), Numeric(b))) return;
             var barrier = Box("Deck guardrail", (a + b) * .5f + Vector3.up * .48f,
                 new Vector3(.32f, .73f, Vector3.Distance(a, b) + .12f), Concrete);
             barrier.transform.rotation = Quaternion.LookRotation(b - a);
@@ -942,6 +988,7 @@ namespace Commute.Gameplay
             foreach (var mesh in meshes) Object.Destroy(mesh);
             foreach (var texture in textures) Object.Destroy(texture);
             Object.Destroy(signBlue);
+            if (signInk != null) Object.Destroy(signInk);
             Object.Destroy(white);
             Object.Destroy(roof);
             if (creek != null) Object.Destroy(creek);
@@ -1287,6 +1334,10 @@ namespace Commute.Gameplay
                 signFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
                 signFont.RequestCharactersInTexture("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 /-<>^←↑→",
                     SignFontSize, FontStyle.Bold);
+                signInk = new Material(Resources.Load<Shader>("SignLettering"))
+                {
+                    mainTexture = signFont.material.mainTexture
+                };
             }
             var glyphs = new List<CharacterInfo>();
             foreach (char character in label)
@@ -1326,7 +1377,7 @@ namespace Commute.Gameplay
             lettering.transform.SetParent(root, false);
             lettering.transform.SetPositionAndRotation(position, rotation);
             lettering.AddComponent<MeshFilter>().sharedMesh = mesh;
-            lettering.AddComponent<MeshRenderer>().sharedMaterial = signFont.material;
+            lettering.AddComponent<MeshRenderer>().sharedMaterial = signInk;
         }
 
         private bool PlaceSignPost(RoadNetwork network, Vector3 support, Vector3 sign)
