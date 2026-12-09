@@ -1,6 +1,6 @@
 
 param(
-    [ValidateSet('arterial', 'freeway', 'backroads', 'curb', 'audit')]
+    [ValidateSet('arterial', 'freeway', 'backroads', 'curb', 'audit', 'movement')]
     [string]$Route,
     [ValidateRange(0, 5000)]
     [int]$Density = 300,
@@ -11,6 +11,9 @@ param(
     [switch]$Manual,
     [switch]$Director,
     [switch]$Sprint0,
+    [switch]$Sprint1,
+    [ValidateRange(0, 99)]
+    [int]$Movement,
     [switch]$Reverse,
     [int]$WorldSeed = 197,
     [ValidateRange(10, 15)]
@@ -37,8 +40,10 @@ $Mode = if ($Manual -or $TimeScale -gt 1) { 'manual' } else { 'unity' }
 $Case = "$Route-$Density-$Mode-$TimeScale"
 if ($Route -eq 'audit') { $Case += "-node$AuditNode-${AuditSeconds}s" }
 elseif ($SimSeconds -ne 1100 -or $StallSeconds -ne 180) { $Case += "-limit$SimSeconds-stall$StallSeconds" }
+if ($Route -eq "movement") { $Case += "-$Movement" }
 if ($Headless) { $Case += '-headless' }
 if ($Sprint0) { $Case += "-sprint0" }
+elseif ($Sprint1) { $Case += "-sprint1" }
 elseif ($WorldSeed -ne 197 -or $CityBlocks -ne 13) { $Case += "-world$WorldSeed-b$CityBlocks" }
 if ($Reverse) { $Case += "-reverse" }
 if ($Director) { $Case += '-director' }
@@ -48,6 +53,7 @@ $Log = Join-Path $Root "Logs/drive-$Case.log"
 New-Item -ItemType Directory -Force -Path $Captures, (Split-Path $Log) | Out-Null
 $Choice = @{ arterial = 0; freeway = 1; backroads = 2; curb = 0; audit = 0 }[$Route]
 $Scenario = if ($Route -eq 'audit') { @('-commute-audit', $AuditSeconds, '-commute-node', $AuditNode) }
+    elseif ($Route -eq "movement") { @('-commute-movement', $Movement, '-commute-limit', $SimSeconds, '-commute-stall', $StallSeconds) }
     else { @('-commute-drive', $Choice, '-commute-limit', $SimSeconds, '-commute-stall', $StallSeconds) }
 $Arguments = $Scenario + @( '-commute-density', $Density, '-commute-time', $TimeScale,
     '-commute-method', $Mode, '-screen-fullscreen', '0',
@@ -59,7 +65,10 @@ else {
     if (!$NoCaptures) { $Arguments += @('-commute-captures', ('"{0}"' -f $Captures)) }
 }
 if ($Sprint0) { $Arguments += '-commute-sprint-0' }
-else { $Arguments += @('-commute-world-seed', $WorldSeed, '-commute-city-blocks', $CityBlocks) }
+else {
+    if ($Sprint1) { $Arguments += '-commute-sprint-1' }
+    $Arguments += @('-commute-world-seed', $WorldSeed, '-commute-city-blocks', $CityBlocks)
+}
 if ($Reverse) { $Arguments += "-commute-reverse" }
 if ($Route -eq 'curb') { $Arguments += '-commute-curb' }
 if ($Director) { $Arguments += '-commute-director' }

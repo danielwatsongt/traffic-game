@@ -12,16 +12,20 @@ namespace Commute.Simulation
         {
             public int From, To, Lanes;
             public float Width, Speed, Bend;
-            public bool Freeway, OneWay;
+            public bool Freeway, OneWay, Distributor;
             public RoadClass Class;
             public int PocketAt = -1;
             public Vector3[] Center, Pavement;
+            public Vector3[] Alignment;
+            public bool Structure;
+            public float Shoulder = 1.15f;
+            public bool Shared;
             public float[] CrossGrade;
             public bool HasParking => (Class == RoadClass.Local || Class == RoadClass.Collector) &&
                 (From * 3 + To) % 7 == 0;
             public bool HasParkingChicane => HasParking && Class == RoadClass.Local && (From + To) % 13 == 0;
             public float HalfPavement => Width * Lanes * (OneWay ? .5f : 1) +
-                (HasParking ? 2.75f : 1.15f);
+                (HasParking ? 2.75f : Shoulder);
             public bool Elevated;
         }
 
@@ -29,10 +33,14 @@ namespace Commute.Simulation
         public readonly List<Control> Controls = new();
         public readonly List<Street> Streets = new();
         public int Home, Work;
+        internal RegionalTrips Trips;
         public int? WorldSeed;
         public float FrontageDensity = 1;
         public const float HalfSize = 2000;
+        public float WorldHalfSize { get; private set; } = HalfSize;
+        public RegionalTerrain Terrain { get; private set; }
         public const float RoadHeight = .10f;
+        public const float GuardrailDrop = 2.6f;
         public Vector3[][] JunctionEdges { get; private set; }
 
         public static Vector3 Right(Vector3[] points, int i)
@@ -50,7 +58,7 @@ namespace Commute.Simulation
 
         public int Junction(float x, float z, Control control, float elevation = 0)
         {
-            Nodes.Add(new Vector3(x, Ground(x, z) + elevation, z));
+            Nodes.Add(new Vector3(x, GroundAt(x, z) + elevation, z));
             Controls.Add(control);
             return Nodes.Count - 1;
         }
@@ -67,8 +75,11 @@ namespace Commute.Simulation
             12 * MathF.Sin(x / 330) * MathF.Sin(z / 420) +
             7 * MathF.Cos((x - z) / 280) + 15 * MathF.Sin(z / 650);
 
+        public float GroundAt(float x, float z) => Terrain?.Height(x, z) ?? Ground(x, z);
+
         public RoadNetwork Bake()
         {
+            Terrain?.ClearSeamCuts();
             var lanes = new List<Lane>();
             var approaches = Nodes.Select(_ => new List<(Street road, Vector3 direction)>()).ToArray();
             foreach (var road in Streets)
@@ -78,8 +89,15 @@ namespace Commute.Simulation
                 var bend = lateral * (MathF.PI * road.Bend);
                 delta.Y = 0;
                 bool uphillRamp = Controls[road.From] != Control.Merge && Controls[road.To] == Control.Merge;
-                approaches[road.From].Add((road, Vector3.Normalize(uphillRamp ? delta : delta + bend)));
-                approaches[road.To].Add((road, Vector3.Normalize(-delta + bend)));
+                Vector3 start = uphillRamp ? delta : delta + bend, end = -delta + bend;
+                if (road.Alignment is { } alignment)
+                {
+                    start = alignment[1] - alignment[0];
+                    end = alignment[alignment.Length - 2] - alignment[alignment.Length - 1];
+                    start.Y = end.Y = 0;
+                }
+                approaches[road.From].Add((road, Vector3.Normalize(start)));
+                approaches[road.To].Add((road, Vector3.Normalize(end)));
             }
             var trims = new float[Nodes.Count];
             for (int node = 0; node < Nodes.Count; node++)
@@ -93,23 +111,51 @@ namespace Commute.Simulation
                     if (angle > MathF.PI * .55f) continue;
                     float required = (mouths[i].road.HalfPavement + mouths[j].road.HalfPavement + 2) /
                         (2 * MathF.Tan(Math.Max(.12f, angle * .5f)));
-                    trims[node] = Math.Max(trims[node], Math.Min(required, 78));
+                    trims[node] = Math.Max(trims[node], Math.Min(required, Terrain != null ? 115 : 78));
                 }
+            }
+            if (Trips?.MergeNames != null)
+            {
+                foreach (int node in Trips.MergeNames.Keys.Concat(Trips.ExitPocketStarts))
+                    trims[node] = Math.Max(trims[node], 43);
+                foreach (int node in Trips.FreewayPorts)
+                {
+                    var incoming = approaches[node].Where(mouth => mouth.road.To == node).ToArray();
+                    if (incoming.Any(m => m.road.Freeway) && incoming.Any(m => !m.road.Freeway))
+                        trims[node] = Math.Min(trims[node], 24);
+                }
+            }
+
+            foreach (var road in Streets)
+            {
+                if (road.Alignment == null) continue;
+                float length = road.Alignment.Zip(road.Alignment.Skip(1), Vector3.Distance).Sum();
+                trims[road.From] = Math.Min(trims[road.From], length * .43f);
+                trims[road.To] = Math.Min(trims[road.To], length * .43f);
             }
             var edges = Nodes.Select(_ => new List<Vector3>()).ToArray();
             var grades = Nodes.Select(node => new Vector3(
-                (Ground(node.X + 1, node.Z) - Ground(node.X - 1, node.Z)) * .5f, 0,
-                (Ground(node.X, node.Z + 1) - Ground(node.X, node.Z - 1)) * .5f)).ToArray();
+                (GroundAt(node.X + 1, node.Z) - GroundAt(node.X - 1, node.Z)) * .5f, 0,
+                (GroundAt(node.X, node.Z + 1) - GroundAt(node.X, node.Z - 1)) * .5f)).ToArray();
             var junctions = Nodes.ToArray();
             for (int node = 0; node < junctions.Length; node++)
             {
                 var center = junctions[node];
+                if (Terrain != null)
+                {
+                    var primary = approaches[node].Select(mouth => mouth.road)
+                        .Where(road => road.Alignment != null)
+                        .OrderByDescending(road => road.Freeway).ThenByDescending(road => road.Lanes)
+                        .ThenByDescending(road => road.Speed).FirstOrDefault();
+                    grades[node] = primary == null ? Vector3.Zero : ProfileGradient(primary, node);
+                    continue;
+                }
                 float lift = 0;
                 for (int angle = 0; angle < 12; angle++)
                 {
                     float bearing = angle * MathF.PI / 6;
                     var sample = new Vector3(MathF.Cos(bearing), 0, MathF.Sin(bearing)) * trims[node];
-                    lift = Math.Max(lift, Ground(center.X + sample.X, center.Z + sample.Z) -
+                    lift = Math.Max(lift, GroundAt(center.X + sample.X, center.Z + sample.Z) -
                         (center.Y + Vector3.Dot(grades[node], sample)));
                 }
                 junctions[node].Y += Math.Min(.8f, lift);
@@ -120,19 +166,19 @@ namespace Commute.Simulation
                 Vector3 a = Nodes[road.From], b = Nodes[road.To], difference = b - a;
                 var normal = Vector3.Normalize(new Vector3(difference.Z, 0, -difference.X));
                 int segments = Math.Clamp((int)(difference.Length() / 5), 8, 350);
-                var center = new Vector3[segments + 1];
+                var center = road.Alignment ?? new Vector3[segments + 1];
                 bool uphillRamp = Controls[road.From] != Control.Merge && Controls[road.To] == Control.Merge;
-                for (int i = 0; i <= segments; i++)
+                for (int i = 0; road.Alignment == null && i <= segments; i++)
                 {
                     float t = (float)i / segments;
                     float curve = uphillRamp ? MathF.PI * t * t * (1 - t) : MathF.Sin(MathF.PI * t);
                     var point = Vector3.Lerp(a, b, t) + normal * (road.Bend * curve);
-                    point.Y = Ground(point.X, point.Z) + (a.Y - Ground(a.X, a.Z)) * (1 - t)
-                        + (b.Y - Ground(b.X, b.Z)) * t;
+                    point.Y = GroundAt(point.X, point.Z) + (a.Y - GroundAt(a.X, a.Z)) * (1 - t)
+                        + (b.Y - GroundAt(b.X, b.Z)) * t;
                     center[i] = point;
                 }
                 road.Center = center;
-                road.Elevated = Controls[road.From] == Control.Merge || Controls[road.To] == Control.Merge;
+                road.Elevated = road.Structure || Controls[road.From] == Control.Merge || Controls[road.To] == Control.Merge;
                 var firstPoint = Trim(center, trims[road.From], false, out int first);
                 var lastPoint = Trim(center, trims[road.To], true, out int last);
                 var deck = new List<Vector3> { firstPoint };
@@ -143,21 +189,36 @@ namespace Commute.Simulation
                 deck.Add(lastPoint);
                 road.Pavement = deck.ToArray();
                 road.CrossGrade = new float[deck.Count];
+                bool reviseCut = false;
                 for (int i = 0; i < deck.Count; i++)
                 {
                     Vector3 p = road.Pavement[i];
                     Vector3 right = Right(road.Pavement, i);
-                    float start = Fade(Vector3.Distance(p, firstPoint));
-                    float finish = Fade(Vector3.Distance(p, lastPoint));
+                    float start = Fade(Vector3.Distance(p, firstPoint) - ProfileSeam(road.From));
+                    float finish = Fade(Vector3.Distance(p, lastPoint) - ProfileSeam(road.To));
+                    if (Terrain != null && start + finish > 1)
+                    {
+                        float weight = start + finish;
+                        start /= weight;
+                        finish /= weight;
+                    }
                     float startPlane = junctions[road.From].Y + Vector3.Dot(grades[road.From], p - junctions[road.From]);
                     float finishPlane = junctions[road.To].Y + Vector3.Dot(grades[road.To], p - junctions[road.To]);
-                    p.Y += (startPlane - p.Y) * start + (finishPlane - p.Y) * finish;
+                    float adjustment = (startPlane - p.Y) * start + (finishPlane - p.Y) * finish;
+                    p.Y += adjustment;
                     road.Pavement[i] = p;
-                    float crossGrade = (Ground(p.X + right.X, p.Z + right.Z) -
-                        Ground(p.X - right.X, p.Z - right.Z)) * .5f;
+                    reviseCut |= adjustment < -.25f;
+                    if (road.Alignment != null)
+                    {
+                        road.CrossGrade[i] = Vector3.Dot(grades[road.From] * start + grades[road.To] * finish, right);
+                        continue;
+                    }
+                    float crossGrade = (GroundAt(p.X + right.X, p.Z + right.Z) -
+                        GroundAt(p.X - right.X, p.Z - right.Z)) * .5f;
                     road.CrossGrade[i] = Vector3.Dot(grades[road.From] * start + grades[road.To] * finish, right)
                         + crossGrade * Math.Max(0, 1 - start - finish);
                 }
+                if (reviseCut && Terrain != null) Terrain.FitRoad(road, pavement: true);
                 int finishIndex = road.Pavement.Length - 1;
                 edges[road.From].Add(DeckPoint(road, 0, -road.HalfPavement));
                 edges[road.From].Add(DeckPoint(road, 0, road.HalfPavement));
@@ -177,12 +238,12 @@ namespace Commute.Simulation
                             int source = direction > 0 ? i : points.Length - 1 - i;
                             float offset = road.OneWay ? lane - (road.Lanes - 1) * .5f : lane + .5f;
                             float lateral = direction * road.Width * offset;
-                            if (road.HasParkingChicane)
+                            if ((road.HasParkingChicane || road.Shared))
                             {
                                 var middle = center[center.Length / 2];
                                 float blend = Math.Clamp((30 - Vector3.Distance(center[source], middle)) / 23, 0, 1);
                                 blend = blend * blend * (3 - 2 * blend);
-                                lateral += (-1.6f - lateral) * blend;
+                                lateral += ((road.Shared ? 0 : -1.6f) - lateral) * blend;
                             }
                             points[i] = DeckPoint(road, source, lateral);
                         }
@@ -191,8 +252,9 @@ namespace Commute.Simulation
                         lanes.Add(new Lane(lanes.Count, from, to, roadId,
                             lane > 0 ? startId + lane - 1 : -1, lane,
                             points, road.Width, road.Speed, road.Freeway, road.Class,
-                            road.HasParkingChicane ? (direction == 1 ? center.Length / 2 :
-                                center.Length - 1 - center.Length / 2) : -1, road.PocketAt == to && lane == 0));
+                            (road.HasParkingChicane || road.Shared) ? (direction == 1 ? center.Length / 2 :
+                                center.Length - 1 - center.Length / 2) : -1, road.PocketAt == to && lane == 0, road.Distributor,
+                            Terrain != null && (road.Freeway && lane >= 2 || road.Distributor && lane >= 1)));
                     }
                 }
             }
@@ -201,16 +263,70 @@ namespace Commute.Simulation
                 if (edge.Count == 2)
                 {
                     var node = junctions[index];
+                    if (IsFreewayRevolution && index == Home)
+                    {
+                        // Preserve the exact mouth chord and wrap the turning head behind it.
+                        var towardMouth = Vector3.Normalize(new Vector3(
+                            (edge[0].X + edge[1].X) * .5f - node.X, 0,
+                            (edge[0].Z + edge[1].Z) * .5f - node.Z));
+                        var across = new Vector3(towardMouth.Z, 0, -towardMouth.X);
+                        const float radius = 11.5f;
+                        for (int i = 0; i <= 24; i++)
+                        {
+                            float angle = MathF.PI * (.38f + i * 1.24f / 24);
+                            var offset = radius * (towardMouth * MathF.Cos(angle) + across * MathF.Sin(angle));
+                            edge.Add(node + offset + Vector3.UnitY * Vector3.Dot(grades[index], offset));
+                        }
+                        return ConvexOutline(edge, node);
+                    }
                     var lateral = (edge[1] - edge[0]) * .85f;
                     var approach = Vector3.Normalize((edge[0] + edge[1]) * .5f - node);
                     edge.Add(node - approach * 4 + lateral);
                     edge.Add(node - approach * 4 - lateral);
                 }
                 var origin = junctions[index];
+                if (IsFreewayRevolution && edge.Count == 4 && Controls[index] != Control.Merge &&
+                    approaches[index].All(mouth => mouth.road.Structure) &&
+                    origin.Y - GroundAt(origin.X, origin.Z) >= GuardrailDrop)
+                    WidenElevatedBend(edge, origin, grades[index]);
                 return ConvexOutline(edge, origin);
             }).ToArray();
-            return new RoadNetwork(junctions, lanes.ToArray(), Controls.ToArray(), Home, Work, JunctionEdges);
+            return new RoadNetwork(junctions, lanes.ToArray(), Controls.ToArray(), Home, Work, JunctionEdges, Trips);
         }
+
+        private static void WidenElevatedBend(List<Vector3> edge, Vector3 node, Vector3 grade)
+        {
+            // Points arrive in pairs, one pair for each road mouth. Keep their
+            // exact chords so the road openings stay free of guardrails.
+            var first = (edge[0] + edge[1]) * .5f - node;
+            var second = (edge[2] + edge[3]) * .5f - node;
+            first = Vector3.Normalize(new Vector3(first.X, 0, first.Z));
+            second = Vector3.Normalize(new Vector3(second.X, 0, second.Z));
+            if (Vector3.Dot(first, second) < -.7f) return;
+
+            var outward = -Vector3.Normalize(first + second);
+            var a = Vector3.Dot(edge[0] - edge[1], outward) > 0 ? edge[0] : edge[1];
+            var b = Vector3.Dot(edge[2] - edge[3], outward) > 0 ? edge[2] : edge[3];
+            var shoulder = outward * 4.5f;
+            shoulder.Y = Vector3.Dot(grade, shoulder);
+            edge.Add(Vector3.Lerp(a, b, .25f) + shoulder);
+            edge.Add(Vector3.Lerp(a, b, .75f) + shoulder);
+        }
+
+        private static Vector3 ProfileGradient(Street road, int node)
+        {
+            var line = road.Alignment;
+            bool forward = node == road.From;
+            int step = Math.Min(4, line.Length - 1);
+            var delta = forward ? line[step] - line[0] : line[line.Length - 1 - step] - line[line.Length - 1];
+            var horizontal = new Vector3(delta.X, 0, delta.Z);
+            float distance = Math.Max(.1f, horizontal.Length());
+            return horizontal / distance * Math.Clamp(delta.Y / distance, -.085f, .085f);
+        }
+
+        // The shoulder and the neighbouring travel lane can share pavement beyond
+        // the nominal merge mouth. Keep both strips on the junction plane there.
+        private float ProfileSeam(int node) => Terrain == null ? 0 : Controls[node] == Control.Merge ? 24 : 6;
 
         private static float Fade(float distance)
         {

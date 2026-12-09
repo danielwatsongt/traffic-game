@@ -65,9 +65,9 @@ namespace Commute.Simulation
                 side > 0 ? "Turn right" : "Turn left";
             bool ramp = next.Class == RoadClass.Ramp && graph.Controls[next.To] == Control.Merge ||
                 next.Class == RoadClass.Unclassified && !next.Freeway && next.Speed >= 20 && graph.Controls[next.To] == Control.Merge;
-            if (ramp || !lane.Freeway && next.Freeway) turn += " onto I-5";
+            if (ramp || !lane.Freeway && next.Freeway) turn += graph.Trips == null ? " onto I-5" : " onto the freeway";
             else if (lane.Freeway && !next.Freeway) turn += " to take the exit";
-            else if (next.Freeway) turn += " on I-5";
+            else if (next.Freeway) turn += graph.Trips == null ? " on I-5" : " on the freeway";
             else if (next.Speed >= 17) turn += " onto the arterial";
             return turn + (Remaining >= 1000 ? $" in {Remaining / 1000f:F1} km" : $" in {Math.Max(0, Math.Round(Remaining / 10) * 10):F0} m");
         }
@@ -82,6 +82,30 @@ namespace Commute.Simulation
 
         private int[] FreewayRoute(int origin, int current, int[] fallback)
         {
+            if (graph.Trips is { } region)
+            {
+                var incoming = graph.Lanes[current];
+                if (Routes.Length > 1)
+                {
+                    int previous = Array.FindIndex(Routes[1], id =>
+                        graph.Lanes[id].Road == incoming.Road && graph.Lanes[id].To == incoming.To);
+                    if (previous >= 0) return Routes[1].Skip(previous + 1).ToArray();
+                }
+                int avoidReturn = incoming.From;
+                if (System.Numerics.Vector3.Distance(graph.Nodes[origin], graph.Nodes[graph.Home]) < 1300)
+                {
+                    var access = graph.Route(origin, region.StackTransfer.Exit,
+                        road => perceived[road.Id] * (road.Freeway ? 1 : 2), avoidReturn);
+                    var transfer = graph.Route(region.StackTransfer.Exit, region.StackTransfer.Entrance,
+                        road => perceived[road.Id]);
+                    var local = graph.Route(region.StackTransfer.Entrance, graph.Work, road => perceived[road.Id]);
+                    if (access.Length > 0 && transfer.Length > 0 && local.Length > 0)
+                        return access.Concat(transfer).Concat(local).Select(id => graph.Lanes[id].Freeway
+                            ? graph.OutsideLane[id] : id).ToArray();
+                }
+                return graph.Route(origin, graph.Work, road => perceived[road.Id] *
+                    (road.Freeway || road.Class == RoadClass.Ramp ? 1 : 1.5f), avoidReturn);
+            }
             var ramps = Enumerable.Range(0, graph.Nodes.Length)
                 .Where(node => graph.Outgoing[node].Any(id => graph.Lanes[id].Freeway)).ToArray();
             int[] best = fallback;
@@ -114,9 +138,9 @@ namespace Commute.Simulation
             return best;
         }
 
-        public void Update(Traffic traffic, int lane, float remaining, int choice)
+        public void Update(Traffic traffic, int lane, float remaining, int choice, bool sampleTraffic = true)
         {
-            if (traffic.Tick % 40 == 0)
+            if (sampleTraffic && traffic.Tick % 40 == 0)
             {
                 reports.Enqueue(graph.Lanes.Select(traffic.Cost).ToArray());
                 if (reports.Count > DelayReports)

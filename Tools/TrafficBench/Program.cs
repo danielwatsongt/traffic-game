@@ -9,14 +9,48 @@ int Option(string key, int fallback)
 }
 
 var city = args.Contains("--sprint-0") ? City.FirstCommute()
+    : args.Contains("--sprint-2") ? City.FreewayRevolution(Option("--seed", City.DefaultWorldSeed))
     : City.BuildingTheCity(Option("--seed", City.DefaultWorldSeed), Option("--blocks", 13));
 var graph = city.Bake();
+if (args.Contains("--intersection-review"))
+{
+    Environment.ExitCode = IntersectionReview.Run(graph);
+    return;
+}
+int review = Array.IndexOf(args, "--freeway-review");
+if (city.IsFreewayRevolution && review >= 0 && review + 1 < args.Length)
+{
+    FreewayReview.Run(graph, args[review + 1]);
+    return;
+}
+int mapFile = Array.IndexOf(args, "--map");
+if (city.IsFreewayRevolution && mapFile >= 0 && mapFile + 1 < args.Length)
+{
+    LayoutMap.Write(args[mapFile + 1], city, graph);
+    return;
+}
+if (args.Contains("--movements") && graph.Trips is { } region)
+{
+    for (int i = 0; i < region.Movements.Length; i++)
+    {
+        var test = region.Movements[i];
+        var route = graph.MovementRoute(test);
+        Console.WriteLine($"{i:D2} {test.Name}: {string.Join(",", route)}");
+        if (route.Length == 0) Environment.ExitCode = 1;
+    }
+    return;
+}
+if (args.Contains("--layout-audit"))
+{
+    Environment.ExitCode = LayoutAudit.Run(city);
+    return;
+}
 Console.WriteLine($"City: {graph.Nodes.Length} nodes, {graph.JunctionCount} junctions, {graph.Lanes.Length} lanes");
 foreach (bool freeway in new[] { false, true })
 {
     double kilometers = city.Streets.Where(road => road.Freeway == freeway)
         .Sum(road => road.Center.Zip(road.Center.Skip(1),
-            (a, b) => System.Numerics.Vector3.Distance(a, b)).Sum()) / 1000;
+            (a, b) => System.Numerics.Vector3.Distance(a, b)).Sum()) / (city.IsFreewayRevolution && freeway ? 2000 : 1000);
     Console.WriteLine($"{(freeway ? "Freeway" : "Surface")} centerline: {kilometers:F2} km");
 }
 var connectivity = graph.CommuteConnectivity();
@@ -48,7 +82,7 @@ if (args.Contains("--world-only"))
 }
 if (args.Contains("--endurance"))
 {
-    Environment.ExitCode = Endurance.Run(graph, args.Skip(Array.IndexOf(args, "--endurance")).ToArray());
+    Environment.ExitCode = Endurance.Run(graph, args.Skip(Array.IndexOf(args, "--endurance")).ToArray(), Option("--endurance-seconds", 1800));
     return;
 }
 var bottleneck = graph.Lanes.Where(lane => lane.From == graph.Home).OrderByDescending(lane => lane.Speed).First();

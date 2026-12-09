@@ -22,6 +22,8 @@ try {
     Invoke-CheckedProcess $Unity "$EditorArgs -runTests -testPlatform PlayMode -testResults Logs/play-tests.xml -logFile Logs/play-tests.log"
     dotnet run --project Tools/TrafficBench -c Release
     if ($LASTEXITCODE -ne 0) { throw "Headless benchmark failed: $LASTEXITCODE" }
+    dotnet run --no-build --project Tools/TrafficBench -c Release -- --sprint-2 --layout-audit
+    if ($LASTEXITCODE -ne 0) { throw "Regional layout audit failed: $LASTEXITCODE" }
     if ($Build) {
         Invoke-CheckedProcess $Unity "$EditorArgs -quit -executeMethod Commute.Editor.CommuteBuild.Windows -logFile Logs/build.log"
         Invoke-CheckedProcess "$Root/Builds/BeThereInFive/BeThereInFive.exe" '-commute-smoke -batchmode -nographics -logFile Logs/player-smoke.log'

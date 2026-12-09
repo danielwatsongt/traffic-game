@@ -9,7 +9,7 @@ namespace Commute.Simulation
         public const int DefaultWorldSeed = 197;
         private const float Mph = .44704f;
 
-        public enum District { Residential, Commercial, Downtown, Industrial }
+        public enum District { Residential, Commercial, Downtown, Industrial, Rural, Recreation }
 
         public static readonly (string Name, float X, float Z, float Radius)[] ReservedSites =
         {

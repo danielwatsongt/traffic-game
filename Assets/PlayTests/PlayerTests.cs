@@ -1,5 +1,6 @@
 
 using System.Collections;
+using System.Linq;
 using Commute.Gameplay;
 using Commute.Simulation;
 using Commute.Presentation;
@@ -13,11 +14,61 @@ namespace Commute.Tests
     public sealed class PlayerTests
     {
         [UnityTest]
+        public IEnumerator JunctionTourVisitsEveryJunctionWhileTrafficIsHeld()
+        {
+            yield return SceneManager.LoadSceneAsync(0);
+            yield return new WaitUntil(() => Object.FindAnyObjectByType<CommuteGame>() is { Ready: true });
+            var game = Object.FindAnyObjectByType<CommuteGame>();
+            var player = Object.FindAnyObjectByType<PlayerCar>();
+            const System.Reflection.BindingFlags members = System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic;
+            var type = typeof(CommuteGame);
+            var graph = (RoadNetwork)type.GetField("graph", members).GetValue(game);
+            var traffic = (Traffic)type.GetField("traffic", members).GetValue(game);
+            var nodes = (int[])type.GetField("debugJunctions", members).GetValue(game);
+            var cursor = type.GetField("junctionCursor", members);
+            var blocked = type.GetField("junctionJumpBlocked", members);
+            var jump = type.GetMethod("JumpToJunction", members);
+            var hold = type.GetMethod("ToggleDiagnosticsHold", members);
+            int start = (int)type.GetMethod("NearestDebugJunction", members).Invoke(game, null);
+            Assert.That(nodes.Length, Is.EqualTo(graph.JunctionCount));
+            Assert.That(nodes.Length, Is.GreaterThan(0));
+            int tick = traffic.Tick;
+            int population = traffic.Active;
+            hold.Invoke(game, null);
+            try
+            {
+                for (int offset = 1; offset <= nodes.Length; offset++)
+                {
+                    jump.Invoke(game, new object[] { 1 });
+                    int expected = (start + offset) % nodes.Length;
+                    Assert.That(cursor.GetValue(game), Is.EqualTo(expected));
+                    Assert.That(blocked.GetValue(game), Is.False, $"Junction {nodes[expected]}");
+                    Assert.That(Vector3.Distance(player.Body.position, CityGeometry.Unity(graph.Nodes[nodes[expected]])),
+                        Is.LessThan(255), $"Junction {nodes[expected]}");
+                    Assert.That(player.Speed, Is.Zero);
+                }
+                jump.Invoke(game, new object[] { -1 });
+                Assert.That(cursor.GetValue(game), Is.EqualTo((start + nodes.Length - 1) % nodes.Length));
+                Assert.That(traffic.Tick, Is.EqualTo(tick));
+                Assert.That(traffic.Active, Is.EqualTo(population));
+            }
+            finally
+            {
+                hold.Invoke(game, null);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator BakedRoadsAndJunctionsHavePhysicalSupportAtLaneMouths()
         {
             yield return SceneManager.LoadSceneAsync(0);
+            yield return new WaitUntil(() => Object.FindAnyObjectByType<CommuteGame>() is { Ready: true });
             yield return new WaitForFixedUpdate();
-            var graph = City.BuildingTheCity().Bake();
+            var game = Object.FindAnyObjectByType<CommuteGame>();
+            var graph = (RoadNetwork)typeof(CommuteGame)
+                .GetField("graph", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .GetValue(game);
             foreach (var lane in graph.Lanes)
             {
                 AssertSupport(lane.At(0, out _), $"lane {lane.Id} start");
@@ -29,7 +80,7 @@ namespace Commute.Tests
                     AssertClearance(point, roadHeading, label);
                     AssertSupport(point, label);
                 }
-                foreach (int outgoing in graph.Outgoing[lane.To])
+                foreach (int outgoing in graph.LegalMovements[lane.Id])
                 {
                     if (graph.Lanes[outgoing].To == lane.From) continue;
                     var movement = graph.Movement(lane.Id, outgoing);
@@ -40,6 +91,241 @@ namespace Commute.Tests
                         AssertClearance(point, forward, $"movement {lane.Id}->{outgoing}");
                     }
                 }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ReportedBridgeJunctionHasPhysicalGuardrail()
+        {
+            yield return SceneManager.LoadSceneAsync(0);
+            yield return new WaitUntil(() => Object.FindAnyObjectByType<CommuteGame>() is { Ready: true });
+            Physics.SyncTransforms();
+
+            AssertRail(new Vector3(-2050.014f, 65.65f, -1880.559f), 142.53f, 9.5f, 10.5f);
+            AssertRail(new Vector3(-1718.172f, 43.25f, -1949.195f), 145.27f, 16, 17);
+            AssertRail(new Vector3(-1985.243f, 37.45f, 26.513f), 359.69f, 10.5f, 16);
+            AssertRail(new Vector3(-1706.006f, 26.05f, 527.837f), 307.45f, 4, 9);
+
+            var abovePatch = new Vector3(-2087.5044f, 47, -611.8573f);
+            Assert.That(Physics.Raycast(abovePatch, Vector3.down, out var pavement, 12, 1 << 9), Is.True);
+            Assert.That(Physics.Raycast(abovePatch, Vector3.down, out var grass, 12, 1 << 8), Is.True);
+            Assert.That(grass.point.y, Is.LessThan(pavement.point.y - .02f));
+
+            static void AssertRail(Vector3 origin, float heading, float minimum, float maximum)
+            {
+                var forward = Quaternion.Euler(0, heading, 0) * Vector3.forward;
+                var rail = Physics.RaycastAll(origin, forward, maximum)
+                    .FirstOrDefault(hit => hit.collider.name == "Deck guardrail");
+                Assert.That(rail.collider, Is.Not.Null, $"Missing rail ahead of {origin}");
+                Assert.That(rail.distance, Is.InRange(minimum, maximum));
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator SurfaceRoadEdgesAllowPhysicalDepartureAndReturn()
+        {
+            yield return SceneManager.LoadSceneAsync(0);
+            yield return new WaitUntil(() => Object.FindAnyObjectByType<CommuteGame>() is { Ready: true });
+            var game = Object.FindAnyObjectByType<CommuteGame>();
+            const System.Reflection.BindingFlags members = System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic;
+            typeof(CommuteGame).GetMethod("Restart", members).Invoke(game, new object[] { false, 0 });
+            yield return null;
+            var geometry = typeof(CommuteGame).GetField("world", members).GetValue(game);
+            var city = (City)typeof(CityGeometry).GetField("city", members).GetValue(geometry);
+            var car = Object.FindAnyObjectByType<PlayerCar>();
+            car.Scripted = true;
+            var samples = city.Streets.Where(road => !road.Elevated && !road.Freeway &&
+                road.Pavement.Length > 10 && road.Class != RoadClass.Ramp)
+                .SelectMany(road => Enumerable.Range(4, road.Pavement.Length - 8).Select(i =>
+                {
+                    var a = CityGeometry.Unity(road.Pavement[i] - road.Pavement[i - 3]).normalized;
+                    var b = CityGeometry.Unity(road.Pavement[i + 3] - road.Pavement[i]).normalized;
+                    return (road, i, grade: Mathf.Abs((a.y + b.y) * .5f), bend: Vector3.Angle(a, b));
+                })).ToArray();
+            var cases = new[]
+            {
+                samples.Where(x => !x.road.Shared).OrderBy(x => x.grade + x.bend * .005f),
+                samples.Where(x => !x.road.Shared).OrderBy(x => Mathf.Abs(x.grade - .06f)),
+                samples.Where(x => !x.road.Shared).OrderByDescending(x => x.bend),
+                samples.Where(x => x.road.Shared).OrderBy(x => Mathf.Abs(x.grade - .025f))
+            };
+            var mode = Physics.simulationMode;
+            game.enabled = false;
+            Physics.simulationMode = SimulationMode.Script;
+            try
+            {
+                foreach (var group in cases)
+                {
+                    bool exercised = false;
+                    foreach (var sample in group.Take(160))
+                    {
+                        var center = CityGeometry.Unity(sample.road.Pavement[sample.i]);
+                        var right = CityGeometry.Unity(City.Right(sample.road.Pavement, sample.i));
+                        float half = sample.road.HalfPavement;
+                        if (!ClearCrossing(right) || !ClearCrossing(-right)) continue;
+                        foreach (int side in new[] { -1, 1 })
+                        {
+                            var outward = right * side;
+                            var inner = center + outward * (half - 2.5f);
+                            Assert.That(Place(inner, outward), Is.True);
+                            var label = $"road {sample.road.From}->{sample.road.To}, sample {sample.i}, side {side}";
+                            Assert.That(DrivePast(outward, half + 3.6f), Is.True, label + " leaving");
+                            var outer = center + outward * (half + 4.6f);
+                            Assert.That(Place(outer, -outward), Is.True, label);
+                            bool returned = DrivePast(-outward, -(half - 1.8f));
+                            if (!returned)
+                            {
+                                var heights = Enumerable.Range(0, 19).Select(i =>
+                                {
+                                    float offset = half - 2.5f + i * .5f;
+                                    return Ground(center + outward * offset, out var hit)
+                                        ? $"{offset:F1}={hit.point.y - center.y:F2}/{hit.collider.gameObject.layer}"
+                                        : $"{offset:F1}=none";
+                                });
+                                Assert.Fail(label + $" returning: lateral {Vector3.Dot(car.Body.position - center, outward):F2}, " +
+                                    $"speed {car.Speed:F2}, profile {string.Join(", ", heights)}");
+                            }
+                        }
+                        exercised = true;
+                        break;
+
+                        bool ClearCrossing(Vector3 outward)
+                        {
+                            for (float offset = half - 3; offset <= half + 6; offset += 1)
+                            {
+                                var point = center + outward * offset;
+                                if (!Ground(point, out var ground) ||
+                                    Physics.CheckSphere(ground.point + Vector3.up * .8f, .8f, ~PlayerCar.GroundLayers,
+                                        QueryTriggerInteraction.Ignore)) return false;
+                            }
+                            return true;
+                        }
+
+                        bool DrivePast(Vector3 axis, float distance)
+                        {
+                            car.DriveForSmokeTest(.72f, 0, 0);
+                            for (int step = 0; step < 260; step++)
+                            {
+                                car.PhysicsStep();
+                                Physics.Simulate(.02f);
+                                if (Vector3.Dot(car.Body.position - center, axis) > distance) return true;
+                            }
+                            return false;
+                        }
+                    }
+                    Assert.That(exercised, Is.True, "No clear road-edge fixture found");
+                }
+            }
+            finally
+            {
+                Physics.simulationMode = mode;
+                game.enabled = true;
+            }
+
+            bool Place(Vector3 point, Vector3 forward)
+            {
+                if (!Ground(point, out var ground)) return false;
+                var rotation = Quaternion.LookRotation(Vector3.ProjectOnPlane(forward, ground.normal), ground.normal);
+                car.transform.SetPositionAndRotation(ground.point + Vector3.up * .62f, rotation);
+                car.Body.position = car.transform.position;
+                car.Body.rotation = rotation;
+                car.Body.linearVelocity = car.Body.angularVelocity = Vector3.zero;
+                Physics.SyncTransforms();
+                return true;
+            }
+
+            static bool Ground(Vector3 point, out RaycastHit hit) =>
+                Physics.Raycast(point + Vector3.up * 2.2f, Vector3.down, out hit, 4.4f, PlayerCar.GroundLayers);
+        }
+
+        [UnityTest]
+        public IEnumerator RecoveryUsesSupportedRoadLevelAndChargesOnlyOnSuccess()
+        {
+            yield return SceneManager.LoadSceneAsync(0);
+            yield return new WaitUntil(() => Object.FindAnyObjectByType<CommuteGame>() is { Ready: true });
+            var game = Object.FindAnyObjectByType<CommuteGame>();
+            const System.Reflection.BindingFlags members = System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic;
+            typeof(CommuteGame).GetMethod("Restart", members).Invoke(game, new object[] { false, 0 });
+            yield return null;
+            var recovery = typeof(CommuteGame).GetMethod("Recover", members);
+            var run = (CommuteRun)typeof(CommuteGame).GetField("run", members).GetValue(game);
+            var graph = (RoadNetwork)typeof(CommuteGame).GetField("graph", members).GetValue(game);
+            var geometry = typeof(CommuteGame).GetField("world", members).GetValue(game);
+            var city = (City)typeof(CityGeometry).GetField("city", members).GetValue(geometry);
+            var car = Object.FindAnyObjectByType<PlayerCar>();
+            var homeRoad = city.Streets.First(street => street.From == city.Home);
+            var steep = graph.Lanes.Where(lane => !lane.Freeway && lane.Class != RoadClass.Ramp)
+                .OrderByDescending(lane => Mathf.Abs(lane.Points[^1].Y - lane.Points[0].Y) / lane.Length).First();
+            var freeway = graph.Lanes.First(lane => lane.Freeway && lane.Length > 100 &&
+                lane.Id == graph.OutsideLane[lane.Id]);
+            var bridge = graph.Lanes.Where(lane => !lane.Freeway && lane.Class != RoadClass.Ramp &&
+                    city.Streets[lane.Road].Elevated)
+                .Select(lane => (lane, sample: lane.At(lane.Length * .5f, out _)))
+                .OrderByDescending(pair => pair.sample.Y - city.GroundAt(pair.sample.X, pair.sample.Z)).First();
+
+            int station = homeRoad.Pavement.Length / 2;
+            var surface = CityGeometry.Unity(homeRoad.Pavement[station]);
+            var right = CityGeometry.Unity(City.Right(homeRoad.Pavement, station));
+            var steepPoint = CityGeometry.Unity(steep.At(steep.Length * .55f, out _));
+            var freewayPoint = CityGeometry.Unity(freeway.At(freeway.Length * .4f, out var forward));
+            var shoulder = Vector3.Cross(Vector3.up, CityGeometry.Unity(forward)).normalized * (freeway.Width * .55f);
+
+            var priorMode = Physics.simulationMode;
+            game.enabled = false;
+            Physics.simulationMode = SimulationMode.Script;
+            try
+            {
+                Check(surface + right * (homeRoad.HalfPavement + 3.5f), "grass");
+                Check(surface + right * (homeRoad.HalfPavement + 1), "sidewalk");
+                Check(surface + right * (homeRoad.HalfPavement - .12f), "pavement edge");
+                Check(steepPoint, "steep grade");
+                Check(freewayPoint + shoulder, "freeway shoulder");
+                Check(CityGeometry.Unity(bridge.lane.At(bridge.lane.Length * .22f, out _)), "bridge approach");
+
+                var blocker = new GameObject("Blocked recovery fixture");
+                try
+                {
+                    blocker.AddComponent<BoxCollider>().size = new Vector3(18000, 360, 18000);
+                    Physics.SyncTransforms();
+                    float elapsed = run.Elapsed;
+                    Assert.That(recovery.Invoke(game, null), Is.EqualTo(false));
+                    Assert.That(run.Elapsed, Is.EqualTo(elapsed));
+                }
+                finally { Object.Destroy(blocker); }
+            }
+            finally
+            {
+                Physics.simulationMode = priorMode;
+                game.enabled = true;
+            }
+
+            void Check(Vector3 position, string label)
+            {
+                Assert.That(Physics.Raycast(position + Vector3.up * 2, Vector3.down, out var hit, 4,
+                    PlayerCar.GroundLayers), Is.True, label);
+                var before = hit.point + Vector3.up * .55f;
+                car.transform.SetPositionAndRotation(before, Quaternion.LookRotation(right));
+                car.Body.position = before;
+                car.Body.rotation = car.transform.rotation;
+                car.Body.linearVelocity = Vector3.zero;
+                car.Body.angularVelocity = Vector3.zero;
+                Physics.SyncTransforms();
+                float elapsed = run.Elapsed;
+                Assert.That(recovery.Invoke(game, null), Is.EqualTo(true), label);
+                Assert.That(run.Elapsed, Is.EqualTo(elapsed + 15), label);
+                Vector3 placed = car.Body.position;
+                Assert.That(Mathf.Abs(placed.y - before.y), Is.LessThan(3.5f), label);
+                Assert.That(Vector3.Distance(before, placed), Is.LessThan(35), label);
+                car.Scripted = true;
+                car.DriveForSmokeTest(.6f, 0, 0);
+                for (int i = 0; i < 65; i++)
+                {
+                    car.PhysicsStep();
+                    Physics.Simulate(.02f);
+                }
+                Assert.That(Vector3.Distance(placed, car.Body.position), Is.GreaterThan(.55f), label);
             }
         }
 
@@ -128,14 +414,23 @@ namespace Commute.Tests
             var previousSeed = seed.GetValue(null);
             try
             {
-                foreach (int target in new[] { 3300, 5000 })
+                yield return SceneManager.LoadSceneAsync(0);
+                yield return new WaitUntil(() => Object.FindAnyObjectByType<CommuteGame>() is { Ready: true });
+                var game = Object.FindAnyObjectByType<CommuteGame>();
+                const System.Reflection.BindingFlags members = System.Reflection.BindingFlags.Instance |
+                    System.Reflection.BindingFlags.NonPublic;
+                var restart = typeof(CommuteGame).GetMethod("Restart", members);
+                var recover = typeof(CommuteGame).GetMethod("Recover", members);
+                var graph = typeof(CommuteGame).GetField("graph", members);
+                var originalGraph = graph.GetValue(game);
+                foreach (int target in new[] { 3000, 5000 })
                 foreach (int trafficSeed in new[] { 23, 197, 812 })
                 {
-                    demand.SetValue(null, target);
-                    seed.SetValue(null, trafficSeed);
-                    yield return SceneManager.LoadSceneAsync(0);
+                    typeof(CommuteGame).GetField("seedEntry", members).SetValue(game, trafficSeed.ToString());
+                    restart.Invoke(game, new object[] { false, target });
+                    yield return null;
+                    Assert.That(graph.GetValue(game), Is.SameAs(originalGraph));
                     var car = Object.FindAnyObjectByType<PlayerCar>();
-                    var game = Object.FindAnyObjectByType<CommuteGame>();
                     var traffic = (Traffic)typeof(CommuteGame).GetField("traffic",
                         System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(game);
                     string label = $"target={target} seed={trafficSeed} active={traffic.Active}";
@@ -155,14 +450,14 @@ namespace Commute.Tests
                         blocker.AddComponent<BoxCollider>().size = new Vector3(1.85f, 1.08f, Traffic.CarLength);
                         blocker.AddComponent<Rigidbody>().isKinematic = true;
                         Assert.That(car.PlacementClear(occupied, car.Body.rotation), Is.False, label);
-                        Assert.That(car.RecoverToGround(), Is.True, label);
+                        Assert.That((bool)recover.Invoke(game, null), Is.True, label);
                         Assert.That(Vector3.Distance(occupied, car.Body.position), Is.GreaterThan(1.8f), label);
                         Assert.That(car.PlacementClear(car.Body.position, car.Body.rotation), Is.True, label);
-                        for (int i = 0; i < 5; i++)
-                        {
-                            yield return new WaitForFixedUpdate();
-                            Assert.That(car.PlacementClear(car.Body.position, car.Body.rotation), Is.True, label);
-                        }
+                        car.Scripted = true;
+                        car.DriveForSmokeTest(.5f, 0, 0);
+                        var recovered = car.Body.position;
+                        for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+                        Assert.That(Vector3.Distance(recovered, car.Body.position), Is.GreaterThan(.6f), label);
                     }
                     finally { Object.Destroy(blocker); }
                 }
@@ -178,6 +473,7 @@ namespace Commute.Tests
         public IEnumerator SceneRestartsAndPlayerRespondsToThrottle()
         {
             yield return SceneManager.LoadSceneAsync(0);
+            yield return new WaitUntil(() => Object.FindAnyObjectByType<CommuteGame>() is { Ready: true });
             var game = Object.FindAnyObjectByType<CommuteGame>();
             var car = Object.FindAnyObjectByType<PlayerCar>();
             Assert.That(game, Is.Not.Null);
@@ -189,7 +485,20 @@ namespace Commute.Tests
             Assert.That(Vector3.Distance(initial, car.Body.position), Is.GreaterThan(4));
             Assert.That(Mathf.Abs(car.Body.position.y - initial.y), Is.LessThan(6));
 
-            yield return SceneManager.LoadSceneAsync(0);
+            const System.Reflection.BindingFlags fields = System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic;
+            var graph = typeof(CommuteGame).GetField("graph", fields);
+            var world = typeof(CommuteGame).GetField("world", fields);
+            var initialGraph = graph.GetValue(game);
+            var initialWorld = world.GetValue(game);
+            for (int i = 0; i < 3; i++)
+            {
+                typeof(CommuteGame).GetMethod("Restart", fields).Invoke(game, new object[] { false, 300 });
+                yield return null;
+                Assert.That(graph.GetValue(game), Is.SameAs(initialGraph));
+                Assert.That(world.GetValue(game), Is.SameAs(initialWorld));
+                Assert.That(Object.FindObjectsByType<PlayerCar>(FindObjectsSortMode.None), Has.Length.EqualTo(1));
+            }
             var restarted = Object.FindAnyObjectByType<PlayerCar>();
             Assert.That(restarted, Is.Not.Null);
             Assert.That(restarted.Scripted, Is.False);

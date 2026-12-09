@@ -7,13 +7,13 @@ internal static class Endurance
     private record struct Sample(int Id, int Lane, int Next, bool Crossing, Vector3 Position, Vector3 Heading);
     private const float CellSize = 5;
 
-    public static int Run(RoadNetwork graph, string[] args)
+    public static int Run(RoadNetwork graph, string[] args, int seconds = 1800)
     {
         bool passed = true;
-        var targets = args.Skip(1).Select(int.Parse).ToArray();
+        var targets = args.Skip(1).TakeWhile(value => !value.StartsWith("--", StringComparison.Ordinal)).Select(int.Parse).ToArray();
         foreach (int target in targets.Length == 0 ? new[] { 300, 700, 1000, 2500, 5000 } : targets)
         {
-            const int ticks = 30 * 60 * 20;
+            int ticks = Math.Clamp(seconds, 60, 3600) * 20;
             var sim = new Traffic(graph, 197, target);
             var previous = new Dictionary<int, (Sample sample, int stopped)>();
             var cells = new Dictionary<(int, int), int>();
@@ -21,7 +21,8 @@ internal static class Endurance
             var nextInCell = new int[target];
             var timings = new double[ticks];
             int illegal = 0, jumps = 0, wrongHeading = 0, overlaps = 0, persistent = 0;
-            int maxStopped = 0, minActive = target;
+            int maxStopped = 0, minActive = target, longStopsEnded = 0;
+            string longestStop = "";
             var priorContacts = new HashSet<(int, int)>();
             var contacts = new HashSet<(int, int)>();
             using var process = Process.GetCurrentProcess();
@@ -51,9 +52,19 @@ internal static class Endurance
                             jumps++;
                         if (motion.LengthSquared() > .1f * .1f &&
                             Vector3.Dot(Vector3.Normalize(motion), heading) < .5f)
-                            wrongHeading++;
+                        {
+                            if (wrongHeading++ == 0)
+                                Console.WriteLine($"First heading deviation at {i * Traffic.Dt:F2}s: " +
+                                    $"{prior.sample} -> {sample}, lane change from {car.PreviousLane}");
+                        }
                         stopped = car.Speed < .25f ? prior.stopped + 1 : 0;
-                        maxStopped = Math.Max(maxStopped, stopped);
+                        if (stopped == 0 && prior.stopped >= 120 / Traffic.Dt) longStopsEnded++;
+                        if (stopped > maxStopped)
+                        {
+                            maxStopped = stopped;
+                            longestStop = $"car {car.Id}, lane {car.Lane}, next {car.Next}, " +
+                                $"{car.StopReason}, at {(i + 1) * Traffic.Dt:F1}s";
+                        }
                     }
                     previous[car.Id] = (sample, stopped);
                     var cell = ((int)MathF.Floor(position.X / CellSize), (int)MathF.Floor(position.Z / CellSize));
@@ -113,6 +124,7 @@ internal static class Endurance
                     $"{car.StopReason}, blocker {car.BlockingId}, crossing {car.InJunction}");
             Array.Sort(timings);
             process.Refresh();
+            Console.WriteLine($"Peak stop location: {longestStop}. Stops of at least 120s that ended: {longStopsEnded}.");
             Console.WriteLine($"{target} min active {minActive}, max stop {maxStopped * Traffic.Dt:F1}s, " +
                 $"illegal {illegal}, jumps {jumps}, heading deviations {wrongHeading}, " +
                 $"overlap samples {overlaps}, consecutive {persistent}, " +

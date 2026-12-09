@@ -57,10 +57,15 @@ namespace Commute.Presentation
             }
         }
 
+        private readonly int[] fixedRoute;
+        private readonly CityGeometry world;
+
         public CommuteDriveValidation(RoadNetwork graph, Traffic traffic, PlayerCar car, CommuteRun run,
             int choice, string captures, bool curbExercise, Action<string> renderCapture, int requestedRate, bool manual,
-            float timeLimit, float stallLimit)
+            float timeLimit, float stallLimit, CityGeometry world, int[] fixedRoute = null)
         {
+            this.world = world;
+            this.fixedRoute = fixedRoute;
             this.graph = graph; this.traffic = traffic; this.car = car; this.run = run;
             this.choice = choice; this.captures = captures; this.curbExercise = curbExercise;
             this.renderCapture = renderCapture;
@@ -82,7 +87,7 @@ namespace Commute.Presentation
 
         private void Build(Navigation gps)
         {
-            int incoming = gps.MatchedLane;
+            int incoming = fixedRoute?[0] ?? gps.MatchedLane;
             var first = graph.Lanes[incoming];
             var position = CityGeometry.Numeric(car.Body.position);
             float along = first.Project(position, out _);
@@ -117,7 +122,8 @@ namespace Commute.Presentation
                 if (first.Project(point, out _) > along + .15f)
                     Add(CityGeometry.Unity(point), first, false, first.Speed);
             }
-            foreach (int id in gps.Routes[choice])
+            var route = fixedRoute == null ? gps.Routes[choice] : fixedRoute.Skip(1).ToArray();
+            foreach (int id in route)
             {
                 var lane = graph.Lanes[id];
                 var movement = graph.Movement(incoming, id);
@@ -125,13 +131,24 @@ namespace Commute.Presentation
                 foreach (var point in movement.Points)
                     Add(CityGeometry.Unity(point), prior, true,
                         movement.Freeway ? 18 : graph.Controls[prior.To] == Control.Merge ? 8 : 9);
-                foreach (var point in lane.Points)
-                    Add(CityGeometry.Unity(point), lane, false, lane.Speed);
+                if (fixedRoute != null && id == route[^1])
+                {
+                    float endpoint = Mathf.Min(lane.Length - 4, 125);
+                    foreach (var point in lane.Points)
+                    {
+                        if (lane.Project(point, out _) >= endpoint) break;
+                        Add(CityGeometry.Unity(point), lane, false, lane.Speed);
+                    }
+                    Add(CityGeometry.Unity(lane.At(endpoint, out _)), lane, false, 4);
+                }
+                else
+                    foreach (var point in lane.Points)
+                        Add(CityGeometry.Unity(point), lane, false, lane.Speed);
                 incoming = id;
             }
-            Add(CityGeometry.Unity(graph.Nodes[graph.Work]), graph.Lanes[incoming], true, 4);
+            if (fixedRoute == null) Add(CityGeometry.Unity(graph.Nodes[graph.Work]), graph.Lanes[incoming], true, 4);
             Debug.Log($"DRIVE start route={choice} target={traffic.Target} routeMeters={path[path.Count - 1].Distance:F0} " +
-                $"roads={string.Join(",", gps.Routes[choice])}");
+                $"roads={string.Join(",", route)}");
         }
 
         private Vector3 CurbPoint(Lane lane, float along, float travel, int transition)
@@ -140,7 +157,7 @@ namespace Commute.Presentation
             float t = Mathf.Clamp01(Mathf.Min(travel - transition, transition + 60 - travel) / 15);
             position += Vector3.Cross(Vector3.up, CityGeometry.Unity(heading)).normalized *
                 Mathf.SmoothStep(0, curbOffset, t);
-            if (t > .6f) position.y = City.Ground(position.x, position.z);
+            if (t > .6f) position.y = world.GroundAt(position.x, position.z);
             return position;
         }
 
@@ -151,7 +168,7 @@ namespace Commute.Presentation
             if (path.Count == 0)
             {
                 car.DriveForSmokeTest(0, 1, 0);
-                if (gps.MatchedLane < 0 || gps.Routes.Length <= choice) return;
+                if (fixedRoute == null && (gps.MatchedLane < 0 || gps.Routes.Length <= choice)) return;
                 Build(gps);
             }
 
@@ -180,7 +197,7 @@ namespace Commute.Presentation
             maxDeviation = Mathf.Max(maxDeviation, Mathf.Sqrt(close));
             var current = path[at];
             float remaining = path[path.Count - 1].Distance - station;
-            if ((curbExercise && remaining < 3 && car.Speed < 2.3f) || run.Arrival >= 0)
+            if (((curbExercise || fixedRoute != null) && remaining < 3 && car.Speed < 2.3f) || run.Arrival >= 0)
             {
                 car.DriveForSmokeTest(0, 1, 0);
                 float penaltyStart = run.Elapsed;
@@ -226,7 +243,16 @@ namespace Commute.Presentation
                         Debug.Log($"DRIVE contact-near {collider.name} pos={collider.transform.position:F1} " +
                             $"kinematic={collider.attachedRigidbody?.isKinematic}");
                 Debug.LogError($"DRIVE blocked at lane={current.Lane.Id} station={station:F1} offset={Mathf.Sqrt(close):F1} " +
-                    $"ground={position.y:F1} speed={car.Speed:F1} reason={reason} guidance={gps.Guidance(choice)}");
+                    $"position={position:F2} ground={position.y:F1} speed={car.Speed:F1} reason={reason} guidance={gps.Guidance(choice)}");
+                var nose = position + car.Body.rotation * Vector3.forward * 2;
+                var side = car.Body.rotation * Vector3.right;
+                foreach (int wheelSide in new[] { -1, 0, 1 })
+                {
+                    var probe = nose + side * (wheelSide * .85f);
+                    if (Physics.Raycast(probe + Vector3.up * 3f, Vector3.down, out var hit, 6,
+                        PlayerCar.GroundLayers))
+                        Debug.Log($"DRIVE support side={wheelSide} hit={hit.collider.name} y={hit.point.y:F2} normal={hit.normal:F2}");
+                }
                 Capture("blocked");
                 Finish(false);
                 return;
@@ -259,8 +285,14 @@ namespace Commute.Presentation
             {
                 var lane = current.Lane;
                 float left = lane.Length - lane.Project(CityGeometry.Numeric(position), out _);
-                if (left > 3.8f && left < 90 && graph.Controls[lane.To] == Control.Signal && !traffic.Green(lane))
-                    desired = Mathf.Min(desired, Mathf.Sqrt(Mathf.Max(0, left - 4.2f) * 5.6f));
+                if (left > 3.8f && left < 90 && graph.Controls[lane.To] == Control.Signal)
+                {
+                    int next = at + 1;
+                    while (next < path.Count && path[next].Lane == lane) next++;
+                    var exit = next < path.Count ? path[next].Lane : null;
+                    if (!traffic.SignalAllows(lane, exit))
+                        desired = Mathf.Min(desired, Mathf.Sqrt(Mathf.Max(0, left - 4.2f) * 5.6f));
+                }
             }
 
             var front = car.Body.rotation * Vector3.forward;
@@ -320,8 +352,14 @@ namespace Commute.Presentation
                 Capture("freeway-ramp");
             if (current.Lane.Freeway && photographed.Add("freeway"))
                 Capture("freeway-driving");
-            if (position.x > 1100 && photographed.Add("work"))
-                Capture("employment-district");
+            if (graph.Trips == null ? position.x > 1100 :
+                Vector3.Distance(position, CityGeometry.Unity(graph.Nodes[graph.Work])) < 260)
+            {
+                if (photographed.Add("work")) Capture("employment-district");
+            }
+            if (graph.Trips != null && course.normalized.y < -.032f &&
+                CityGeometry.Unity(graph.Nodes[graph.Home]).y - position.y > 9 && photographed.Add("mesa-descent"))
+                Capture("mesa-descent");
             if (desired < 2.5f && car.Speed < 5 && hits > 1 && photographed.Add("queue"))
             {
                 Capture("queue");

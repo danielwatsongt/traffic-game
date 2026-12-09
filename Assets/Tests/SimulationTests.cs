@@ -114,6 +114,38 @@ namespace Commute.Tests
         }
 
         [Test]
+        public void SharedStreetQueuesUseTheLeadDriversForPriority()
+        {
+            var city = City.FreewayRevolution();
+            var graph = city.Bake();
+            int road = city.Streets.FindIndex(street => street.Shared && street.Pavement.Length > 20);
+            var first = graph.Lanes.First(lane => lane.Road == road);
+            var opposing = graph.Lanes[graph.ChicaneOpposingLane[first.Id]];
+            var traffic = new Traffic(graph, 197, 0);
+
+            Driver Approach(Lane lane, int id, float distance) => new Driver
+            {
+                Id = id, Lane = lane.Id, Destination = lane.To,
+                Along = lane.ChicaneCenter - Lane.ChicaneClearance - distance,
+                Desired = 1, Headway = 1.2f, Route = Array.Empty<int>()
+            };
+
+            traffic.Drivers.Add(Approach(first, 3, 0));
+            traffic.Drivers.Add(Approach(first, 1, 8));
+            traffic.Drivers.Add(Approach(opposing, 4, 0));
+            traffic.Drivers.Add(Approach(opposing, 2, 8));
+            for (int i = 0; i < 2600 && traffic.CompletedJourneys < 4; i++)
+            {
+                traffic.Step(Array.Empty<Obstacle>());
+                bool Inside(Driver car, Lane lane) => car.Lane == lane.Id &&
+                    Math.Abs(car.Along - lane.ChicaneCenter) < 22;
+                Assert.That(traffic.Drivers.Any(car => Inside(car, first)) &&
+                    traffic.Drivers.Any(car => Inside(car, opposing)), Is.False);
+            }
+            Assert.That(traffic.CompletedJourneys, Is.EqualTo(4));
+        }
+
+        [Test]
         public void CityHasDistinctRoutesAndValidConnections()
         {
             var graph = City.FirstCommute().Bake();
@@ -298,6 +330,249 @@ namespace Commute.Tests
             }
             Assert.That(traffic.CompletedMovements, Is.EqualTo(count));
             Assert.That(traffic.Active, Is.Zero);
+        }
+
+        [Test]
+        public void ClearRegionalFreewayMovementsRetainSpeedAtLaneBoundaries()
+        {
+            var graph = City.FreewayRevolution().Bake();
+            var movements = graph.Trips.Movements;
+            foreach (var fixture in new[] { movements[0], movements[2],
+                movements.First(item => item.Through && item.Name.EndsWith("through")),
+                movements.First(item => item.Name.EndsWith("off-ramp")),
+                movements.First(item => item.Name.EndsWith("on-ramp")) })
+            {
+                var route = graph.MovementRoute(fixture);
+                for (int i = 0; i < route.Length - 1; i++)
+                {
+                    var approach = graph.Lanes[route[i]];
+                    var exit = graph.Lanes[route[i + 1]];
+                    if (graph.Controls[approach.To] != Control.Merge) continue;
+                    var traffic = new Traffic(graph, 197, 0);
+                    var driver = new Driver { Id = 1, Lane = approach.Id, Along = approach.Length - .06f,
+                        Speed = Math.Min(approach.Speed, exit.Speed), Desired = 1, Headway = 1.2f,
+                        Route = new[] { exit.Id }, RouteIndex = 0, Destination = exit.To };
+                    traffic.Drivers.Add(driver);
+                    for (int tick = 0; tick < 700 && driver.Lane == approach.Id; tick++)
+                    {
+                        traffic.Step(Array.Empty<Obstacle>());
+                        Assert.That(driver.Speed, Is.GreaterThan(Math.Min(approach.Speed, exit.Speed) * .65f),
+                            $"{fixture.Name} {approach.Id}->{exit.Id} at tick {tick}: {driver.StopReason}");
+                    }
+                    Assert.That(driver.Lane, Is.EqualTo(exit.Id), fixture.Name);
+                }
+            }
+        }
+
+        [Test]
+        public void RegionalArterialsUseSignalsAndLeftArrowOnlyReleasesLeftTurns()
+        {
+            var graph = City.FreewayRevolution(197).Bake();
+            Assert.That(graph.Controls[24], Is.EqualTo(Control.Signal));
+            var traffic = new Traffic(graph, 197, 0);
+            var approach = graph.Lanes[126];
+            var through = graph.Lanes[37];
+            var left = graph.Lanes[90];
+            var crossingRoad = graph.Lanes[92];
+            while (traffic.Tick < 960 && traffic.SignalFor(approach) != SignalAspect.LeftArrow)
+                traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(traffic.SignalFor(approach), Is.EqualTo(SignalAspect.LeftArrow));
+            Assert.That(traffic.SignalFor(crossingRoad), Is.EqualTo(SignalAspect.Red));
+            Assert.That(traffic.SignalAllows(approach, left), Is.True);
+            Assert.That(traffic.SignalAllows(graph.Lanes[128], left), Is.False);
+            Assert.That(traffic.SignalAllows(approach, through), Is.False);
+            for (int i = 0; i < 50; i++) traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(traffic.Green(approach), Is.True);
+            Assert.That(traffic.SignalAllows(approach, through), Is.True);
+        }
+
+        [Test]
+        public void SouthValleyKeepsAllFiveApproachesInACompactJunction()
+        {
+            var city = City.FreewayRevolution(197);
+            var graph = city.Bake();
+            const int southValley = 25;
+            var outline = city.JunctionEdges[southValley];
+            Assert.That(graph.Controls[southValley], Is.EqualTo(Control.Signal));
+            Assert.That(graph.Incoming[southValley].Select(id => graph.Lanes[id].From).Distinct().Count(), Is.EqualTo(5));
+            Assert.That(outline.Max(point => point.X) - outline.Min(point => point.X), Is.LessThan(60));
+            Assert.That(outline.Max(point => point.Z) - outline.Min(point => point.Z), Is.LessThan(60));
+        }
+
+        [Test]
+        public void StraightTrafficKeepsItsLaneAcrossSignalBeforePreparingForNextTurn()
+        {
+            var graph = City.FreewayRevolution(197).Bake();
+            var traffic = new Traffic(graph, 197, 0);
+            var approach = graph.Lanes[126];
+            Assert.That(graph.AllowsMovement(126, 38), Is.False);
+            Assert.That(graph.AllowsMovement(126, 36), Is.True);
+            Assert.That(graph.MovementsConflict(126, 36, 128, 38), Is.False);
+            while (traffic.Tick < 960 && !traffic.Green(approach)) traffic.Step(Array.Empty<Obstacle>());
+            var driver = new Driver { Id = 1701, Lane = 126, Along = approach.Length - Traffic.RegionalStopSetback,
+                Desired = 1, Headway = 1.2f, Route = new[] { 36, 307 }, Destination = graph.Lanes[307].To };
+            var neighbor = new Driver { Id = 2, Lane = 128,
+                Along = graph.Lanes[128].Length - Traffic.RegionalStopSetback,
+                Desired = 1, Headway = 1.2f, Route = new[] { 38, 42 }, Destination = graph.Lanes[42].To };
+            traffic.Drivers.Add(driver);
+            traffic.Drivers.Add(neighbor);
+            for (int i = 0; i < 140 && (!driver.InJunction || !neighbor.InJunction); i++)
+                traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(driver.Next, Is.EqualTo(36));
+            Assert.That(neighbor.Next, Is.EqualTo(38));
+            Assert.That(driver.InJunction && neighbor.InJunction, Is.True);
+        }
+
+        [TestCase(0)]
+        [TestCase(1)]
+        public void D5EastOffRampSelectsTheDedicatedTurnLane(int side)
+        {
+            var graph = City.FreewayRevolution().Bake();
+            var movement = graph.Trips.Movements.Single(item => item.Name == "D5 B east off-ramp");
+            var run = graph.MovementRoute(movement);
+            Assert.That(run.Length, Is.EqualTo(4));
+            var stem = graph.Lanes[run[1]];
+            var pocket = graph.Incoming[movement.To].Select(id => graph.Lanes[id])
+                .Single(lane => graph.IsRampTurnLane(lane) && lane.Side == side);
+            var otherPocket = graph.Incoming[movement.To].Select(id => graph.Lanes[id])
+                .Single(lane => graph.IsRampTurnLane(lane) && lane.Side != side);
+            int exit = graph.LegalMovements[pocket.Id].First(id => graph.Lanes[id].Class == RoadClass.Arterial);
+            Assert.That(graph.AllowsMovement(otherPocket.Id, exit), Is.False);
+            var traffic = new Traffic(graph, 197, 0);
+            var car = new Driver { Id = 1, Lane = stem.Id, Along = stem.Length - 4, Speed = 8,
+                Desired = 1, Headway = 1.2f, Route = new[] { otherPocket.Id, exit }, Destination = graph.Lanes[exit].To };
+            traffic.Drivers.Add(car);
+            for (int i = 0; i < 200 && car.Lane == stem.Id; i++) traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(car.Lane, Is.EqualTo(pocket.Id));
+            for (int i = 0; i < 1600 && car.Lane == pocket.Id; i++) traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(graph.Lanes[car.Lane].Road, Is.EqualTo(graph.Lanes[exit].Road));
+        }
+
+        [Test]
+        public void OutsideArterialLaneReroutesInsteadOfTurningLeft()
+        {
+            var graph = City.FreewayRevolution(197).Bake();
+            var outside = graph.Lanes[44];
+            var turn = graph.Lanes[23];
+            Assert.That(graph.SignalLeftTurn(outside, turn), Is.True);
+            Assert.That(graph.AllowsMovement(outside.Id, turn.Id), Is.False);
+            Assert.That(graph.AllowsMovement(42, turn.Id), Is.True);
+
+            var traffic = new Traffic(graph, 197, 0);
+            var driver = new Driver { Id = 1562, Lane = outside.Id, Along = outside.Length - Traffic.RegionalStopSetback,
+                Desired = 1, Headway = 1.2f, Route = new[] { turn.Id }, Destination = turn.To };
+            traffic.Drivers.Add(driver);
+            traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(driver.Next, Is.GreaterThanOrEqualTo(0));
+            Assert.That(graph.AllowsMovement(outside.Id, driver.Next), Is.True);
+            Assert.That(graph.Lanes[driver.Next].To, Is.Not.EqualTo(outside.From));
+            Assert.That(graph.Lanes[driver.Route[^1]].To, Is.EqualTo(turn.To));
+        }
+
+        [TestCase(756, 598, 76)]
+        [TestCase(46, 599, 23)]
+        public void DriverWhoMissesFinalOffRampContinuesToGateway(int id, int lane, int destination)
+        {
+            var graph = City.FreewayRevolution(197).Bake();
+            var approach = graph.Lanes[lane];
+            var departure = graph.LegalMovements[approach.Id].Single();
+            var traffic = new Traffic(graph, 197, 0);
+            var driver = new Driver { Id = id, Lane = approach.Id, Along = approach.Length,
+                Speed = approach.Speed, Desired = 1, Headway = 1.2f, Destination = destination,
+                Route = lane == 598 ? new[] { 380, 379, 336, 342, 126, 38, 307 } :
+                    new[] { 380, 379, 337, 344, 127 } };
+            traffic.Drivers.Add(driver);
+
+            traffic.BlockedJunctions.Add(approach.To);
+            traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(driver.Speed, Is.Zero, "A stationary vehicle at the lane boundary must report zero speed");
+            Assert.That(driver.Next, Is.EqualTo(departure));
+            traffic.BlockedJunctions.Clear();
+            Assert.That(graph.IsExternalDestination(driver.Destination), Is.True);
+            Assert.That(driver.Route.All(id => graph.Lanes[id].Freeway && !graph.PlayerOnly(graph.Lanes[id])), Is.True);
+            for (int tick = 0; tick < 3000 && traffic.Active > 0; tick++)
+                traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(traffic.CompletedJourneys, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void RegionalMergeDischargesAQueueAfterReceivingLaneOpens()
+        {
+            var graph = City.FreewayRevolution().Bake();
+            int node = graph.Trips.MergeNames.Single(pair => pair.Value == "D3 A northeast entrance").Key;
+            var incoming = graph.Incoming[node].Select(id => graph.Lanes[id]).Single(lane => lane.Auxiliary);
+            var receiving = graph.Lanes[graph.LegalMovements[incoming.Id].Single()];
+            Assert.That(graph.FreewayDiverge[incoming.To], Is.False);
+            var traffic = new Traffic(graph, 197, 0);
+            const int count = 7;
+            for (int i = 0; i < count; i++)
+                traffic.Drivers.Add(new Driver { Id = i + 1, Lane = incoming.Id,
+                    Along = incoming.Length - 8 - i * 7.2f, Desired = 1, Headway = 1.2f,
+                    ChangeTick = int.MaxValue / 2,
+                    Route = new[] { receiving.Id }, Destination = receiving.To });
+
+            var closure = new[] { new Obstacle(receiving.Id, 0, 12, 0) };
+            for (int tick = 0; tick < 420; tick++) traffic.Step(closure);
+            Assert.That(traffic.CompletedMovements, Is.Zero);
+            Assert.That(traffic.Drivers.Any(driver => driver.StopReason == "Downstream obstruction" ||
+                driver.BrakeReason == "Downstream obstruction"), Is.True);
+            var exits = new System.Collections.Generic.List<int>();
+            for (int tick = 0; tick < 800 && exits.Count < count; tick++)
+            {
+                traffic.Step(Array.Empty<Obstacle>());
+                int discharged = count - traffic.Drivers.Count(driver => driver.Lane == incoming.Id);
+                if (exits.Count < discharged) exits.Add(tick);
+                var crossing = traffic.Drivers.Where(driver => driver.InJunction &&
+                    driver.Lane == incoming.Id && driver.Next == receiving.Id)
+                    .OrderBy(driver => driver.ConnectorT).ToArray();
+                for (int i = 1; i < crossing.Length; i++)
+                    Assert.That(crossing[i].ConnectorT - crossing[i - 1].ConnectorT, Is.GreaterThan(Traffic.CarLength));
+            }
+            Assert.That(exits, Has.Count.EqualTo(count));
+            Assert.That(exits.Skip(1).Zip(exits, (one, previous) => (one - previous) * Traffic.Dt).Max(),
+                Is.LessThan(5.5f), "A queue held with clear downstream storage");
+        }
+
+        [Test]
+        public void RegionalFreewayPortsKeepIndependentLegalThroughLanes()
+        {
+            var graph = City.FreewayRevolution().Bake();
+            foreach (int node in graph.Trips.FreewayPorts)
+            {
+                var legal = graph.Incoming[node].SelectMany(from =>
+                    graph.LegalMovements[from].Select(to => (from, to))).ToArray();
+                Assert.That(legal.GroupBy(move => move.to).All(group => group.Count() <= 2), $"N{node}");
+                foreach (var a in legal)
+                foreach (var b in legal)
+                {
+                    if (a.from >= b.from || a.to == b.to) continue;
+                    Assert.That(graph.MovementsConflict(a.from, a.to, b.from, b.to), Is.False,
+                        $"N{node} L{a.from}→L{a.to} and L{b.from}→L{b.to}");
+                }
+                var through = legal.Where(move => graph.Lanes[move.from].Freeway &&
+                    graph.Lanes[move.to].Freeway && graph.Lanes[move.from].Side < 2 &&
+                    graph.Lanes[move.from].Side == graph.Lanes[move.to].Side).ToArray();
+                if (graph.Incoming[node].Any(id => graph.Lanes[id].Freeway))
+                    Assert.That(through, Has.Length.EqualTo(2), $"N{node}");
+            }
+        }
+
+        [Test]
+        public void RegionalExternalTrafficDoesNotUsePlayerReturnRamps()
+        {
+            var graph = City.FreewayRevolution().Bake();
+            foreach (var source in graph.Trips.Gateways)
+            {
+                Assert.That(graph.Incoming[source.Outbound], Has.Length.EqualTo(2));
+                Assert.That(graph.Outgoing[source.Inbound], Has.Length.EqualTo(2));
+                foreach (var sink in graph.Trips.Gateways.Where(gate => gate != source))
+                {
+                    var route = graph.Route(source.Inbound, sink.Outbound, lane => lane.Length / lane.Speed,
+                        includePlayerReturns: false);
+                    Assert.That(route, Is.Not.Empty);
+                    Assert.That(route.All(id => !graph.PlayerOnly(graph.Lanes[id])), Is.True);
+                }
+            }
         }
 
         [Test]
