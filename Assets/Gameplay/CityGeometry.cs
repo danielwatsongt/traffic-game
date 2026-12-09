@@ -217,14 +217,26 @@ namespace Commute.Gameplay
                 var lateral = Vector3.Cross(Vector3.up, forward).normalized;
                 var line = new[] { Numeric(end - forward * .23f), Numeric(end + forward * .23f) };
                 Strip(line, -lane.Width * .49f, lane.Width * .49f, City.RoadHeight + .023f, white, false);
-                if (lane.LeftPocket)
+                bool rampTurnLane = network.IsRampTurnLane(lane);
+                if (lane.LeftPocket || rampTurnLane)
                 {
+                    bool right = rampTurnLane && lane.Side != 0;
+                    var turnSide = right ? lateral : -lateral;
                     var arrow = end - forward * 9 + Vector3.up * City.RoadHeight;
-                    var stem = new[] { Numeric(arrow - forward * 2.4f), Numeric(arrow), Numeric(arrow - lateral * .72f) };
+                    var stem = new[] { Numeric(arrow - forward * 2.4f), Numeric(arrow), Numeric(arrow + turnSide * .72f) };
                     Strip(stem, -.10f, .10f, .025f, white, false);
-                    var tip = arrow - lateral * .98f + Vector3.up * .025f;
-                    Surface("Left turn marking", new[] { tip, tip + lateral * .62f + forward * .33f,
-                        tip + lateral * .62f - forward * .33f }, new List<int> { 0, 1, 2 }, white, false);
+                    var tip = arrow + turnSide * .98f + Vector3.up * .025f;
+                    Surface("Turn marking", new[] { tip, tip - turnSide * .62f + forward * .33f,
+                        tip - turnSide * .62f - forward * .33f }, right ? new List<int> { 0, 2, 1 } :
+                            new List<int> { 0, 1, 2 }, white, false);
+                    if (right)
+                    {
+                        var straight = new[] { Numeric(arrow), Numeric(arrow + forward * .72f) };
+                        Strip(straight, -.10f, .10f, .025f, white, false);
+                        var front = arrow + forward * .98f + Vector3.up * .025f;
+                        Surface("Straight marking", new[] { front, front - forward * .62f - lateral * .33f,
+                            front - forward * .62f + lateral * .33f }, new List<int> { 0, 2, 1 }, white, false);
+                    }
                 }
                 var parallel = network.Incoming[lane.To].Count(id => network.Lanes[id].Road == lane.Road);
                 if (lane.Side != parallel - 1) continue;

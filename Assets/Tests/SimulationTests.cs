@@ -386,6 +386,31 @@ namespace Commute.Tests
             Assert.That(traffic.SignalAllows(approach, through), Is.True);
         }
 
+        [TestCase(0)]
+        [TestCase(1)]
+        public void D5EastOffRampSelectsTheDedicatedTurnLane(int side)
+        {
+            var graph = City.FreewayRevolution().Bake();
+            var movement = graph.Trips.Movements.Single(item => item.Name == "D5 B east off-ramp");
+            var run = graph.MovementRoute(movement);
+            Assert.That(run.Length, Is.EqualTo(4));
+            var stem = graph.Lanes[run[1]];
+            var pocket = graph.Incoming[movement.To].Select(id => graph.Lanes[id])
+                .Single(lane => graph.IsRampTurnLane(lane) && lane.Side == side);
+            var otherPocket = graph.Incoming[movement.To].Select(id => graph.Lanes[id])
+                .Single(lane => graph.IsRampTurnLane(lane) && lane.Side != side);
+            int exit = graph.LegalMovements[pocket.Id].First(id => graph.Lanes[id].Class == RoadClass.Arterial);
+            Assert.That(graph.AllowsMovement(otherPocket.Id, exit), Is.False);
+            var traffic = new Traffic(graph, 197, 0);
+            var car = new Driver { Id = 1, Lane = stem.Id, Along = stem.Length - 4, Speed = 8,
+                Desired = 1, Headway = 1.2f, Route = new[] { otherPocket.Id, exit }, Destination = graph.Lanes[exit].To };
+            traffic.Drivers.Add(car);
+            for (int i = 0; i < 200 && car.Lane == stem.Id; i++) traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(car.Lane, Is.EqualTo(pocket.Id));
+            for (int i = 0; i < 1600 && car.Lane == pocket.Id; i++) traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(graph.Lanes[car.Lane].Road, Is.EqualTo(graph.Lanes[exit].Road));
+        }
+
         [Test]
         public void OutsideArterialLaneReroutesInsteadOfTurningLeft()
         {

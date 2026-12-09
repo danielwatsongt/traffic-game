@@ -640,8 +640,9 @@ namespace Commute.Simulation
             var candidate = Network.Lanes[car.Route[car.RouteIndex]];
             if (!ValidNext(lane, candidate)) return -1;
             if (Network.IsFreewayPort(lane.To)) return FreewayNext(car, lane, candidate);
-            if (Network.HasArterialTurnLanes(lane) && !Network.AllowsMovement(lane.Id, candidate.Id))
-                return lane.Length - car.Along > 40 ? -1 : RecoverMissedArterialTurn(car, lane);
+            if ((Network.HasArterialTurnLanes(lane) || Network.IsRampTurnLane(lane)) &&
+                !Network.AllowsMovement(lane.Id, candidate.Id))
+                return lane.Length - car.Along > 40 ? -1 : RecoverMissedSurfaceTurn(car, lane);
             if ((lane.Freeway || lane.Distributor && !candidate.Distributor) && !candidate.Freeway &&
                 lane.Length - car.Along < 42 &&
                 lane.Id != Network.FreewayLaneByRamp(lane, candidate))
@@ -681,7 +682,7 @@ namespace Commute.Simulation
             return candidate.Id;
         }
 
-        private int RecoverMissedArterialTurn(Driver car, Lane lane)
+        private int RecoverMissedSurfaceTurn(Driver car, Lane lane)
         {
             foreach (int id in Network.LegalMovements[lane.Id])
             {

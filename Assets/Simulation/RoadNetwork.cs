@@ -92,6 +92,8 @@ namespace Commute.Simulation
 
         private bool LegalMovement(Lane from, Lane to)
         {
+            if (IsRampTurnLane(from))
+                return from.Side == (SignalLeftTurn(from, to) ? 0 : 1);
             if (!IsFreewayPort(from.To))
                 return !HasArterialTurnLanes(from) || from.Side == 0 ||
                     (to.To != from.From && !SignalLeftTurn(from, to));
@@ -305,8 +307,8 @@ namespace Commute.Simulation
 
         public int[] MovementRoute(RegionalMovement test)
         {
-            int[] RampLeg(int from, int to) => Outgoing[from]
-                .Where(id => Lanes[id].To == to && Lanes[id].Class == RoadClass.Ramp).Take(1).ToArray();
+            int[] RampLeg(int from, int to) => Route(from, to,
+                lane => lane.Class == RoadClass.Ramp ? lane.Length / lane.Speed : float.PositiveInfinity);
             int[] core;
             if (test.Via is { Length: 2 } surface)
             {
@@ -339,6 +341,11 @@ namespace Commute.Simulation
             {
                 Lane current = Lanes[route[i]];
                 int next = route[i + 1];
+                if (IsRampTurnLane(current))
+                {
+                    route[i] = LaneForPocket(current, Lanes[next]).Id;
+                    continue;
+                }
                 if (!Carriageway(current)) continue;
                 int best = Outgoing[current.From].Where(id =>
                     Lanes[id].Road == current.Road && AllowsMovement(id, next)).DefaultIfEmpty(-1).First();
@@ -403,6 +410,9 @@ namespace Commute.Simulation
             return heading.Z * departure.X - heading.X * departure.Z < -.2f * heading.Length() * departure.Length();
         }
 
+        public bool IsRampTurnLane(Lane lane) =>
+            lane.Class == RoadClass.Ramp && lane.To == Trips?.RampTurnTerminal;
+
         public bool HasArterialTurnLanes(Lane lane) =>
             Trips != null && lane.Class == RoadClass.Arterial && Controls[lane.To] == Control.Signal &&
             Lanes[OutsideLane[lane.Id]].Side > 0;
@@ -418,6 +428,11 @@ namespace Commute.Simulation
 
         public Lane LaneForPocket(Lane lane, Lane exit)
         {
+            if (IsRampTurnLane(lane))
+            {
+                var right = Lanes[OutsideLane[lane.Id]];
+                return SignalLeftTurn(lane, exit) ? Lanes[right.Adjacent] : right;
+            }
             if (Trips != null && lane.Class == RoadClass.Arterial && Controls[lane.To] == Control.Signal)
             {
                 lane.At(lane.Length, out var heading);

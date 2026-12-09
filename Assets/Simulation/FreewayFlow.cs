@@ -7,6 +7,9 @@ namespace Commute.Simulation
     {
         private int FreewayNext(Driver car, Lane approach, Lane planned)
         {
+            if (Network.IsRampTurnLane(planned) && car.RouteIndex + 1 < car.Route.Length)
+                return Network.LaneForPocket(planned, Network.Lanes[car.Route[car.RouteIndex + 1]]).Id;
+
             int sameRoad = -1;
             foreach (int id in Network.LegalMovements[approach.Id])
             {

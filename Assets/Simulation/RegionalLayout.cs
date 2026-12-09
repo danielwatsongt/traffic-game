@@ -17,6 +17,7 @@ namespace Commute.Simulation
         public HashSet<int> ExitPocketStarts;
         public Dictionary<int, string> MergeNames;
         public HashSet<int> PlayerReturnRoads;
+        public int RampTurnTerminal = -1;
     }
 
     public readonly struct RegionalMovement
@@ -759,6 +760,26 @@ namespace Commute.Simulation
                 movements.Add(new RegionalMovement($"Gateway {gateways.Count} outbound", insideOut, from, true));
             }
 
+            private void AddD5EastTurnLanes(RegionalMovement exit)
+            {
+                var ramp = city.Streets.Single(road => road.From == exit.From && road.To == exit.To);
+                var points = ramp.Alignment;
+                const float turnLaneLength = 155;
+                float distance = 0;
+                int split = points.Length - 1;
+                while (split > 1 && distance < turnLaneLength)
+                {
+                    distance += Vector3.Distance(points[split - 1], points[split]);
+                    split--;
+                }
+                int throat = Node(points[split], Control.Merge);
+                freewayPorts.Add(throat);
+                ramp.To = throat;
+                ramp.Alignment = points.Take(split + 1).ToArray();
+                Road(throat, exit.To, ramp.Speed, 2, RoadClass.Ramp,
+                    points.Skip(split).ToArray(), oneWay: true, structure: true);
+            }
+
             private void SignalWideArterialJunctions()
             {
                 var approaches = city.Streets.SelectMany(road => new[] { (road.From, road), (road.To, road) });
@@ -830,6 +851,8 @@ namespace Commute.Simulation
                 var rejoin = movements.Single(test => test.Name == "D5 B east on-ramp");
                 movements.Add(new RegionalMovement("D3 to D5 exit and rejoin", exit.From, rejoin.To,
                     via: new[] { exit.To, rejoin.From }));
+                var d5East = movements.Single(test => test.Name == "D5 B east off-ramp");
+                AddD5EastTurnLanes(d5East);
                 SignalWideArterialJunctions();
                 int[] Stops(params string[] names) => names.Select(name => junctions[name]).ToArray();
                 city.Trips = new RegionalTrips
@@ -843,7 +866,7 @@ namespace Commute.Simulation
                         "Logistics", "LogisticsEast", "LogisticsSouth"),
                     Shops = Stops("CreeksideShops", "BenchWestShops", "BenchEastShops", "SouthShops"),
                     Gateways = gateways.ToArray(), StackTransfer = stackTransfer,
-                    Movements = movements.ToArray(), DiamondSignals = diamondSignals,
+                    Movements = movements.ToArray(), DiamondSignals = diamondSignals, RampTurnTerminal = d5East.To,
                     FreewayPorts = freewayPorts, ExitOnlyPorts = exitOnlyPorts,
                     ExitPocketStarts = exitPocketStarts, MergeNames = mergeNames, PlayerReturnRoads = playerReturnRoads
                 };
