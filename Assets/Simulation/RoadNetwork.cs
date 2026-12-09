@@ -95,8 +95,12 @@ namespace Commute.Simulation
             if (IsRampTurnLane(from))
                 return from.Side == (SignalLeftTurn(from, to) ? 0 : 1);
             if (!IsFreewayPort(from.To))
+            {
+                var through = SignalThroughLane(from, to);
+                if (through != null) return through.Id == to.Id;
                 return !HasArterialTurnLanes(from) || from.Side == 0 ||
                     (to.To != from.From && !SignalLeftTurn(from, to));
+            }
             int outside = OutsideLane[to.Id];
             if (Carriageway(from) && from.Freeway == to.Freeway && from.Distributor == to.Distributor)
             {
@@ -416,6 +420,24 @@ namespace Commute.Simulation
         public bool HasArterialTurnLanes(Lane lane) =>
             Trips != null && lane.Class == RoadClass.Arterial && Controls[lane.To] == Control.Signal &&
             Lanes[OutsideLane[lane.Id]].Side > 0;
+
+        public Lane SignalThroughLane(Lane approach, Lane exit)
+        {
+            if (!HasArterialTurnLanes(approach) || exit.Class != RoadClass.Arterial) return null;
+            approach.At(approach.Length, out var heading);
+            exit.At(0, out var departure);
+            if (Vector3.Dot(heading, departure) < .90f) return null;
+
+            int side = Math.Min(approach.Side, Lanes[OutsideLane[exit.Id]].Side);
+            if (exit.Side == side) return exit;
+            foreach (int id in Outgoing[exit.From])
+            {
+                var parallel = Lanes[id];
+                if (parallel.Road == exit.Road && parallel.To == exit.To && parallel.Side == side)
+                    return parallel;
+            }
+            return null;
+        }
 
         public bool SignalLeftTurn(Lane approach, Lane exit)
         {

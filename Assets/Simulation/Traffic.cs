@@ -640,6 +640,8 @@ namespace Commute.Simulation
             var candidate = Network.Lanes[car.Route[car.RouteIndex]];
             if (!ValidNext(lane, candidate)) return -1;
             if (Network.IsFreewayPort(lane.To)) return FreewayNext(car, lane, candidate);
+            var through = Network.SignalThroughLane(lane, candidate);
+            if (through != null) return through.Id;
             if ((Network.HasArterialTurnLanes(lane) || Network.IsRampTurnLane(lane)) &&
                 !Network.AllowsMovement(lane.Id, candidate.Id))
                 return lane.Length - car.Along > 40 ? -1 : RecoverMissedSurfaceTurn(car, lane);

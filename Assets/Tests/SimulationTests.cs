@@ -386,6 +386,30 @@ namespace Commute.Tests
             Assert.That(traffic.SignalAllows(approach, through), Is.True);
         }
 
+        [Test]
+        public void StraightTrafficKeepsItsLaneAcrossSignalBeforePreparingForNextTurn()
+        {
+            var graph = City.FreewayRevolution(197).Bake();
+            var traffic = new Traffic(graph, 197, 0);
+            var approach = graph.Lanes[126];
+            Assert.That(graph.AllowsMovement(126, 38), Is.False);
+            Assert.That(graph.AllowsMovement(126, 36), Is.True);
+            Assert.That(graph.MovementsConflict(126, 36, 128, 38), Is.False);
+            while (traffic.Tick < 960 && !traffic.Green(approach)) traffic.Step(Array.Empty<Obstacle>());
+            var driver = new Driver { Id = 1701, Lane = 126, Along = approach.Length - Traffic.RegionalStopSetback,
+                Desired = 1, Headway = 1.2f, Route = new[] { 36, 307 }, Destination = graph.Lanes[307].To };
+            var neighbor = new Driver { Id = 2, Lane = 128,
+                Along = graph.Lanes[128].Length - Traffic.RegionalStopSetback,
+                Desired = 1, Headway = 1.2f, Route = new[] { 38, 42 }, Destination = graph.Lanes[42].To };
+            traffic.Drivers.Add(driver);
+            traffic.Drivers.Add(neighbor);
+            for (int i = 0; i < 140 && (!driver.InJunction || !neighbor.InJunction); i++)
+                traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(driver.Next, Is.EqualTo(36));
+            Assert.That(neighbor.Next, Is.EqualTo(38));
+            Assert.That(driver.InJunction && neighbor.InJunction, Is.True);
+        }
+
         [TestCase(0)]
         [TestCase(1)]
         public void D5EastOffRampSelectsTheDedicatedTurnLane(int side)
