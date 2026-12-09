@@ -10,6 +10,7 @@ namespace Commute.Presentation
     public sealed partial class CommuteGame
     {
         private bool diagnostics, diagnosticsHeld;
+        private Vector2 diagnosticsScroll;
         private int simulationStartTick, inspectedNpc = -1;
         private string debugWorldSeed;
         private int[] debugJunctions;
@@ -136,6 +137,7 @@ namespace Commute.Presentation
 
             GUI.Box(bounds, "");
             GUILayout.BeginArea(new Rect(bounds.x + 10, bounds.y + 6, bounds.width - 20, bounds.height - 12));
+            diagnosticsScroll = GUILayout.BeginScrollView(diagnosticsScroll);
             GUILayout.Label(diagnosticsHeld ? "SIMULATION HELD   F5 resume" : "DEBUG OVERLAY   F5 hold simulation");
             GUILayout.Label(FormattableString.Invariant($"X {p.x:F3}   Y {p.y:F3}   Z {p.z:F3}   Heading {player.Body.rotation.eulerAngles.y:F2}°"));
             GUILayout.Label(FormattableString.Invariant(
@@ -168,6 +170,7 @@ namespace Commute.Presentation
                 if (GUILayout.Button("Next junction")) JumpToJunction(1);
                 GUILayout.EndHorizontal();
             }
+            GUILayout.EndScrollView();
             GUILayout.EndArea();
         }
 

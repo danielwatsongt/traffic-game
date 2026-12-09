@@ -59,7 +59,7 @@ namespace Commute.Presentation
                     GUI.DrawTexture(new Rect(p.x, p.y, 1.65f, 1.65f), Texture2D.whiteTexture);
                 }
             }
-            GUI.Label(new Rect(9, 4, 54, 22), "N ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã‹Å“");
+            GUI.Label(new Rect(9, 4, 54, 22), "N");
             GUI.Label(new Rect(9, map.height - 24, map.width - 18, 22),
                 debug ? "Traffic density" : city.IsFreewayRevolution ? "Freeway  /  Arterial  /  Local" : "I-5  /  Arterial  /  Local");
             GUI.EndGroup();
@@ -85,14 +85,14 @@ namespace Commute.Presentation
             }
         }
 
-        public void Composite(Color32[] frame, int width, int height, bool expanded, Navigation navigation,
+        public void Composite(Color32[] frame, int width, int height, RectInt map, Navigation navigation,
             Traffic traffic, int choice, Vector3 position, Vector3 heading, Vector3 destination)
         {
+            int size = map.width;
+            if (size < 20) return;
             Prepare(navigation, traffic, choice, false);
-            float scale = Mathf.Clamp(height / 900f, .68f, 1.35f);
-            int size = Mathf.RoundToInt((expanded ? Mathf.Min(600, height / scale - 125) : 242) * scale);
-            int left = width - size - Mathf.RoundToInt(20 * scale);
-            int bottom = height - size - Mathf.RoundToInt(18 * scale);
+            int left = map.x;
+            int bottom = height - map.yMax;
             for (int y = 0; y < size; y++)
             for (int x = 0; x < size; x++)
                 frame[(bottom + y) * width + left + x] = pixels[(y * Size / size) * Size + x * Size / size];
