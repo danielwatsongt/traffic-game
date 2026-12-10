@@ -58,6 +58,55 @@ namespace Commute.Tests
         }
 
         [Test]
+        public void MapOverlaysFitInBothModesAtCompactHudSizes()
+        {
+            foreach (var (width, height) in new[] { (800, 600), (1280, 720), (2564, 990) })
+            foreach (bool fullCity in new[] { false, true })
+            {
+                float size = width == 2564 ? 1 : NavigationHud.MinSize;
+                var hud = new NavigationHudLayout(width, height, size, fullCity);
+                var map = new Rect(0, 0, hud.Map.width, hud.Map.height);
+                var overlay = new NavigationMap.OverlayLayout(map, fullCity);
+                foreach (bool hasReport in new[] { false, true })
+                {
+                    var items = new System.Collections.Generic.List<(string name, Rect rect)>
+                    {
+                        ("Mode", overlay.Mode), ("Traffic", overlay.Traffic),
+                        ("North", overlay.NorthLabel), ("Compass", overlay.Compass)
+                    };
+                    if (!fullCity)
+                    {
+                        items.AddRange(new[] { ("Zoom out", overlay.ZoomOut), ("Zoom in", overlay.ZoomIn),
+                            ("Auto", overlay.Auto), ("Orientation", overlay.Orientation) });
+                    }
+                    if (hasReport)
+                    {
+                        items.AddRange(new[] { ("Slow swatch", overlay.SlowSwatch), ("Slow", overlay.SlowLabel),
+                            ("Heavy swatch", overlay.HeavySwatch), ("Heavy", overlay.HeavyLabel) });
+                    }
+                    else items.Add(("Awaiting report", overlay.AwaitingReport));
+
+                    for (int i = 0; i < items.Count; i++)
+                    {
+                        AssertInside(map, items[i].rect);
+                        for (int j = 0; j < i; j++)
+                            Assert.That(items[i].rect.Overlaps(items[j].rect), Is.False,
+                                $"{width}x{height}, city={fullCity}: {items[i].name} and {items[j].name}");
+                    }
+
+                    foreach (var marker in new[] { overlay.Mode.center, map.center,
+                        new Vector2(map.width, 0), new Vector2(map.width, map.height) })
+                    {
+                        var work = overlay.WorkLabel(marker);
+                        AssertInside(map, work);
+                        foreach (var (name, rect) in items)
+                            Assert.That(work.Overlaps(rect), Is.False, $"Work and {name} at {marker}");
+                    }
+                }
+            }
+        }
+
+        [Test]
         public void NewHudRestoresSavedSizeAndBoundsIt()
         {
             const string key = NavigationHud.SizeKey;

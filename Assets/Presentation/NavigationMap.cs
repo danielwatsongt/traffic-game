@@ -46,6 +46,46 @@ namespace Commute.Presentation
         private int manualZoom = -1;
         private float autoSpan = AutoSpan(0), nextRefresh;
 
+        internal readonly struct OverlayLayout
+        {
+            public readonly Rect ZoomOut, ZoomIn, Auto, Orientation, Mode;
+            public readonly Rect Legend, Traffic, AwaitingReport, SlowSwatch, SlowLabel,
+                HeavySwatch, HeavyLabel, NorthLabel, Compass;
+
+            public OverlayLayout(Rect map, bool fullCity)
+            {
+                float legendY = map.height - 22;
+                Legend = new Rect(0, legendY, map.width, 22);
+                Traffic = new Rect(6, legendY, 45, 22);
+                AwaitingReport = new Rect(51, legendY, 100, 22);
+                SlowSwatch = new Rect(51, legendY + 9, 10, 3);
+                SlowLabel = new Rect(64, legendY, 43, 22);
+                HeavySwatch = new Rect(107, legendY + 9, 10, 3);
+                HeavyLabel = new Rect(120, legendY, 48, 22);
+                NorthLabel = new Rect(map.width - 37, legendY, 15, 22);
+                Compass = new Rect(map.width - 21, legendY + 4, 14, 14);
+
+                ZoomOut = new Rect(5, 5, 26, 25);
+                ZoomIn = new Rect(34, 5, 26, 25);
+                Auto = new Rect(63, 5, 65, 25);
+                Orientation = new Rect(map.width - 85, 5, 80, 25);
+                // Put City above the legend when its usual slot would crowd the Heavy label.
+                float cityX = map.width - 108;
+                float cityY = cityX < HeavyLabel.xMax + 4 ? legendY - 24 : legendY + 1;
+                Mode = fullCity ? new Rect(5, 5, 108, 25) : new Rect(cityX, cityY, 66, 20);
+            }
+
+            public Rect WorkLabel(Vector2 marker)
+            {
+                const float height = 20;
+                float y = marker.y > Legend.yMin - 23 ? marker.y - height : marker.y + 3;
+                var label = new Rect(Mathf.Clamp(marker.x - 19, 2, Legend.width - 44),
+                    Mathf.Clamp(y, ZoomOut.yMax, Legend.yMin - height), 44, height);
+                if (label.Overlaps(Mode)) label.y = Mode.yMin - height;
+                return label;
+            }
+        }
+
         private readonly struct MapView
         {
             public readonly Vector2 Center, Up;
@@ -89,6 +129,7 @@ namespace Commute.Presentation
         {
             GUI.BeginGroup(map);
             var local = new Rect(0, 0, map.width, map.height);
+            var overlay = new OverlayLayout(local, fullCity);
             if (Event.current.type == EventType.Repaint)
             {
                 Prepare(navigation, fullCity, position, forward, destination, capture: false);
@@ -100,39 +141,36 @@ namespace Commute.Presentation
                 }
                 GUI.DrawTexture(local, texture);
                 var p = workMarker / (Size - 1);
-                float x = p.x * local.width;
-                float y = (1 - p.y) * local.height;
-                float labelY = y > local.height - 45 ? y - 20 : y + 3;
-                GUI.Label(new Rect(Mathf.Clamp(x - 19, 2, local.width - 44), labelY, 44, 20), "Work");
-                DrawLegend(local);
+                GUI.Label(overlay.WorkLabel(new Vector2(p.x * local.width, (1 - p.y) * local.height)), "Work");
+                DrawLegend(overlay);
             }
-            bool toggleCity = DrawControls(local, fullCity);
+            bool toggleCity = DrawControls(overlay, fullCity);
             GUI.EndGroup();
             return toggleCity;
         }
 
-        private bool DrawControls(Rect map, bool fullCity)
+        private bool DrawControls(OverlayLayout overlay, bool fullCity)
         {
             if (fullCity)
-                return GUI.Button(new Rect(5, 5, 108, 25), "Local view [M]");
+                return GUI.Button(overlay.Mode, "Local view [M]");
 
             bool enabled = GUI.enabled;
             GUI.enabled = enabled && manualZoom != 0;
-            if (GUI.Button(new Rect(5, 5, 26, 25), "−")) ChangeZoom(-1);
+            if (GUI.Button(overlay.ZoomOut, "−")) ChangeZoom(-1);
             GUI.enabled = enabled && manualZoom != ManualSpans.Length - 1;
-            if (GUI.Button(new Rect(34, 5, 26, 25), "+")) ChangeZoom(1);
+            if (GUI.Button(overlay.ZoomIn, "+")) ChangeZoom(1);
             GUI.enabled = enabled;
-            if (GUI.Button(new Rect(63, 5, 65, 25), manualZoom < 0 ? "Auto on" : "Auto off"))
+            if (GUI.Button(overlay.Auto, manualZoom < 0 ? "Auto on" : "Auto off"))
             {
                 manualZoom = -1;
                 frameReady = false;
             }
-            if (GUI.Button(new Rect(map.width - 85, 5, 80, 25), headingUp ? "Heading up" : "North up"))
+            if (GUI.Button(overlay.Orientation, headingUp ? "Heading up" : "North up"))
             {
                 headingUp = !headingUp;
                 frameReady = false;
             }
-            return GUI.Button(new Rect(map.width - 108, map.height - 21, 66, 20), "City [M]");
+            return GUI.Button(overlay.Mode, "City [M]");
         }
 
         private void ChangeZoom(int direction)
@@ -148,25 +186,24 @@ namespace Commute.Presentation
             frameReady = false;
         }
 
-        private void DrawLegend(Rect area)
+        private void DrawLegend(OverlayLayout overlay)
         {
-            float y = area.height - 22;
-            GUI.Box(new Rect(0, y, area.width, 22), "");
-            GUI.Label(new Rect(6, y, 66, 22), "Traffic");
+            GUI.Box(overlay.Legend, "");
+            GUI.Label(overlay.Traffic, "Traffic");
             if (report == null)
             {
-                GUI.Label(new Rect(51, y, 100, 22), "Awaiting report");
+                GUI.Label(overlay.AwaitingReport, "Awaiting report");
             }
             else
             {
-                Swatch(51, Slow, "Slow");
-                Swatch(107, Heavy, "Heavy");
+                Swatch(overlay.SlowSwatch, overlay.SlowLabel, Slow, "Slow");
+                Swatch(overlay.HeavySwatch, overlay.HeavyLabel, Heavy, "Heavy");
             }
             var north = renderedView.Direction(Vector2.up);
             north.y = -north.y;
             var across = new Vector2(north.y, -north.x);
-            var origin = new Vector2(area.width - 14, y + 11);
-            GUI.Label(new Rect(origin.x - 23, y, 18, 22), "N");
+            var origin = overlay.Compass.center;
+            GUI.Label(overlay.NorthLabel, "N");
             for (int i = -5; i <= 5; i++) CompassPixel(origin + north * i);
             for (int i = 1; i <= 4; i++)
             {
@@ -177,11 +214,11 @@ namespace Commute.Presentation
             static void CompassPixel(Vector2 p) =>
                 GUI.DrawTexture(new Rect(p.x - .75f, p.y - .75f, 1.5f, 1.5f), Texture2D.whiteTexture);
 
-            void Swatch(float x, Color color, string label)
+            static void Swatch(Rect swatch, Rect bounds, Color color, string label)
             {
-                GUI.DrawTexture(new Rect(x, y + 9, 10, 3), Texture2D.whiteTexture, ScaleMode.StretchToFill,
+                GUI.DrawTexture(swatch, Texture2D.whiteTexture, ScaleMode.StretchToFill,
                     true, 0, color, 0, 0);
-                GUI.Label(new Rect(x + 13, y, 48, 22), label);
+                GUI.Label(bounds, label);
             }
         }
 
