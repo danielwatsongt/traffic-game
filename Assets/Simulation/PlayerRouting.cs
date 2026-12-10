@@ -22,6 +22,16 @@ namespace Commute.Simulation
             EndAlong = end;
             TargetAlong = target;
         }
+
+        public float FractionAt(float along) => Math.Clamp((along - StartAlong) / (EndAlong - StartAlong), 0, 1);
+
+        internal float MetersFrom(RoadNetwork graph, float along)
+        {
+            float forward = EndAlong - StartAlong;
+            float lateral = Vector3.Distance(graph.Lanes[FromLane].At(EndAlong, out _),
+                graph.Lanes[ToLane].At(TargetAlong, out _));
+            return MathF.Sqrt(forward * forward + lateral * lateral) * (1 - FractionAt(along));
+        }
     }
 
     public sealed class PlayerRouteLeg
@@ -44,6 +54,7 @@ namespace Commute.Simulation
     {
         internal RoadNetwork Network { get; }
         public IReadOnlyList<PlayerRouteLeg> Legs { get; }
+        // Station on the first entry lane, including while the first lane change is in progress.
         public float StartAlong { get; }
         // Nonnegative when the first leg's lane and approach delay have already been passed.
         public float FirstConnectorRemaining { get; }
@@ -207,12 +218,12 @@ namespace Commute.Simulation
         }
 
         public PlayerRoute Search(TrafficSample sample, int lane, float along, int connectorTarget,
-            float connectorRemaining, RoutePreference? preference)
+            float connectorRemaining, RoutePreference? preference, (PlayerLaneChange change, float along)? laneChange)
         {
             int root = graph.Lanes.Length;
             int goal = root + 1;
-            int entry = connectorTarget >= 0 ? connectorTarget : lane;
-            float start = connectorTarget >= 0 ? 0 : along;
+            int entry = connectorTarget >= 0 ? connectorTarget : laneChange?.change.FromLane ?? lane;
+            float start = connectorTarget >= 0 ? 0 : laneChange?.along ?? along;
             var distance = new float[goal + 1];
             Array.Fill(distance, float.PositiveInfinity);
             var previous = new (int state, PlayerRouteLeg leg)[goal + 1];
@@ -230,17 +241,19 @@ namespace Commute.Simulation
                         legs.Add(previous[state].leg);
                     if (connectorTarget >= 0) legs.Add(new PlayerRouteLeg(lane, lane, PlayerRouteLeg.NoChanges));
                     legs.Reverse();
-                    return new PlayerRoute(graph, legs.AsReadOnly(), along, connectorRemaining);
+                    return new PlayerRoute(graph, legs.AsReadOnly(), connectorTarget >= 0 ? along : start, connectorRemaining);
                 }
                 bool first = current.state == root;
                 int id = first ? entry : current.state;
                 float station = first ? start : 0;
+                var options = first && laneChange is { } progress
+                    ? ContinueLaneChange(progress.change) : Departures(id, station);
                 if (graph.Lanes[id].To == graph.Work)
                 {
-                    Relax(goal, Departures(id, station)[0], -1);
+                    Relax(goal, options[0], -1);
                     continue;
                 }
-                foreach (var leg in Departures(id, station))
+                foreach (var leg in options)
                     foreach (int next in graph.LegalMovements[leg.DepartureLane])
                         Relax(next, leg, next);
 
@@ -255,6 +268,22 @@ namespace Commute.Simulation
                 }
             }
             return null;
+        }
+
+        private PlayerRouteLeg[] ContinueLaneChange(PlayerLaneChange change)
+        {
+            int fromSide = graph.Lanes[change.FromLane].Side;
+            int direction = Math.Sign(graph.Lanes[change.ToLane].Side - fromSide);
+            var options = new List<PlayerRouteLeg>();
+            foreach (var tail in Departures(change.ToLane, change.TargetAlong))
+            {
+                if ((graph.Lanes[tail.DepartureLane].Side - fromSide) * direction <= 0) continue;
+                var changes = new PlayerLaneChange[tail.LaneChanges.Count + 1];
+                changes[0] = change;
+                for (int i = 0; i < tail.LaneChanges.Count; i++) changes[i + 1] = tail.LaneChanges[i];
+                options.Add(new PlayerRouteLeg(change.FromLane, tail.DepartureLane, changes));
+            }
+            return options.ToArray();
         }
     }
 }

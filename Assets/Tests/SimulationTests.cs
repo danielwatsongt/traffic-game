@@ -272,6 +272,80 @@ namespace Commute.Tests
             CollectionAssert.AreEqual(recovery.Legs.Skip(2), gps.ActiveRoute.Legs.Skip(1));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void FreewayLaneChangeKeepsTheExitOnlyWhileFollowingTheDiagonal(bool changeLanes)
+        {
+            var graph = City.FreewayRevolution().Bake();
+            var traffic = new Traffic(graph, 197, 0);
+            var gps = new Navigation(graph);
+            const int choice = (int)RoutePreference.Freeway;
+            var source = graph.Lanes[514];
+            var target = graph.Lanes[515];
+            gps.Update(traffic, source.Id, source.Length, choice);
+            var route = gps.ActiveRoute;
+            var change = route.Legs[0].LaneChanges.Single();
+            Assert.That((change.FromLane, change.ToLane), Is.EqualTo((514, 515)));
+            Assert.That(change.EndAlong - change.StartAlong, Is.EqualTo(45));
+            Assert.That(route.Legs[1].EntryLane, Is.EqualTo(376));
+            Assert.That(graph.AllowsMovement(source.Id, 376), Is.False);
+            int revision = gps.RouteRevision;
+            float eta = gps.Eta;
+            float meters = gps.RemainingTripMeters.Value;
+            float targetStart = target.Project(source.At(change.StartAlong, out _), out _);
+
+            void Drive(float advanced)
+            {
+                float fraction = advanced / (change.EndAlong - change.StartAlong);
+                var from = source.At(change.StartAlong + advanced, out var bearing);
+                var to = target.At(targetStart + (change.TargetAlong - targetStart) * fraction, out _);
+                var position = changeLanes ? System.Numerics.Vector3.Lerp(from, to, fraction) : from;
+                gps.Match(position + System.Numerics.Vector3.UnitY * .33f, bearing);
+                gps.Update(traffic, gps.MatchedLane, gps.Remaining, choice);
+            }
+
+            Drive(5);
+            Assert.That(gps.MatchedLane, Is.EqualTo(source.Id));
+            if (!changeLanes)
+            {
+                Assert.That(gps.RouteRevision, Is.EqualTo(revision + 1));
+                Assert.That(gps.ActiveRoute.Legs[1].EntryLane, Is.EqualTo(517));
+                Assert.That(gps.RevalidateRoute(route), Is.Null);
+                CheckLegalRoute(graph, gps.ActiveRoute);
+                return;
+            }
+
+            float diagonal = System.Numerics.Vector3.Distance(source.At(change.EndAlong, out _),
+                target.At(change.TargetAlong, out _));
+            float length = change.EndAlong - change.StartAlong;
+            float following = gps.FollowingManeuver.Value.DistanceMeters;
+            foreach (float advanced in new[] { 5f, 27f, 44f })
+            {
+                Drive(advanced);
+                Assert.That(gps.MatchedLane, Is.EqualTo(advanced == 5 ? source.Id : target.Id));
+                Assert.That(gps.RouteRevision, Is.EqualTo(revision));
+                Assert.That(gps.ActiveRoute.Legs, Is.SameAs(route.Legs));
+                Assert.That(gps.ActiveRoute.StartAlong, Is.EqualTo(advanced).Within(.05f));
+                Assert.That(gps.UpcomingManeuver.Value.Kind, Is.EqualTo(ManeuverKind.LaneChange));
+                Assert.That(gps.UpcomingManeuver.Value.InProgress, Is.True);
+                Assert.That(gps.UpcomingManeuver.Value.DistanceMeters, Is.Zero);
+                Assert.That(gps.FollowingManeuver.Value.DistanceMeters, Is.LessThanOrEqualTo(following));
+                following = gps.FollowingManeuver.Value.DistanceMeters;
+                Assert.That(gps.RemainingTripMeters, Is.EqualTo(meters -
+                    MathF.Sqrt(length * length + diagonal * diagonal) * advanced / length).Within(.06f));
+                Assert.That(gps.Eta, Is.EqualTo(eta - advanced / source.Speed).Within(.01f));
+                var candidate = gps.FindFastestRoute();
+                Assert.That(candidate.Legs[0].LaneChanges[0], Is.EqualTo(change));
+                Assert.That(gps.RevalidateRoute(candidate), Is.SameAs(candidate));
+                CheckLegalRoute(graph, candidate);
+            }
+            Drive(45);
+            Assert.That(gps.RouteRevision, Is.EqualTo(revision));
+            Assert.That(gps.ActiveRoute.Legs[0].LaneChanges, Is.Empty);
+            Assert.That(gps.ActiveRoute.Legs[1].EntryLane, Is.EqualTo(376));
+            CheckLegalRoute(graph, gps.ActiveRoute);
+        }
+
         [Test]
         public void GuidanceTracksForkRampMergeAndExitAlongTheLegalRoute()
         {
@@ -387,6 +461,59 @@ namespace Commute.Tests
         }
 
         [Test]
+        public void UnreachableMatchesShareTheRetryWindowAcrossFlicker()
+        {
+            var fixture = NavigationFixture();
+            var start = new System.Numerics.Vector3(400, 0, 0);
+            var end = new System.Numerics.Vector3(500, 0, 0);
+            var nodes = fixture.Nodes.Concat(new[] { start, end }).ToArray();
+            var lanes = fixture.Lanes.Concat(new[]
+            {
+                new Lane(4, 4, 5, 4, -1, 0, new[] { start, end }, 4, 10, false),
+                new Lane(5, 5, 4, 4, -1, 0, new[] { end, start }, 4, 10, false)
+            }).ToArray();
+            var graph = new RoadNetwork(nodes, lanes, fixture.Controls.Concat(new[] { Control.Priority, Control.Priority })
+                .ToArray(), fixture.Home, fixture.Work);
+            var traffic = new Traffic(graph, 197, 0);
+            var gps = new Navigation(graph);
+
+            gps.Update(traffic, 0, 80, 0);
+            gps.Update(traffic, -1, 0, 0);
+            int firstRecovery = gps.RouteRevision;
+            gps.Update(traffic, 4, 80, 0);
+            Assert.That(gps.RouteRevision, Is.EqualTo(firstRecovery + 1));
+            gps.Update(traffic, 5, 80, 0);
+            int afterBothFailures = gps.RouteRevision;
+            Assert.That(afterBothFailures, Is.EqualTo(firstRecovery + 2));
+
+            for (int attempt = 0; attempt < 10; attempt++)
+            {
+                gps.Update(traffic, -1, 0, 0);
+                Assert.That(gps.Status, Is.EqualTo(NavigationStatus.NoRoadMatch));
+                gps.Update(traffic, 4 + attempt % 2, 80, 0);
+                Assert.That(gps.Status, Is.EqualTo(NavigationStatus.FindingRoute));
+                Assert.That(gps.RouteRevision, Is.EqualTo(afterBothFailures));
+                Assert.That(gps.Plans, Is.All.Null);
+            }
+
+            for (int tick = 0; tick < 9; tick++) traffic.Step(Array.Empty<Obstacle>());
+            gps.Update(traffic, 4, 80, 0);
+            Assert.That(gps.RouteRevision, Is.EqualTo(afterBothFailures));
+            traffic.Step(Array.Empty<Obstacle>());
+            gps.Update(traffic, 4, 80, 0);
+            Assert.That(gps.RouteRevision, Is.EqualTo(afterBothFailures + 1));
+            gps.Update(traffic, 4, 80, 1);
+            Assert.That(gps.RouteRevision, Is.EqualTo(afterBothFailures + 2));
+            gps.InvalidateMatch();
+            int placement = gps.RouteRevision;
+            gps.Update(traffic, 4, 80, 1);
+            Assert.That(gps.RouteRevision, Is.EqualTo(placement + 1));
+            gps.Update(traffic, 0, 80, 1);
+            Assert.That(gps.Status, Is.EqualTo(NavigationStatus.EnRoute));
+            Assert.That(gps.Plans, Is.All.Not.Null);
+        }
+
+        [Test]
         public void OpposingHeadingCannotSnapToAnAdjacentOncomingLane()
         {
             var fixture = NavigationFixture();
@@ -424,7 +551,10 @@ namespace Commute.Tests
                 {
                     Assert.That(change.FromLane, Is.EqualTo(lane));
                     Assert.That(graph.LaneChanges[lane], Does.Contain(change.ToLane));
-                    Assert.That(change.StartAlong, Is.GreaterThanOrEqualTo(along));
+                    if (i == 0 && change.Equals(leg.LaneChanges[0]) && along > change.StartAlong)
+                        Assert.That(along, Is.LessThan(change.EndAlong));
+                    else
+                        Assert.That(change.StartAlong, Is.GreaterThanOrEqualTo(along));
                     Assert.That(change.EndAlong, Is.InRange(change.StartAlong + 24, graph.Lanes[lane].Length - 12));
                     Assert.That(change.TargetAlong, Is.LessThanOrEqualTo(graph.Lanes[change.ToLane].Length - 12));
                     lane = change.ToLane;

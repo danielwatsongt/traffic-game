@@ -347,7 +347,9 @@ namespace Commute.Presentation
                 {
                     var from = graph.Lanes[lane];
                     LanePath(from, along, change.StartAlong);
-                    Segment(from.At(change.StartAlong, out _), graph.Lanes[change.ToLane].At(change.TargetAlong, out _));
+                    var end = graph.Lanes[change.ToLane].At(change.TargetAlong, out _);
+                    var start = from.At(change.StartAlong, out _);
+                    Segment(N3.Lerp(start, end, change.FractionAt(along)), end);
                     lane = change.ToLane;
                     along = change.TargetAlong;
                 }

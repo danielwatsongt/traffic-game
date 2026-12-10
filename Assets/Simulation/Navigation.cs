@@ -14,13 +14,14 @@ namespace Commute.Simulation
         private readonly ITrafficReportingProvider reporting;
         private readonly HashSet<int> nearby = new();
         private readonly PlayerRoute[] plans = new PlayerRoute[3];
-        private int lastSearchTick = -RecoveryRetryTicks;
-        private int lastSearchLane = -1;
+        private readonly Dictionary<int, int> failedSearchTicks = new();
         private int lastCandidateTick = -SampleIntervalTicks;
         private int connectorTarget = -1;
         private float connectorRemaining = -1;
         private int currentLane = -1;
         private float currentAlong;
+        private Vector3? matchedPosition;
+        private (PlayerLaneChange change, float along)? laneChange;
         private PlayerRoute suspendedRoute;
         private bool arrived;
 
@@ -54,6 +55,7 @@ namespace Commute.Simulation
 
         public void Match(Vector3 position, Vector3 bearing)
         {
+            matchedPosition = position;
             graph.Nearby(position, 35, nearby);
             int best = -1;
             float score = float.PositiveInfinity, remaining = 0;
@@ -126,7 +128,9 @@ namespace Commute.Simulation
             MatchedLane = currentLane = connectorTarget = -1;
             connectorRemaining = -1;
             Remaining = 0;
-            lastSearchTick = -RecoveryRetryTicks;
+            matchedPosition = null;
+            laneChange = null;
+            failedSearchTicks.Clear();
             ClearPlans();
             Publish();
         }
@@ -200,8 +204,10 @@ namespace Commute.Simulation
 
             int selected = Math.Clamp(choice, 0, plans.Length - 1);
             bool switched = selected != (int)Preference;
+            var previousRoute = ActiveRoute ?? suspendedRoute;
             Preference = (RoutePreference)selected;
-            int previousLane = currentLane;
+            var position = lane == MatchedLane && remaining == Remaining ? matchedPosition : null;
+            matchedPosition = null;
             currentLane = lane;
             currentAlong = lane < 0 ? 0 : Math.Clamp(graph.Lanes[lane].Length - remaining, 0, graph.Lanes[lane].Length);
             if (lane != MatchedLane || remaining > 0)
@@ -211,8 +217,14 @@ namespace Commute.Simulation
             }
             MatchedLane = lane;
             Remaining = lane < 0 ? 0 : graph.Lanes[lane].Length - currentAlong;
+            laneChange = position.HasValue && lane >= 0 && connectorTarget < 0
+                ? MatchLaneChange(previousRoute, position.Value) : null;
 
-            if (switched) suspendedRoute = null;
+            if (switched)
+            {
+                suspendedRoute = null;
+                failedSearchTicks.Clear();
+            }
             if (arrived || lane < 0)
             {
                 if (switched || ActiveRoute != null) RouteRevision++;
@@ -222,26 +234,29 @@ namespace Commute.Simulation
                 return;
             }
 
-            bool hadRoute = ActiveRoute != null;
             for (int i = 0; i < plans.Length; i++)
                 SetPlan(i, RevalidateRoute(plans[i]));
+            bool resuming = suspendedRoute != null;
             if (suspendedRoute != null)
             {
                 SetPlan(selected, ResumeRoute(suspendedRoute));
                 suspendedRoute = null;
             }
 
-            bool searched = switched || ActiveRoute == null && (hadRoute || previousLane < 0 ||
-                lane != lastSearchLane || traffic.Tick - lastSearchTick >= RecoveryRetryTicks);
+            bool searched = switched || ActiveRoute == null && (previousRoute != null ||
+                !failedSearchTicks.TryGetValue(lane, out int failureTick) ||
+                traffic.Tick - failureTick >= RecoveryRetryTicks);
             if (searched)
             {
                 RouteRevision++;
-                lastSearchTick = traffic.Tick;
-                lastSearchLane = lane;
                 SetPlan(selected, Search(Preference));
+                if (ActiveRoute == null) failedSearchTicks[lane] = traffic.Tick;
+                else failedSearchTicks.Remove(lane);
             }
 
-            if (searched || previousLane < 0 || traffic.Tick - lastCandidateTick >= SampleIntervalTicks)
+            // Preferences change the costs of the same legal graph. A failed search leaves
+            // no reachable candidate for the inactive preferences to find.
+            if (ActiveRoute != null && (searched || resuming || traffic.Tick - lastCandidateTick >= SampleIntervalTicks))
             {
                 lastCandidateTick = traffic.Tick;
                 for (int i = 0; i < plans.Length; i++)
@@ -251,13 +266,19 @@ namespace Commute.Simulation
         }
 
         private PlayerRoute Search(RoutePreference? preference) =>
-            routing.Search(ReportedTraffic, currentLane, currentAlong, connectorTarget, connectorRemaining, preference);
+            routing.Search(ReportedTraffic, currentLane, currentAlong, connectorTarget, connectorRemaining, preference, laneChange);
 
         // Rebase a candidate to the latest updated pose without selecting it.
         public PlayerRoute RevalidateRoute(PlayerRoute route)
         {
             if (route == null || route.Network != graph || currentLane < 0 || arrived) return null;
             var first = route.Legs[0];
+            if (laneChange is { } progress)
+            {
+                if (first.LaneChanges.Count == 0 || !first.LaneChanges[0].Equals(progress.change)) return null;
+                return route.StartAlong == progress.along ? route :
+                    new PlayerRoute(graph, route.Legs, progress.along, -1);
+            }
             int next = route.Legs.Count > 1 ? route.Legs[1].EntryLane : -1;
             if (connectorTarget >= 0)
             {
@@ -306,7 +327,38 @@ namespace Commute.Simulation
                 (leg.LaneChanges.Count == 0 || currentAlong <= leg.LaneChanges[0].StartAlong))
                 return leg;
             if (!SameRoad(currentLane, leg.EntryLane)) return null;
+            for (int i = 0; i < leg.LaneChanges.Count; i++)
+            {
+                if (leg.LaneChanges[i].ToLane != currentLane) continue;
+                var remaining = leg.LaneChanges.Skip(i + 1).ToArray();
+                if (remaining.Length == 0 || currentAlong <= remaining[0].StartAlong)
+                    return new PlayerRouteLeg(currentLane, leg.DepartureLane, remaining);
+                break;
+            }
             return Array.Find(routing.Departures(currentLane, currentAlong), option => option.DepartureLane == leg.DepartureLane);
+        }
+
+        private (PlayerLaneChange change, float along)? MatchLaneChange(PlayerRoute route, Vector3 position)
+        {
+            if (route == null || route.FirstConnectorRemaining >= 0 || route.Legs[0].LaneChanges.Count == 0)
+                return null;
+            var change = route.Legs[0].LaneChanges[0];
+            if (currentLane != change.FromLane && currentLane != change.ToLane) return null;
+            var source = graph.Lanes[change.FromLane];
+            var target = graph.Lanes[change.ToLane];
+            float along = source.Project(position, out var center);
+            if (along <= change.StartAlong || along >= change.EndAlong) return null;
+            target.Project(center, out var parallel);
+            var across = parallel - center;
+            across.Y = 0;
+            float width = across.Length();
+            if (width < .1f) return null;
+            float lateral = Vector3.Dot(position - center, across) / width;
+            float expected = width * change.FractionAt(along);
+            // A centered car has missed this start. Allow steering variation within the diagonal.
+            if (lateral <= .05f || lateral >= width || Math.Abs(lateral - expected) > width * .35f)
+                return null;
+            return (change, along);
         }
 
         internal bool SameRoad(int a, int b) => graph.Lanes[a].Road == graph.Lanes[b].Road &&
@@ -323,22 +375,35 @@ namespace Commute.Simulation
                 int next = alternative.Legs[i + 1].EntryLane;
                 float pace = Math.Max(speed, Math.Max(lane.Speed, graph.Lanes[next].Speed));
                 bool crossing = i == 0 && alternative.FirstConnectorRemaining >= 0;
+                int entry = leg.EntryLane;
+                float along = i == 0 ? alternative.StartAlong : 0;
+                pace = Math.Max(pace, graph.Lanes[entry].Speed);
                 if (leg.DepartureLane != active.Legs[i].DepartureLane || next != active.Legs[i + 1].EntryLane)
                 {
                     if (crossing) return false;
+                    float travel = leadSeconds * pace;
+                    if (leg.LaneChanges.Count > 0 && along > leg.LaneChanges[0].StartAlong)
+                    {
+                        var change = leg.LaneChanges[0];
+                        travel = Math.Max(0, travel - change.MetersFrom(graph, along));
+                        entry = change.ToLane;
+                        along = change.TargetAlong;
+                    }
                     // At the end of the response window, the alternative departure must still be reachable.
-                    var entry = graph.Lanes[leg.EntryLane];
-                    float laterAlong = (i == 0 ? alternative.StartAlong : 0) + leadSeconds * Math.Max(pace, entry.Speed);
-                    return laterAlong < entry.Length &&
-                        Array.Exists(routing.Departures(entry.Id, laterAlong), option => option.DepartureLane == lane.Id);
+                    float laterAlong = along + travel;
+                    return laterAlong < graph.Lanes[entry].Length &&
+                        Array.Exists(routing.Departures(entry, laterAlong), option => option.DepartureLane == lane.Id);
                 }
 
                 float connector = crossing ? alternative.FirstConnectorRemaining : graph.Movement(lane.Id, next).Length;
                 if (!crossing)
                 {
-                    var entry = graph.Lanes[leg.EntryLane];
-                    connector += entry.Length - (i == 0 ? alternative.StartAlong : 0);
-                    pace = Math.Max(pace, entry.Speed);
+                    foreach (var change in leg.LaneChanges)
+                    {
+                        connector += Math.Max(0, change.StartAlong - along) + change.MetersFrom(graph, along);
+                        along = change.TargetAlong;
+                    }
+                    connector += lane.Length - along;
                 }
                 leadSeconds = Math.Max(0, leadSeconds - connector / pace);
             }

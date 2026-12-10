@@ -54,11 +54,8 @@ namespace Commute.Simulation
                         distance += Math.Max(0, change.StartAlong - along);
                         Add(new RouteManeuver(ManeuverKind.LaneChange,
                             target.Side < source.Side ? ManeuverArrow.Left : ManeuverArrow.Right,
-                            Label(target), distance, source.Id, target.Id));
-                        float forward = change.EndAlong - Math.Max(along, change.StartAlong);
-                        float lateral = Vector3.Distance(source.At(change.EndAlong, out _),
-                            target.At(change.TargetAlong, out _));
-                        distance += MathF.Sqrt(forward * forward + lateral * lateral);
+                            Label(target), distance, source.Id, target.Id, along > change.StartAlong));
+                        distance += change.MetersFrom(graph, along);
                         along = change.TargetAlong;
                     }
                     distance += from.Length - along;
