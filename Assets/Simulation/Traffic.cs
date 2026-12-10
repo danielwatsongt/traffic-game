@@ -570,7 +570,8 @@ namespace Commute.Simulation
             return Follow(car, desired, gap, speed, MergeFollowingBlend(car, Network.Lanes[lane]));
         }
 
-        private float Follow(Driver car, float desired, float gap, float leaderSpeed, float mergeBlend = 0)
+        private float Follow(Driver car, float desired, float gap, float leaderSpeed, float mergeBlend = 0,
+            bool tightMerge = false)
         {
             float closing = car.Speed - leaderSpeed;
             var road = Network.Lanes[car.Lane].Class;
@@ -582,8 +583,8 @@ namespace Commute.Simulation
             if (surface) headway *= .9f;
             float standstillGap = surface ? .95f + .45f * car.FollowingGapVariation :
                 2 + 1.25f * car.FollowingGapVariation;
-            headway += (.65f - headway) * mergeBlend;
-            standstillGap += (1.25f - standstillGap) * mergeBlend;
+            headway += ((tightMerge ? .32f : .65f) - headway) * mergeBlend;
+            standstillGap += ((tightMerge ? .32f : 1.25f) - standstillGap) * mergeBlend;
             float targetGap = standstillGap +
                 Math.Max(0, car.Speed * headway + car.Speed * closing / 5.5f);
             float ratio = car.Speed / Math.Max(1, desired);

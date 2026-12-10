@@ -1328,13 +1328,14 @@ namespace Commute.Tests
 
             var admitted = new System.Collections.Generic.List<Driver>();
             var order = new System.Collections.Generic.List<int>();
-            const int dischargeTicks = 440;
+            const int dischargeTicks = 300;
             for (int tick = 0; tick < dischargeTicks && order.Count < 10; tick++)
             {
                 traffic.Step(Array.Empty<Obstacle>());
                 foreach (var driver in traffic.Drivers.Where(driver => feeders.Contains(driver.Lane)))
                 {
-                    Assert.That(driver.StopReason, Is.Not.EqualTo("Yielding at congested merge"));
+                    if (!driver.InJunction)
+                        Assert.That(driver.StoppedTicks, Is.Zero, $"Feeder {driver.Lane}, car {driver.Id}, tick {tick}");
                     if (!driver.InJunction || admitted.Contains(driver)) continue;
                     admitted.Add(driver);
                     order.Add(driver.Lane);

@@ -201,12 +201,13 @@ namespace Commute.Simulation
             return null;
         }
 
-        private (float Gap, float Speed, string Reason) FreewayLead(Driver car, Lane approach,
+        private (float Gap, float Speed, string Reason, bool Vehicle) FreewayLead(Driver car, Lane approach,
             Lane movement, float station)
         {
             float tail = movement.Length - station;
             float gap = PhysicalClearance(movement, Math.Max(0, station)) + Math.Max(0, -station);
             float speed = 0;
+            bool vehicle = false;
             string reason = "Physical obstacle";
             if (BlockedJunctions.Contains(approach.To)) gap = Math.Max(0, -station);
             foreach (var other in crossings[approach.To])
@@ -219,6 +220,7 @@ namespace Commute.Simulation
                 if (room >= gap) continue;
                 gap = room;
                 speed = other.Speed;
+                vehicle = true;
                 reason = "Following through taper";
             }
             var target = occupancy[car.Next];
@@ -230,6 +232,7 @@ namespace Commute.Simulation
                 {
                     gap = room;
                     speed = leader.ObservedSpeed;
+                    vehicle = true;
                     reason = "Receiving lane traffic";
                 }
             }
@@ -239,16 +242,18 @@ namespace Commute.Simulation
                 if (room >= gap) continue;
                 gap = room;
                 speed = obstacle.Speed;
+                vehicle = false;
                 reason = "Downstream obstruction";
             }
-            return (gap, speed, reason);
+            return (gap, speed, reason, vehicle);
         }
 
         private float FollowFreewayPort(Driver car, Lane lane, float desired, float acceleration, float distance)
         {
             var movement = Network.Movement(lane.Id, car.Next);
             var lead = FreewayLead(car, lane, movement, -distance);
-            float following = Follow(car, desired, lead.Gap, lead.Speed, MergeFollowingBlend(car, lane));
+            bool tightMerge = lead.Vehicle && IsZipperMerge(lane.To, car.Next);
+            float following = Follow(car, desired, lead.Gap, lead.Speed, MergeFollowingBlend(car, lane), tightMerge);
             if (following < acceleration - .05f && following < -.3f) car.BrakeReason = lead.Reason;
             acceleration = Math.Min(acceleration, following);
 
@@ -274,7 +279,8 @@ namespace Commute.Simulation
             var movement = Network.Movement(lane.Id, car.Next);
             var lead = FreewayLead(car, lane, movement, 0);
             float closing = Math.Max(0, car.Speed - lead.Speed);
-            float minimumGap = 1.5f + closing * closing / 7f;
+            float standstillGap = lead.Vehicle && IsZipperMerge(lane.To, car.Next) ? .375f : 1.5f;
+            float minimumGap = standstillGap + closing * closing / 7f;
             return lead.Gap > minimumGap && CompetingFeeder(car, lane, 0) == null;
         }
 
@@ -297,7 +303,8 @@ namespace Commute.Simulation
             if (car.Id == SlowDriver) desired *= .65f;
             if (car.Id == FastDriver) desired *= 1.12f;
             car.TargetSpeed = desired;
-            float acceleration = Follow(car, desired, lead.Gap, lead.Speed, MergeFollowingBlend(car, lane));
+            bool tightMerge = lead.Vehicle && IsZipperMerge(lane.To, car.Next);
+            float acceleration = Follow(car, desired, lead.Gap, lead.Speed, MergeFollowingBlend(car, lane), tightMerge);
             car.BrakeReason = acceleration < -.3f ? (float.IsPositiveInfinity(lead.Gap) ? "Ramp curve speed" : lead.Reason) : "";
             car.Speed = Math.Max(0, car.Speed + acceleration * Dt);
             float progress = Math.Min(car.Speed * Dt, Math.Max(0, lead.Gap));
