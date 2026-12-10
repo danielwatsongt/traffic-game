@@ -9,7 +9,7 @@ namespace Commute.Simulation
         {
             if (Network.IsRampTurnLane(planned) && car.RouteIndex + 1 < car.Route.Length)
             {
-                int turnLane = Network.LaneForPocket(planned, Network.Lanes[car.Route[car.RouteIndex + 1]]).Id;
+                int turnLane = RampLaneForTrip(car, planned, Network.Lanes[car.Route[car.RouteIndex + 1]]).Id;
                 if (Network.AllowsMovement(approach.Id, turnLane)) return turnLane;
             }
 
@@ -30,7 +30,7 @@ namespace Commute.Simulation
                     var exit = Network.Lanes[car.Route[car.RouteIndex + 1]];
                     if (departure.To == Network.Trips.TwoLaneExitPort &&
                         car.RouteIndex + 2 < car.Route.Length &&
-                        !Network.AllowsMovement(id, Network.LaneForPocket(exit,
+                        !Network.AllowsMovement(id, RampLaneForTrip(car, exit,
                             Network.Lanes[car.Route[car.RouteIndex + 2]]).Id))
                     {
                         sameRoad = id;
@@ -96,6 +96,14 @@ namespace Commute.Simulation
         private static bool LeavesCarriageway(Lane current, Lane next) =>
             current.Freeway != next.Freeway || current.Distributor != next.Distributor;
 
+        private Lane RampLaneForTrip(Driver car, Lane ramp, Lane exit)
+        {
+            if (!Network.IsDualRampRightTurn(ramp, exit)) return Network.LaneForPocket(ramp, exit);
+            // Keep each through-trip's choice stable while it approaches the pocket.
+            var right = Network.Lanes[Network.OutsideLane[ramp.Id]];
+            return (car.Id & 1) == 0 ? Network.Lanes[right.Adjacent] : right;
+        }
+
         private int FreewayPreparation(Driver car, Lane lane)
         {
             float distance = lane.Length - car.Along;
@@ -113,7 +121,7 @@ namespace Commute.Simulation
                         if (road.To == Network.Trips.TwoLaneExitPort && road.Id == lane.Id &&
                             i + 1 < car.Route.Length)
                         {
-                            var ramp = Network.LaneForPocket(next, Network.Lanes[car.Route[i + 1]]);
+                            var ramp = RampLaneForTrip(car, next, Network.Lanes[car.Route[i + 1]]);
                             return ramp.Side == 0 ? Network.Lanes[outside].Adjacent : outside;
                         }
                         if (road.Id == lane.Id || !Network.Lanes[outside].Auxiliary) return outside;

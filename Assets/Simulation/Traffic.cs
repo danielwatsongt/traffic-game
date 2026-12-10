@@ -251,7 +251,8 @@ namespace Commute.Simulation
                     !Network.Lanes[car.Next].Freeway && lane.Length - car.Along < 42))
                     car.Next = NextLane(car, lane);
                 if (car.Next >= 0 && Network.Trips != null && lane.Class == RoadClass.Ramp &&
-                    Network.Controls[lane.To] == Control.Signal && car.WaitTicks >= 80 &&
+                    Network.Controls[lane.To] == Control.Signal && !Network.IsDualRampRightTurn(lane, Network.Lanes[car.Next]) &&
+                    car.WaitTicks >= 80 &&
                     !DownstreamClear(car.Next) && (Tick + car.Id) % 20 == 0)
                     car.Next = DiamondReceivingLane(car.Next);
                 if (Network.IsFreewayPort(lane.To)) continue;
@@ -407,7 +408,8 @@ namespace Commute.Simulation
                 float progress = next - car.Along;
                 if (surface)
                 {
-                    if (RequiresStop(lane) && next >= lane.Length - setback - .08f && progress < .05f * Dt)
+                    if ((RequiresStop(lane) || CanTurnRightOnRed(car, lane)) &&
+                        next >= lane.Length - setback - .08f && progress < .05f * Dt)
                         car.SurfaceStopTicks++;
                     if (car.Next >= 0 && cleared && next > lane.Length - setback && !car.SurfaceCommitted)
                     {
@@ -683,6 +685,8 @@ namespace Commute.Simulation
             var candidate = Network.Lanes[car.Route[car.RouteIndex]];
             if (!ValidNext(lane, candidate)) return -1;
             if (Network.IsFreewayPort(lane.To)) return FreewayNext(car, lane, candidate);
+            if (Network.IsDualRampRightTurn(lane, candidate))
+                return Network.DualRampReceivingLane(lane, candidate);
             var through = Network.SignalThroughLane(lane, candidate);
             if (through != null) return through.Id;
             if ((Network.HasArterialTurnLanes(lane) || Network.IsRampTurnLane(lane)) &&

@@ -95,7 +95,11 @@ namespace Commute.Simulation
         private bool LegalMovement(Lane from, Lane to)
         {
             if (IsRampTurnLane(from))
+            {
+                if (IsDualRampRightTurn(from, to))
+                    return to.Side == (from.Side == 0 ? 0 : Lanes[OutsideLane[to.Id]].Side);
                 return from.Side == (SignalLeftTurn(from, to) ? 0 : 1);
+            }
             if (!IsFreewayPort(from.To))
             {
                 var through = SignalThroughLane(from, to);
@@ -354,6 +358,8 @@ namespace Commute.Simulation
                 if (IsRampTurnLane(current))
                 {
                     route[i] = LaneForPocket(current, Lanes[next]).Id;
+                    if (IsDualRampRightTurn(current, Lanes[next]))
+                        route[i + 1] = DualRampReceivingLane(current, Lanes[next]);
                     continue;
                 }
                 if (!Carriageway(current)) continue;
@@ -424,6 +430,13 @@ namespace Commute.Simulation
             lane.Class == RoadClass.Ramp && Trips?.RampTurnTerminals?.Contains(lane.To) == true &&
             Lanes[OutsideLane[lane.Id]].Side == 1;
 
+        public bool IsDualRampRightTurn(Lane ramp, Lane exit) =>
+            ramp.From == Trips?.TwoLaneExitPort && IsRampTurnLane(ramp) && exit.Class == RoadClass.Arterial &&
+            Lanes[OutsideLane[exit.Id]].Side > 0 && !SignalLeftTurn(ramp, exit);
+
+        public int DualRampReceivingLane(Lane ramp, Lane exit) =>
+            LegalMovements[ramp.Id].First(id => Lanes[id].Road == exit.Road && Lanes[id].To == exit.To);
+
         public bool IsExitOnlyLane(Lane lane) =>
             lane.Auxiliary && Trips?.ExitOnlyPorts.Contains(lane.To) == true &&
             Lanes[OutsideLane[lane.Id]].Side - lane.Side < (lane.To == Trips.TwoLaneExitPort ? 2 : 1);
@@ -463,6 +476,7 @@ namespace Commute.Simulation
         {
             if (IsRampTurnLane(lane))
             {
+                if (IsDualRampRightTurn(lane, exit)) return lane;
                 var right = Lanes[OutsideLane[lane.Id]];
                 return SignalLeftTurn(lane, exit) ? Lanes[right.Adjacent] : right;
             }

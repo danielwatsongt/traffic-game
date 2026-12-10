@@ -9,6 +9,7 @@ namespace Commute.Simulation
     {
         private const int SampleIntervalTicks = 40;
         private const int RecoveryRetryTicks = 10;
+        private const int EtaDisplayIntervalTicks = (int)(5 / Traffic.Dt);
         private readonly RoadNetwork graph;
         private readonly PlayerRouting routing;
         private readonly ITrafficReportingProvider reporting;
@@ -24,6 +25,9 @@ namespace Commute.Simulation
         private (PlayerLaneChange change, float along)? laneChange;
         private PlayerRoute suspendedRoute;
         private bool arrived;
+        private int updateTick;
+        private int displayedEtaTick;
+        private int displayedEtaRevision;
 
         public TrafficSample ActualTraffic { get; private set; }
         public TrafficSample ReportedTraffic { get; private set; }
@@ -36,6 +40,7 @@ namespace Commute.Simulation
         public int[][] Routes { get; } = { Array.Empty<int>(), Array.Empty<int>(), Array.Empty<int>() };
         public float Eta { get; private set; }
         public float ActualEta { get; private set; }
+        public float? DisplayedEta { get; private set; }
         public bool HasEta { get; private set; }
         public int MatchedLane { get; private set; } = -1;
         // Remaining distance on the matched lane, for the pose update API.
@@ -191,6 +196,7 @@ namespace Commute.Simulation
 
         public void Update(Traffic traffic, int lane, float remaining, int choice, bool sampleTraffic = true)
         {
+            updateTick = traffic.Tick;
             if (sampleTraffic && (ActualTraffic == null || traffic.Tick - ActualTraffic.SourceTick >= SampleIntervalTicks))
             {
                 var observation = traffic.Observe();
@@ -442,6 +448,14 @@ namespace Commute.Simulation
             HasEta = route != null && ReportedTraffic != null;
             Eta = HasEta ? EstimateRouteSeconds(ReportedTraffic, route) : 0;
             ActualEta = HasEta ? EstimateRouteSeconds(ActualTraffic, route) : 0;
+            if (!HasEta) DisplayedEta = null;
+            else if (!DisplayedEta.HasValue || displayedEtaRevision != RouteRevision ||
+                updateTick - displayedEtaTick >= EtaDisplayIntervalTicks)
+            {
+                DisplayedEta = Eta;
+                displayedEtaRevision = RouteRevision;
+                displayedEtaTick = updateTick;
+            }
             if (route != null)
                 (RemainingTripMeters, UpcomingManeuver, FollowingManeuver) = RouteGuidance.Describe(route);
             else

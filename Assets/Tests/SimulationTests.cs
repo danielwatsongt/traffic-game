@@ -1,5 +1,6 @@
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Commute.Simulation;
 using NUnit.Framework;
@@ -247,6 +248,7 @@ namespace Commute.Tests
 
             UpdateAt(lane.Length - 5);
             var recovery = gps.ActiveRoute;
+            Assert.That(gps.DisplayedEta, Is.EqualTo(gps.Eta));
             CheckLegalRoute(graph, recovery);
             Assert.That(recovery.Legs[0].LaneChanges, Is.Empty);
             Assert.That(recovery.Legs[1].EntryLane, Is.EqualTo(459));
@@ -717,6 +719,30 @@ namespace Commute.Tests
             float actualDelay = honestTraffic.Observe()[1].SignalDelaySeconds;
             Assert.That(actualDelay, Is.LessThan(initialDelay));
             Assert.That(fakeTraffic.Observe()[1].SignalDelaySeconds, Is.EqualTo(actualDelay));
+        }
+
+        [Test]
+        public void DisplayedEtaRefreshesEveryFiveSecondsWhileRouteProgressStaysLive()
+        {
+            var graph = NavigationFixture();
+            var traffic = new Traffic(graph, 197, 0);
+            var gps = new Navigation(graph);
+            float half = graph.Lanes[0].Length / 2;
+            gps.Update(traffic, 0, half, 0);
+            float original = gps.DisplayedEta.Value;
+            int revision = gps.RouteRevision;
+            for (int i = 0; i < 99; i++) traffic.Step(Array.Empty<Obstacle>());
+
+            gps.Update(traffic, 0, half / 2, 0);
+            Assert.That(gps.RouteRevision, Is.EqualTo(revision));
+            Assert.That(gps.Eta, Is.LessThan(original));
+            Assert.That(gps.DisplayedEta, Is.EqualTo(original));
+            traffic.Step(Array.Empty<Obstacle>());
+            gps.Update(traffic, 0, half / 2, 0);
+            Assert.That(gps.DisplayedEta, Is.EqualTo(gps.Eta));
+
+            gps.MarkArrived();
+            Assert.That(gps.DisplayedEta, Is.Null);
         }
 
         [Test]
@@ -1441,6 +1467,68 @@ namespace Commute.Tests
                 Assert.That(graph.LegalMovements[ramp[i].Id], Is.Not.Empty);
             }
             Assert.That(graph.LegalMovements[ramp[0].Id].Intersect(graph.LegalMovements[ramp[1].Id]), Is.Empty);
+
+            var near = graph.LegalMovements[ramp[1].Id].Select(id => graph.Lanes[id])
+                .Single(exit => graph.IsDualRampRightTurn(ramp[1], exit));
+            int far = graph.DualRampReceivingLane(ramp[0], near);
+            Assert.That(graph.Lanes[far].Side, Is.Zero);
+            Assert.That(near.Id, Is.EqualTo(graph.OutsideLane[near.Id]));
+            Assert.That(graph.MovementsConflict(ramp[0].Id, far, ramp[1].Id, near.Id), Is.False);
+
+            // Route both drivers to the same arterial, starting at the pocket entrance.
+            var traffic = new Traffic(graph, 197, 0);
+            var pocket = graph.Incoming[approach[2].From].Select(id => graph.Lanes[id])
+                .Single(lane => lane.Side == 2);
+            for (int i = 0; i < 2; i++)
+                traffic.Drivers.Add(new Driver { Id = i, Lane = pocket.Id, Along = pocket.Length - 1 - i * 9,
+                    Speed = 8, Desired = 1, Headway = 1.2f, Destination = near.To,
+                    Route = new[] { approach[2].Id, ramp[0].Id, far } });
+            var used = new HashSet<(int, int)>();
+            for (int tick = 0; tick < 1600 && traffic.Active > 0; tick++)
+            {
+                traffic.Step(Array.Empty<Obstacle>());
+                foreach (var driver in traffic.Drivers)
+                    if (driver.InJunction && ramp.Any(lane => lane.Id == driver.Lane))
+                        used.Add((driver.Lane, driver.Next));
+            }
+            Assert.That(used, Is.EquivalentTo(new[] { (ramp[0].Id, far), (ramp[1].Id, near.Id) }));
+            Assert.That(traffic.CompletedJourneys, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void RightOnRedRequiresAFullStopAndYieldsToGreenTraffic()
+        {
+            var graph = City.FreewayRevolution(197).Bake();
+            var traffic = new Traffic(graph, 197, 0);
+            var ramp = graph.Lanes.Single(lane => lane.Name == "D4 A northeast off-ramp" && lane.Side == 1);
+            int turn = graph.LegalMovements[ramp.Id]
+                .Single(id => graph.IsDualRampRightTurn(ramp, graph.Lanes[id]));
+            var crossing = graph.Incoming[ramp.To].Select(id => graph.Lanes[id])
+                .First(lane => lane.Class == RoadClass.Arterial && graph.LegalMovements[lane.Id]
+                    .Any(id => graph.MovementsConflict(ramp.Id, turn, lane.Id, id)));
+            var empty = Array.Empty<Obstacle>();
+            while (traffic.Green(crossing)) traffic.Step(empty);
+            while (traffic.Tick < 960 &&
+                (traffic.SignalFor(ramp) != SignalAspect.Red || !traffic.Green(crossing)))
+                traffic.Step(empty);
+            Assert.That(traffic.Tick, Is.LessThan(960));
+
+            var driver = new Driver { Id = 1, Lane = ramp.Id, Along = ramp.Length - Traffic.RegionalStopSetback - 1,
+                Speed = 2, Desired = 1, Headway = 1.2f, Destination = graph.Lanes[turn].To, Route = new[] { turn } };
+            traffic.Drivers.Add(driver);
+            for (int tick = 0; tick < 22; tick++) traffic.Step(empty);
+            Assert.That(driver.Speed, Is.Zero.Within(.05f));
+            Assert.That(driver.StopReason, Is.EqualTo("Stopping before right on red"));
+
+            var approaching = new[] { new Obstacle(crossing.Id, crossing.Length - 12, crossing.Length - 8, 8) };
+            for (int tick = 0; tick < 20; tick++) traffic.Step(approaching);
+            Assert.That(driver.Speed, Is.Zero.Within(.05f));
+            Assert.That(driver.StopReason, Is.EqualTo("Yielding before right on red"));
+            Assert.That(driver.InJunction, Is.False);
+
+            for (int tick = 0; tick < 80 && !driver.InJunction; tick++) traffic.Step(empty);
+            Assert.That(traffic.SignalFor(ramp), Is.EqualTo(SignalAspect.Red));
+            Assert.That(driver.InJunction, Is.True);
         }
 
         [Test]

@@ -124,7 +124,7 @@ namespace Commute.Presentation
             Fill(new Rect(bounds.x, y, bounds.width, 49), Surface, 8);
             GUI.Label(new Rect(x, y + 3, w / 2, 16), "EST. TIME", caption);
             GUI.Label(new Rect(x + w / 2, y + 3, w / 2, 16), "TRIP LEFT", caption);
-            string eta = !testing && navigation.HasEta ? Duration(navigation.Eta) : "—";
+            string eta = !testing && navigation.DisplayedEta is float seconds ? Duration(seconds) : "—";
             string remaining = !testing && navigation.RemainingTripMeters is float meters ? Distance(meters) : "—";
             GUI.Label(new Rect(x, y + 20, w / 2, 26), eta, metric);
             GUI.Label(new Rect(x + w / 2, y + 20, w / 2, 26), remaining, metric);
