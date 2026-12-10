@@ -585,6 +585,188 @@ namespace Commute.Tests
             Assert.That(gps.Eta - emptyStopLineEta, Is.EqualTo(extraWait).Within(.001f));
         }
 
+        [Test]
+        public void RouteOfferAcceptsLegalDivergenceAndKeepsPreferenceAndItinerary()
+        {
+            var graph = NavigationFixture();
+            var traffic = new Traffic(graph, 671, 0);
+            var report = new OfferReport();
+            var gps = new Navigation(graph, report);
+            const int choice = (int)RoutePreference.Backroads;
+            const float remaining = 80;
+            gps.Update(traffic, 0, remaining, choice);
+            var initial = gps.ActiveRoute;
+            var offers = new RouteOffers(gps);
+            Assert.That(ShowRouteOffer(offers, gps, traffic, report, choice), Is.Not.Null);
+            var offer = offers.Pending;
+            Assert.That(gps.ActiveRoute, Is.SameAs(initial));
+            Assert.That(offer.CurrentEta, Is.EqualTo(gps.Eta));
+            Assert.That(offer.Savings, Is.GreaterThan(15));
+            Assert.That(offer.OfferedSourceTick, Is.EqualTo(gps.ReportedTraffic.SourceTick));
+            Assert.That(offer.Description, Does.StartWith("Via "));
+
+            report.Penalty = 55;
+            AdvanceOfferSample(traffic, gps, 0, remaining - 5, choice);
+            float latestCurrentEta = gps.Eta;
+            int revision = gps.RouteRevision;
+            Assert.That(offers.TryAccept(offer, 3, 10), Is.True);
+            Assert.That(gps.RouteRevision, Is.EqualTo(revision + 1));
+            Assert.That(gps.ActiveRoute.StartAlong, Is.EqualTo(graph.Lanes[0].Length - (remaining - 5)));
+            Assert.That(gps.Preference, Is.EqualTo(RoutePreference.Backroads));
+            CollectionAssert.AreEqual(new[] { 2, 3 }, gps.Routes[choice]);
+            Assert.That(gps.Eta, Is.EqualTo(offer.AlternativeEta));
+            Assert.That(offer.SourceTick, Is.GreaterThan(offer.OfferedSourceTick));
+            Assert.That(offer.CurrentEta, Is.EqualTo(latestCurrentEta));
+            Assert.That(gps.UpcomingManeuver?.ToLane, Is.EqualTo(2));
+            Assert.That(gps.RemainingTripMeters, Is.GreaterThan(remaining));
+            for (int i = 1; i < gps.ActiveRoute.Legs.Count; i++)
+                Assert.That(graph.AllowsMovement(gps.ActiveRoute.Legs[i - 1].DepartureLane,
+                    gps.ActiveRoute.Legs[i].EntryLane), Is.True);
+            Assert.That(offers.Pending, Is.Null);
+            Assert.That(offers.Provenance, Does.Contain("Accepted").And.Contain(report.Name));
+
+            report.PenaltyLane = 2;
+            AdvanceOfferSample(traffic, gps, 0, remaining - 10, choice);
+            var reverse = gps.FindFastestRoute();
+            Assert.That(gps.Eta - gps.EstimateRouteSeconds(gps.ReportedTraffic, reverse), Is.GreaterThan(15));
+            offers.Update(99, 10);
+            Assert.That(offers.Pending, Is.Null, "Do not offer an immediate return to the abandoned corridor");
+            Assert.That(gps.Routes[choice], Is.EqualTo(new[] { 2, 3 }));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RouteOfferDeclineOrExpiryPreservesRouteAndDeduplicatesAfterCooldown(bool expire)
+        {
+            var graph = NavigationFixture();
+            var traffic = new Traffic(graph, 671, 0);
+            var report = new OfferReport();
+            var gps = new Navigation(graph, report);
+            gps.Update(traffic, 0, 80, 0);
+            var initial = gps.ActiveRoute;
+            var offers = new RouteOffers(gps, cooldown: 3, expiry: 2);
+            var offer = ShowRouteOffer(offers, gps, traffic, report, 0);
+            Assert.That(offer, Is.Not.Null);
+            if (expire)
+            {
+                offers.Update(4, 10);
+                Assert.That(offers.TryAccept(offer, 4, 10), Is.False);
+            }
+            else offers.Decline(offer, 3);
+            Assert.That(offers.Pending, Is.Null);
+            Assert.That(gps.ActiveRoute, Is.SameAs(initial));
+            Assert.That(offers.Provenance, Does.Contain(expire ? "Expired" : "Declined"));
+
+            AdvanceOfferSample(traffic, gps, 0, 75, 0);
+            double available = expire ? 7 : 6;
+            offers.Update(available - .1, 10);
+            Assert.That(offers.Pending, Is.Null);
+            offers.Update(available, 10);
+            Assert.That(offers.Pending, Is.Null, "Progress on the shared approach must not change the offer identity");
+        }
+
+        [TestCase("report")]
+        [TestCase("lead")]
+        [TestCase("missed")]
+        [TestCase("placement")]
+        [TestCase("preference")]
+        public void RouteOfferRejectsStaleAcceptance(string change)
+        {
+            var graph = NavigationFixture();
+            var traffic = new Traffic(graph, 671, 0);
+            var report = new OfferReport();
+            var gps = new Navigation(graph, report);
+            gps.Update(traffic, 0, 80, 0);
+            var offers = new RouteOffers(gps);
+            var offer = ShowRouteOffer(offers, gps, traffic, report, 0);
+            Assert.That(offer, Is.Not.Null);
+            switch (change)
+            {
+                case "report":
+                    report.Penalty = 0;
+                    AdvanceOfferSample(traffic, gps, 0, 80, 0);
+                    break;
+                case "lead":
+                    gps.Update(traffic, 0, 30, 0);
+                    Assert.That(gps.FindFastestRoute().Legs[1].EntryLane, Is.EqualTo(2));
+                    break;
+                case "missed":
+                    gps.Update(traffic, 2, graph.Lanes[2].Length - 10, 0);
+                    Assert.That(gps.Status, Is.EqualTo(NavigationStatus.EnRoute));
+                    Assert.That(gps.ActiveRoute.Legs[0].EntryLane, Is.EqualTo(2));
+                    break;
+                case "placement":
+                    gps.InvalidateMatch();
+                    gps.Update(traffic, 0, 75, 0);
+                    break;
+                case "preference":
+                    gps.Update(traffic, 0, 80, (int)RoutePreference.Freeway);
+                    break;
+            }
+            var current = gps.ActiveRoute;
+            Assert.That(offers.TryAccept(offer, 3, 10), Is.False);
+            Assert.That(gps.ActiveRoute, Is.SameAs(current));
+            Assert.That(offers.Pending, Is.Null);
+            Assert.That(offers.Provenance, Does.Contain("Rejected").And.Contain($"{gps.ReportedTraffic.SourceTick} latest"));
+        }
+
+        [Test]
+        public void RouteOfferRequiresTimeToRespondBeforeTheLeadLimit()
+        {
+            var graph = NavigationFixture();
+            var traffic = new Traffic(graph, 671, 0);
+            var report = new OfferReport();
+            var gps = new Navigation(graph, report);
+            gps.Update(traffic, 0, 65, 0);
+            report.Penalty = 60;
+            AdvanceOfferSample(traffic, gps, 0, 65, 0);
+            var offers = new RouteOffers(gps);
+            offers.Update(2, 10);
+            Assert.That(offers.Pending, Is.Null, "A new offer needs a response window before the five-second lead limit");
+        }
+
+        [Test]
+        public void RouteOfferIsWithdrawnWhenTheDecisionWindowCloses()
+        {
+            var graph = NavigationFixture();
+            var traffic = new Traffic(graph, 671, 0);
+            var report = new OfferReport();
+            var gps = new Navigation(graph, report);
+            gps.Update(traffic, 0, 80, 0);
+            var offers = new RouteOffers(gps);
+            Assert.That(ShowRouteOffer(offers, gps, traffic, report, 0), Is.Not.Null);
+            var active = gps.ActiveRoute;
+            offers.Update(3, 20);
+            Assert.That(offers.Pending, Is.Null, "At this speed the divergence is less than five seconds away");
+            Assert.That(gps.ActiveRoute, Is.SameAs(active));
+        }
+
+        private static RouteOffer ShowRouteOffer(RouteOffers offers, Navigation gps, Traffic traffic,
+            OfferReport report, int choice)
+        {
+            offers.Update(0, 10);
+            Assert.That(offers.Pending, Is.Null, "The initial fastest corridor is already active");
+            report.Penalty = 60;
+            AdvanceOfferSample(traffic, gps, 0, 80, choice);
+            offers.Update(2, 10);
+            return offers.Pending;
+        }
+
+        private static void AdvanceOfferSample(Traffic traffic, Navigation gps, int lane, float remaining, int choice)
+        {
+            for (int i = 0; i < 40; i++) traffic.Step(Array.Empty<Obstacle>());
+            gps.Update(traffic, lane, remaining, choice);
+        }
+
+        private sealed class OfferReport : ITrafficReportingProvider
+        {
+            public float Penalty { get; set; }
+            public int PenaltyLane { get; set; } = 1;
+            public string Name => "Offer fixture";
+            public TrafficSample Report(TrafficSample sample) =>
+                sample.WithCosts((id, lane) => lane.CostSeconds + (id == PenaltyLane ? Penalty : 0));
+        }
+
         private static RoadNetwork NavigationFixture()
         {
             var nodes = new[]

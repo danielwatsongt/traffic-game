@@ -39,7 +39,7 @@ namespace Commute.Presentation
         private readonly float[] roadPace;
         private TrafficSample report;
         private PlayerRoute renderedRoute;
-        private RoutePreference renderedPreference;
+        private int renderedRouteRevision;
         private MapView renderedView;
         private Vector2 renderedPlayer, renderedHeading, renderedWork, workMarker;
         private bool baseReady, frameReady, renderedFullCity, upload, headingUp = true;
@@ -223,7 +223,7 @@ namespace Commute.Presentation
             var view = new MapView(center, up, span);
             var route = navigation.ActiveRoute;
             bool newReport = report != navigation.ReportedTraffic;
-            bool newSelection = renderedPreference != navigation.Preference || (renderedRoute == null) != (route == null);
+            bool newSelection = renderedRouteRevision != navigation.RouteRevision || (renderedRoute == null) != (route == null);
             float now = Time.unscaledTime;
             if (!capture && frameReady && !newReport && !newSelection && renderedFullCity == fullCity && now < nextRefresh) return;
 
@@ -248,7 +248,7 @@ namespace Commute.Presentation
                 renderedHeading = heading;
                 renderedWork = work;
             }
-            renderedPreference = navigation.Preference;
+            renderedRouteRevision = navigation.RouteRevision;
             renderedFullCity = fullCity;
             // An audit frame can use a different viewport from the live HUD.
             nextRefresh = capture ? now : now + RefreshSeconds;

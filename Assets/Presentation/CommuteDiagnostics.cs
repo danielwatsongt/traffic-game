@@ -144,6 +144,7 @@ namespace Commute.Presentation
                 $"World seed {debugWorldSeed}   Traffic seed {seed}   Sim {(traffic.Tick - simulationStartTick) * (double)Traffic.Dt:F2}s"));
             GUILayout.Label($"Density {traffic.Target} target / {traffic.Active} active   Tick {traffic.Tick}");
             GUILayout.Label($"Road {Id(road)}   Lane {Id(lane)}   Nearest junction {Id(junction)}");
+            GUILayout.Label($"Offer provenance   {routeOffers.Provenance}");
             GUILayout.Space(6);
 
             var npc = inspectedNpc < 0 ? bridge.DebugNearest() : traffic.Drivers.Find(car => car.Id == inspectedNpc);

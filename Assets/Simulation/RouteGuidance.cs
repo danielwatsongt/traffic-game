@@ -206,7 +206,7 @@ namespace Commute.Simulation
         private static ManeuverArrow SlightArrow(float side) => side > .01f ? ManeuverArrow.SlightRight :
             side < -.01f ? ManeuverArrow.SlightLeft : ManeuverArrow.Straight;
 
-        private static string Label(Lane lane)
+        internal static string Label(Lane lane)
         {
             if (!string.IsNullOrWhiteSpace(lane.Name)) return lane.Name;
             if (lane.Distributor) return "distributor road";

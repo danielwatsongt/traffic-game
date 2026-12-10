@@ -27,10 +27,15 @@ namespace Commute.Presentation
         private CityGeometry world;
         private Camera view;
         private Navigation gps;
+        private RouteOffers routeOffers;
         private NavigationMap navigationMap;
         private NavigationHud navigationHud;
         private Vector2 tuningScroll, trafficDebugScroll;
         [SerializeField] private float recoveryPenalty = 15;
+        [SerializeField, Min(0)] private float offerMinimumSavings = 15;
+        [SerializeField, Min(0)] private float offerCooldown = 30;
+        [SerializeField, Min(0)] private float offerExpiry = 12;
+        [SerializeField, Min(0)] private float offerLeadTime = 5;
         private string recentRecovery;
         private float recoveryNotice;
         private static readonly string[] RouteLabels = { "Arterial", "Freeway", "Backroads" };
@@ -263,6 +268,7 @@ namespace Commute.Presentation
             traffic = new Traffic(graph, seed, testing ? 0 : demand) { CorridorDemand = corridorDemand };
             traffic.SpawnExclusion = auditTicks > 0 ? null : CityGeometry.Numeric(commuteStart);
             gps = new Navigation(graph);
+            routeOffers = new RouteOffers(gps, offerMinimumSavings, offerCooldown, offerExpiry, offerLeadTime);
             director = new Director(seed);
             run = new CommuteRun();
             inspectedNpc = -1;
@@ -347,7 +353,11 @@ namespace Commute.Presentation
                     if (run.Arrival < 0)
                     {
                         run.Step(Traffic.Dt, (player.Body.position - destination).sqrMagnitude < 21 * 21, player.Speed);
-                        if (run.Arrival >= 0) gps.MarkArrived();
+                        if (run.Arrival >= 0)
+                        {
+                            gps.MarkArrived();
+                            routeOffers.ClearInvalidOffer(Time.unscaledTimeAsDouble);
+                        }
                     }
                 }
             }
@@ -446,6 +456,15 @@ namespace Commute.Presentation
             if (key?.digit3Key.wasPressedThisFrame == true) SelectRoute(2);
             if (key?.backspaceKey.wasPressedThisFrame == true) Recover();
             if (key?.rKey.wasPressedThisFrame == true && !debug && !player.Tuning) Restart(testing, demand);
+            if (!testing)
+            {
+                if (routeOffers.Pending is { } offer)
+                {
+                    if (key?.f8Key.wasPressedThisFrame == true) RespondToOffer(offer, false);
+                    else if (key?.f7Key.wasPressedThisFrame == true) RespondToOffer(offer, true);
+                }
+                routeOffers.Update(Time.unscaledTimeAsDouble, player.Speed);
+            }
             if (key?.escapeKey.wasPressedThisFrame == true)
             {
                 if (mapLarge) mapLarge = false;
@@ -601,6 +620,11 @@ namespace Commute.Presentation
                 player.Tuning, debug || diagnostics);
             var matrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(layout.UiScale, layout.UiScale, 1));
+            if (!testing && routeOffers.Pending is { } offer)
+            {
+                var response = navigationHud.DrawOffer(layout.Offer, offer);
+                if (response.HasValue) RespondToOffer(offer, response.Value);
+            }
             navigationHud.Draw(layout, gps, testing, RouteLabels, routeChoice, SelectRoute);
             if (navigationMap.Draw(layout.Map, gps, mapLarge, player.Body.position, player.transform.forward, destination))
                 mapLarge = !mapLarge;
@@ -644,6 +668,18 @@ namespace Commute.Presentation
             if (!testing)
                 gps.Match(CityGeometry.Numeric(player.Body.position), CityGeometry.Numeric(player.Body.rotation * Vector3.forward));
             gps.Update(traffic, gps.MatchedLane, gps.Remaining, routeChoice, sampleTraffic);
+            routeOffers.ClearInvalidOffer(Time.unscaledTimeAsDouble);
+        }
+
+        private void RespondToOffer(RouteOffer offer, bool accept)
+        {
+            double now = Time.unscaledTimeAsDouble;
+            if (accept)
+            {
+                RefreshNavigation();
+                routeOffers.TryAccept(offer, now, player.Speed);
+            }
+            else routeOffers.Decline(offer, now);
         }
 
         private void RefreshNavigationAfterPlacement()
@@ -717,7 +753,7 @@ namespace Commute.Presentation
                 : "ETA to work unavailable");
             if (gps.ReportedTraffic is { } report)
                 GUILayout.Label($"{gps.ReportingProviderName}   Sample age {(traffic.Tick - report.SourceTick) * Traffic.Dt:F2}s");
-            GUILayout.Label("Offer provenance   None");
+            GUILayout.Label($"Offer provenance   {routeOffers.Provenance}");
             director.Enabled = GUILayout.Toggle(director.Enabled, "Inconvenience director");
             director.Probability = Slider("Intervention probability", director.Probability, 0, 1);
             if (GUILayout.Button("Trigger eligible event"))

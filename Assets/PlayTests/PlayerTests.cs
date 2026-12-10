@@ -503,6 +503,76 @@ namespace Commute.Tests
         }
 
         [UnityTest]
+        public IEnumerator RouteOfferResponseKeepsDrivingActive()
+        {
+            yield return SceneManager.LoadSceneAsync(0);
+            yield return new WaitUntil(() => Object.FindAnyObjectByType<CommuteGame>() is { Ready: true });
+            var game = Object.FindAnyObjectByType<CommuteGame>();
+            var car = Object.FindAnyObjectByType<PlayerCar>();
+            var offers = DrivingOfferFixture();
+            const System.Reflection.BindingFlags fields = System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic;
+            var offerField = typeof(CommuteGame).GetField("routeOffers", fields);
+            var original = offerField.GetValue(game);
+            try
+            {
+                offerField.SetValue(game, offers);
+                car.Scripted = true;
+                car.DriveForSmokeTest(.7f, 0, 0);
+                Vector3 initial = car.Body.position;
+                for (int i = 0; i < 75; i++) yield return new WaitForFixedUpdate();
+                Assert.That(offers.Pending, Is.Not.Null);
+                Assert.That(Vector3.Distance(initial, car.Body.position), Is.GreaterThan(.5f));
+
+                var beforeDecline = car.Body.position;
+                typeof(CommuteGame).GetMethod("RespondToOffer", fields).Invoke(game, new object[] { offers.Pending, false });
+                Assert.That(offers.Pending, Is.Null);
+                Assert.That(offers.Provenance, Does.Contain("Declined"));
+                for (int i = 0; i < 35; i++) yield return new WaitForFixedUpdate();
+                Assert.That(Vector3.Distance(beforeDecline, car.Body.position), Is.GreaterThan(1));
+            }
+            finally
+            {
+                offerField.SetValue(game, original);
+                car.Scripted = false;
+            }
+        }
+
+        private static RouteOffers DrivingOfferFixture()
+        {
+            var nodes = new[]
+            {
+                new System.Numerics.Vector3(0, 0, 0), new System.Numerics.Vector3(120, 0, 0),
+                new System.Numerics.Vector3(240, 0, 0), new System.Numerics.Vector3(180, 0, 70)
+            };
+            Lane Connect(int id, int from, int to)
+            {
+                var direction = System.Numerics.Vector3.Normalize(nodes[to] - nodes[from]);
+                return new Lane(id, from, to, id, -1, 0,
+                    new[] { nodes[from] + direction * 5, nodes[to] - direction * 5 }, 4, 10, false);
+            }
+            var graph = new RoadNetwork(nodes,
+                new[] { Connect(0, 0, 1), Connect(1, 1, 2), Connect(2, 1, 3), Connect(3, 3, 2) },
+                Enumerable.Repeat(Control.Priority, nodes.Length).ToArray(), 0, 2);
+            var traffic = new Traffic(graph, 671, 0);
+            var gps = new Navigation(graph, new DrivingOfferReport());
+            gps.Update(traffic, 0, 100, 0);
+            for (int i = 0; i < 40; i++) traffic.Step(System.Array.Empty<Obstacle>());
+            gps.Update(traffic, 0, 100, 0);
+            var offers = new RouteOffers(gps, expiry: 60);
+            offers.Update(Time.unscaledTimeAsDouble, 0);
+            Assert.That(offers.Pending, Is.Not.Null);
+            return offers;
+        }
+
+        private sealed class DrivingOfferReport : ITrafficReportingProvider
+        {
+            public string Name => "Driving offer fixture";
+            public TrafficSample Report(TrafficSample sample) => sample.SourceTick == 0 ? sample :
+                sample.WithCosts((id, lane) => lane.CostSeconds + (id == 1 ? 60 : 0));
+        }
+
+        [UnityTest]
         public IEnumerator SceneRestartsAndPlayerRespondsToThrottle()
         {
             yield return SceneManager.LoadSceneAsync(0);

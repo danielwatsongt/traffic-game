@@ -16,7 +16,7 @@ namespace Commute.Presentation
         private static readonly Color Ink = new(.93f, .97f, .99f);
         private static readonly Color Muted = new(.66f, .75f, .80f);
 
-        private GUIStyle caption, distance, road, next, metric, button, selected, centered;
+        private GUIStyle caption, distance, road, next, metric, button, selected, centered, offerTitle;
         private readonly Texture2D[] arrows = new Texture2D[Enum.GetValues(typeof(ManeuverArrow)).Length];
         public float Size { get; private set; } = ClampSize(PlayerPrefs.GetFloat(SizeKey, 1));
 
@@ -35,21 +35,24 @@ namespace Commute.Presentation
 
         private static float ClampSize(float size) => float.IsFinite(size) ? Mathf.Clamp(size, MinSize, MaxSize) : 1;
 
+        private void EnsureStyles()
+        {
+            if (caption != null) return;
+            caption = Text(12, Muted, FontStyle.Bold);
+            distance = Text(27, Accent, FontStyle.Bold);
+            road = Text(16, Ink, FontStyle.Bold, true);
+            next = Text(13, Muted, FontStyle.Normal, true);
+            metric = Text(21, Ink, FontStyle.Bold);
+            button = Text(14, Ink, FontStyle.Bold, align: TextAnchor.MiddleCenter);
+            selected = Text(14, Shell, FontStyle.Bold, align: TextAnchor.MiddleCenter);
+            centered = Text(12, Muted, FontStyle.Bold, align: TextAnchor.MiddleCenter);
+            offerTitle = Text(16, Accent, FontStyle.Bold);
+        }
+
         public void Draw(NavigationHudLayout layout, Navigation navigation, bool testing,
             string[] routeLabels, int choice, Action<int> select)
         {
-            if (caption == null)
-            {
-                caption = Text(12, Muted, FontStyle.Bold);
-                distance = Text(27, Accent, FontStyle.Bold);
-                road = Text(16, Ink, FontStyle.Bold, true);
-                next = Text(13, Muted, FontStyle.Normal, true);
-                metric = Text(21, Ink, FontStyle.Bold);
-                button = Text(14, Ink, FontStyle.Bold, align: TextAnchor.MiddleCenter);
-                selected = Text(14, Shell, FontStyle.Bold, align: TextAnchor.MiddleCenter);
-                centered = Text(12, Muted, FontStyle.Bold, align: TextAnchor.MiddleCenter);
-            }
-
+            EnsureStyles();
             Fill(layout.Panel, Shell, 12);
             DrawGuidance(layout.Guidance, navigation, testing);
             var row = layout.Preferences;
@@ -67,6 +70,22 @@ namespace Commute.Presentation
                 SetSize(Mathf.Round((Size - .1f) * 10) / 10);
             if (Press(new Rect(center + 54, row.y, 28, row.height), "+", enabled: Size < MaxSize))
                 SetSize(Mathf.Round((Size + .1f) * 10) / 10);
+        }
+
+        public bool? DrawOffer(Rect bounds, RouteOffer offer)
+        {
+            EnsureStyles();
+            Fill(bounds, Shell, 12);
+            float x = bounds.x + 12, y = bounds.y, width = bounds.width - 24;
+            string savings = offer.Savings < 6 ? "<0.1 min" : $"{offer.Savings / 60:0.0} min";
+            GUI.Label(new Rect(x, y + 7, width, 22), $"Faster route · Save ~{savings}", offerTitle);
+            GUI.Label(new Rect(x, y + 30, width, 18),
+                $"ETA  {Duration(offer.CurrentEta)} current   /   {Duration(offer.AlternativeEta)} alternative", caption);
+            GUI.Label(new Rect(x, y + 48, width, 30), offer.Description, next);
+            float buttonWidth = (width - 8) / 2;
+            if (Press(new Rect(x, y + 79, buttonWidth, 25), "Accept (F7)", active: true)) return true;
+            if (Press(new Rect(x + buttonWidth + 8, y + 79, buttonWidth, 25), "Decline (F8)")) return false;
+            return null;
         }
 
         private void DrawGuidance(Rect bounds, Navigation navigation, bool testing)

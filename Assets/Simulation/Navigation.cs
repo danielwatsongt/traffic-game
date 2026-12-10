@@ -28,6 +28,7 @@ namespace Commute.Simulation
         public TrafficSample ReportedTraffic { get; private set; }
         public string ReportingProviderName => reporting.Name;
         public RoutePreference Preference { get; private set; }
+        public int RouteRevision { get; private set; }
         public PlayerRoute ActiveRoute => plans[(int)Preference];
         public IReadOnlyList<PlayerRoute> Plans { get; }
         // Lane entries for existing director and benchmark consumers. Use Legs for placement and legality.
@@ -120,6 +121,7 @@ namespace Commute.Simulation
         // Use when the car is explicitly repositioned. Keep the driver's preference and the current samples.
         public void InvalidateMatch()
         {
+            RouteRevision++;
             suspendedRoute = ActiveRoute ?? suspendedRoute;
             MatchedLane = currentLane = connectorTarget = -1;
             connectorRemaining = -1;
@@ -131,6 +133,7 @@ namespace Commute.Simulation
 
         public void MarkArrived()
         {
+            RouteRevision++;
             arrived = true;
             suspendedRoute = null;
             ClearPlans();
@@ -169,7 +172,7 @@ namespace Commute.Simulation
 
         public float EstimateRouteSeconds(TrafficSample sample, PlayerRoute route) => routing.Estimate(sample, route);
 
-        // Explicit query for future offers. The caller controls cadence and offer policy.
+        // The caller controls cadence and offer policy.
         public PlayerRoute FindFastestRoute() => currentLane < 0 || arrived ? null : Search(null);
 
         // Recheck the proposed path at the latest updated pose and publish its ETA from the latest samples.
@@ -178,6 +181,7 @@ namespace Commute.Simulation
             var aligned = RevalidateRoute(proposed);
             if (aligned == null) return false;
             SetPlan((int)Preference, aligned);
+            RouteRevision++;
             Publish();
             return true;
         }
@@ -211,6 +215,7 @@ namespace Commute.Simulation
             if (switched) suspendedRoute = null;
             if (arrived || lane < 0)
             {
+                if (switched || ActiveRoute != null) RouteRevision++;
                 if (!switched && !arrived) suspendedRoute = ActiveRoute ?? suspendedRoute;
                 ClearPlans();
                 Publish();
@@ -230,6 +235,7 @@ namespace Commute.Simulation
                 lane != lastSearchLane || traffic.Tick - lastSearchTick >= RecoveryRetryTicks);
             if (searched)
             {
+                RouteRevision++;
                 lastSearchTick = traffic.Tick;
                 lastSearchLane = lane;
                 SetPlan(selected, Search(Preference));
@@ -303,8 +309,41 @@ namespace Commute.Simulation
             return Array.Find(routing.Departures(currentLane, currentAlong), option => option.DepartureLane == leg.DepartureLane);
         }
 
-        private bool SameRoad(int a, int b) => graph.Lanes[a].Road == graph.Lanes[b].Road &&
+        internal bool SameRoad(int a, int b) => graph.Lanes[a].Road == graph.Lanes[b].Road &&
             graph.Lanes[a].From == graph.Lanes[b].From && graph.Lanes[a].To == graph.Lanes[b].To;
+
+        internal bool HasOfferLead(PlayerRoute active, PlayerRoute alternative, int divergentLeg,
+            float leadSeconds, float speed)
+        {
+            // Use moving speeds and ignore traffic waits. A stopped queue cannot guarantee decision time.
+            for (int i = 0; i < divergentLeg; i++)
+            {
+                var leg = alternative.Legs[i];
+                var lane = graph.Lanes[leg.DepartureLane];
+                int next = alternative.Legs[i + 1].EntryLane;
+                float pace = Math.Max(speed, Math.Max(lane.Speed, graph.Lanes[next].Speed));
+                bool crossing = i == 0 && alternative.FirstConnectorRemaining >= 0;
+                if (leg.DepartureLane != active.Legs[i].DepartureLane || next != active.Legs[i + 1].EntryLane)
+                {
+                    if (crossing) return false;
+                    // At the end of the response window, the alternative departure must still be reachable.
+                    var entry = graph.Lanes[leg.EntryLane];
+                    float laterAlong = (i == 0 ? alternative.StartAlong : 0) + leadSeconds * Math.Max(pace, entry.Speed);
+                    return laterAlong < entry.Length &&
+                        Array.Exists(routing.Departures(entry.Id, laterAlong), option => option.DepartureLane == lane.Id);
+                }
+
+                float connector = crossing ? alternative.FirstConnectorRemaining : graph.Movement(lane.Id, next).Length;
+                if (!crossing)
+                {
+                    var entry = graph.Lanes[leg.EntryLane];
+                    connector += entry.Length - (i == 0 ? alternative.StartAlong : 0);
+                    pace = Math.Max(pace, entry.Speed);
+                }
+                leadSeconds = Math.Max(0, leadSeconds - connector / pace);
+            }
+            return false;
+        }
 
         private PlayerRoute Rebase(PlayerRoute route, int skip, PlayerRouteLeg first)
         {

@@ -53,7 +53,6 @@ namespace Commute.Presentation
             Preferences = new Rect(innerX, footerY, innerWidth, 30);
             Sizing = new Rect(innerX, Preferences.yMax + 5, innerWidth, 21);
             Panel = new Rect(x, Margin, panelWidth, Sizing.yMax + Padding - Margin);
-            // #40 may draw a non-modal card here while an offer is present.
             Offer = new Rect(x, Panel.yMax + Gap, panelWidth, offerHeight);
         }
 
