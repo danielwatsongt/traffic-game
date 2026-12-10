@@ -669,6 +669,56 @@ namespace Commute.Tests
                 simulated.Drivers.Select(car => (car.Id, car.Lane, car.Along, car.Speed, car.Next)));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ReportedRoutesDoNotChangeLegacyDirectorEvents(bool forceFirstEvent)
+        {
+            var graph = NavigationFixture(workControl: Control.Signal);
+            const int seed = 671;
+            const int playerLane = 0;
+            var honestTraffic = new Traffic(graph, seed, 0);
+            var fakeTraffic = new Traffic(graph, seed, 0);
+            var honest = new Navigation(graph);
+            var fake = new Navigation(graph, new OfferReport { Penalty = 60 });
+            var honestDirector = new Director(seed);
+            var fakeDirector = new Director(seed);
+            float initialDelay = honestTraffic.Observe()[1].SignalDelaySeconds;
+            int eventTick = forceFirstEvent ? 0 : 85;
+            // Work's signal latches the requested change at its next cycle boundary.
+            const int signalCycleTick = 960 - 2 * 137;
+
+            for (int tick = 0; tick <= signalCycleTick; tick++)
+            {
+                honest.Update(honestTraffic, playerLane, 80, 0);
+                fake.Update(fakeTraffic, playerLane, 80, 0);
+                bool force = forceFirstEvent && tick == 0;
+                honestDirector.Step(honestTraffic, playerLane, 300, force: force);
+                fakeDirector.Step(fakeTraffic, playerLane, 300, force: force);
+
+                Assert.That(fakeDirector.Events, Is.EqualTo(honestDirector.Events), $"Tick {tick}");
+                Assert.That((fakeTraffic.BoostNode, fakeTraffic.SlowDriver, fakeTraffic.FastDriver),
+                    Is.EqualTo((honestTraffic.BoostNode, honestTraffic.SlowDriver, honestTraffic.FastDriver)), $"Tick {tick}");
+                Assert.That(graph.Lanes.Select(fakeTraffic.SignalFor),
+                    Is.EqualTo(graph.Lanes.Select(honestTraffic.SignalFor)), $"Tick {tick}");
+                if (tick == eventTick)
+                {
+                    Assert.That(honest.Routes[0], Is.EqualTo(new[] { 1 }));
+                    Assert.That(fake.Routes[0], Is.EqualTo(new[] { 2, 3 }));
+                    Assert.That(honestDirector.Events.Single(), Does.EndWith("Demand shifted toward junction 1"));
+                    Assert.That(honestTraffic.BoostNode, Is.EqualTo(1));
+                }
+                if (tick == eventTick + 260)
+                    Assert.That(honestTraffic.BoostNode, Is.EqualTo(-1), "The demand shift expires on schedule");
+                if (tick == signalCycleTick) break;
+                honestTraffic.Step(Array.Empty<Obstacle>());
+                fakeTraffic.Step(Array.Empty<Obstacle>());
+            }
+
+            float actualDelay = honestTraffic.Observe()[1].SignalDelaySeconds;
+            Assert.That(actualDelay, Is.LessThan(initialDelay));
+            Assert.That(fakeTraffic.Observe()[1].SignalDelaySeconds, Is.EqualTo(actualDelay));
+        }
+
         [Test]
         public void EtaChargesPartialRunningTimeAndOneApproachWait()
         {
@@ -909,7 +959,7 @@ namespace Commute.Tests
                 sample.WithCosts((id, lane) => lane.CostSeconds + (id == PenaltyLane ? Penalty : 0));
         }
 
-        private static RoadNetwork NavigationFixture()
+        private static RoadNetwork NavigationFixture(Control workControl = Control.Priority)
         {
             var nodes = new[]
             {
@@ -923,7 +973,7 @@ namespace Commute.Tests
                     4, 10, false, RoadClass.Arterial);
             }
             return new RoadNetwork(nodes, new[] { MakeLane(0, 0, 1), MakeLane(1, 1, 2), MakeLane(2, 1, 3), MakeLane(3, 3, 2) },
-                new[] { Control.Priority, Control.Signal, Control.Priority, Control.Priority }, 0, 2);
+                new[] { Control.Priority, Control.Signal, workControl, Control.Priority }, 0, 2);
         }
 
         private sealed class DelayedPenaltyReport : ITrafficReportingProvider

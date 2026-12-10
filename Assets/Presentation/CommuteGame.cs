@@ -360,10 +360,9 @@ namespace Commute.Presentation
                 else if (debug) bridge.AuditTrajectories();
                 world.UpdateSignals(traffic);
                 RefreshNavigation();
-                var route = gps.Routes.Length == 0 ? Array.Empty<int>() : gps.Routes[routeChoice];
                 if (!testing)
                 {
-                    director.Step(traffic, bridge.PlayerLane, route, deadline - run.Elapsed);
+                    director.Step(traffic, bridge.PlayerLane, deadline - run.Elapsed, arrived: run.Arrival >= 0);
                     if (run.Arrival < 0)
                     {
                         run.Step(Traffic.Dt, (player.Body.position - destination).sqrMagnitude < 21 * 21, player.Speed);
@@ -771,8 +770,7 @@ namespace Commute.Presentation
             director.Enabled = GUILayout.Toggle(director.Enabled, "Inconvenience director");
             director.Probability = Slider("Intervention probability", director.Probability, 0, 1);
             if (GUILayout.Button("Trigger eligible event"))
-                director.Step(traffic, bridge.PlayerLane,
-                    gps.Routes.Length == 0 ? Array.Empty<int>() : gps.Routes[routeChoice], 300, true);
+                director.Step(traffic, bridge.PlayerLane, 300, force: true, arrived: run.Arrival >= 0);
             foreach (var item in director.Events.Skip(Math.Max(0, director.Events.Count - 3)))
                 GUILayout.Label(item);
             GUILayout.BeginHorizontal();

@@ -16,7 +16,7 @@ namespace Commute.Simulation
 
         public Director(int seed) => random = new Random(seed ^ 0x63254);
 
-        public void Step(Traffic traffic, int playerLane, int[] route, float remainingTime, bool force = false)
+        public void Step(Traffic traffic, int playerLane, float remainingTime, bool force = false, bool arrived = false)
         {
             if (traffic.Tick >= expires || !Enabled)
             {
@@ -46,9 +46,8 @@ namespace Commute.Simulation
                 traffic.FastDriver = faster?.Id ?? -1;
                 AddEvent(traffic.Tick, "Lane pace changed on road " + current.Road);
             }
-            else if (route.Length > 0)
+            else if (!arrived && DemandLane(traffic, current) is { } ahead)
             {
-                var ahead = traffic.Network.Lanes[route[Math.Min(route.Length - 1, 1)]];
                 traffic.BoostNode = ahead.From;
                 traffic.RequestSignalDelay(ahead.To);
                 AddEvent(traffic.Tick, "Demand shifted toward junction " + ahead.From);
@@ -56,6 +55,41 @@ namespace Commute.Simulation
             else return;
             expires = traffic.Tick + 260;
             nextEvent = traffic.Tick + Cooldown + random.Next(150);
+        }
+
+        private static Lane DemandLane(Traffic traffic, Lane current)
+        {
+            var network = traffic.Network;
+            if (current.To == network.Work) return null;
+
+            var distance = new float[network.Lanes.Length];
+            Array.Fill(distance, float.PositiveInfinity);
+            var previous = new int[network.Lanes.Length];
+            var open = new SortedSet<(float cost, int lane)> { (0, current.Id) };
+            distance[current.Id] = 0;
+            while (open.Count > 0)
+            {
+                var entry = open.Min;
+                open.Remove(entry);
+                if (entry.cost != distance[entry.lane]) continue;
+                if (network.Lanes[entry.lane].To == network.Work)
+                {
+                    // Target the second lane ahead, or the first if it reaches work.
+                    int ahead = entry.lane;
+                    while (previous[ahead] != current.Id && previous[previous[ahead]] != current.Id)
+                        ahead = previous[ahead];
+                    return network.Lanes[ahead];
+                }
+                foreach (int next in network.LegalMovements[entry.lane])
+                {
+                    float cost = entry.cost + traffic.Cost(network.Lanes[next]);
+                    if (cost >= distance[next]) continue;
+                    distance[next] = cost;
+                    previous[next] = entry.lane;
+                    open.Add((cost, next));
+                }
+            }
+            return null;
         }
 
         private void AddEvent(int tick, string description)
