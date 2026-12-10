@@ -250,13 +250,15 @@ namespace Commute.Gameplay
                     Mathf.Abs(Vector3.Dot(rotation * Vector3.forward, right)) * 2.2f;
                 float halfLength = Mathf.Abs(Vector3.Dot(rotation * Vector3.right, forward)) * .96f +
                     Mathf.Abs(Vector3.Dot(rotation * Vector3.forward, forward)) * 2.2f;
-                float depth = Mathf.Abs(Vector3.Dot(position - CityGeometry.Unity(nearest), forward));
+                float longitudinal = Vector3.Dot(position - CityGeometry.Unity(nearest), forward);
                 if (Mathf.Abs(position.y - nearest.Y) > 2.1f ||
-                    lateral > lane.Width * .5f + halfWidth || depth > halfLength + 1.4f) continue;
+                    lateral > lane.Width * .5f + halfWidth || Mathf.Abs(longitudinal) > halfLength + 1.4f) continue;
                 float speed = Vector3.Dot(velocity, forward);
+                float alignment = Vector3.Dot(rotation * Vector3.forward, forward);
+                float center = at + longitudinal;
                 obstacles.Add(new Obstacle(id, at - halfLength + Mathf.Min(0, speed * .15f),
-                    at + halfLength + Mathf.Max(0, speed * .15f), speed));
-                float candidate = lateral + (1 - Vector3.Dot(rotation * Vector3.forward, forward)) * .8f;
+                    at + halfLength + Mathf.Max(0, speed * .15f), speed, alignment > .85f ? center : null));
+                float candidate = lateral + (1 - alignment) * .8f;
                 if (candidate < score || candidate == score && id < best) { best = id; score = candidate; }
             }
             traffic.PhysicalFootprints.Add(new PhysicalFootprint(numeric,

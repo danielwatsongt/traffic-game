@@ -1008,6 +1008,28 @@ namespace Commute.Tests
         }
 
         [Test]
+        public void CloseFollowingPlayerDoesNotBrakeTheCarAhead()
+        {
+            var graph = City.FirstCommute().Bake();
+            var lane = graph.Lanes[0];
+            var traffic = new Traffic(graph, 13, 0);
+            var car = new Driver { Id = 1, Lane = lane.Id, Destination = lane.To,
+                Along = 60, Speed = 12, Desired = 1, Headway = 1.3f, Route = Array.Empty<int>() };
+            traffic.Drivers.Add(car);
+
+            const float playerCenter = 55.4f;
+            traffic.Step(new[] { new Obstacle(lane.Id, playerCenter - 2.2f, playerCenter + 5.2f, 20, playerCenter) });
+            Assert.That(car.Speed, Is.GreaterThanOrEqualTo(12));
+            Assert.That(car.Along, Is.GreaterThan(60.5f));
+
+            float ahead = car.Along + 14;
+            float before = car.Speed;
+            traffic.Step(new[] { new Obstacle(lane.Id, ahead - 2.2f, ahead + 2.2f, 4, ahead) });
+            Assert.That(car.Speed, Is.LessThan(before));
+            Assert.That(car.Speed, Is.GreaterThanOrEqualTo(before - .41f));
+        }
+
+        [Test]
         public void OpposingPlayerFootprintMakesDriverBrakeWithoutOverlap()
         {
             var graph = City.FirstCommute().Bake();

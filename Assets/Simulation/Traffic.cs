@@ -10,9 +10,11 @@ namespace Commute.Simulation
     {
         public readonly int Lane;
         public readonly float Start, End, Speed;
-        public Obstacle(int lane, float start, float end, float speed)
+        public readonly float? AlignedCenter;
+        public Obstacle(int lane, float start, float end, float speed, float? alignedCenter = null)
         {
             Lane = lane; Start = start; End = end; Speed = speed;
+            AlignedCenter = alignedCenter;
         }
     }
 
@@ -558,6 +560,8 @@ namespace Commute.Simulation
             foreach (var obstacle in obstructions[lane])
             {
                 if (obstacle.End < along - CarLength * .5f) continue;
+                // A following car can overlap the rear clearance envelope before contact.
+                if (obstacle.AlignedCenter is float center && center < along) continue;
                 float distance = obstacle.Start - along - CarLength * .5f;
                 if (distance >= gap) continue;
                 gap = distance; speed = obstacle.Speed; blocker = -1;
@@ -973,7 +977,8 @@ namespace Commute.Simulation
             var target = occupancy[car.Next];
             float exitSpace = target.Count == 0 ? float.PositiveInfinity : Station(target[0], car.Next);
             foreach (var obstacle in obstructions[car.Next])
-                if (obstacle.End > 0) exitSpace = Math.Min(exitSpace, obstacle.Start);
+                if (obstacle.End > 0 && !(obstacle.AlignedCenter is float center && center < car.ConnectorT - movement.Length))
+                    exitSpace = Math.Min(exitSpace, obstacle.Start);
             float remaining = movement.Length - car.ConnectorT;
             float limit = Math.Min(exitSpace + remaining - CarLength - 1,
                 PhysicalClearance(movement, car.ConnectorT));
@@ -1027,8 +1032,10 @@ namespace Commute.Simulation
                 var side = Vector3.Normalize(new Vector3(tangent.Z, 0, -tangent.X));
                 float width = Math.Abs(Vector3.Dot(side, body.Heading)) * 2.1f + 1.95f;
                 if (Math.Abs(Vector3.Dot(delta, side)) > width) continue;
-                // An incident behind the movement should never pin a vehicle ahead of it.
-                if (Vector3.Dot(body.Position - current, bearing) < -3.15f && projected < station + .3f) continue;
+                // A close follower on the connector cannot obstruct the car ahead.
+                float forward = Vector3.Dot(body.Position - current, bearing);
+                if (projected < station + .3f && (forward < -3.15f ||
+                    forward < -.05f && Vector3.Dot(body.Heading, bearing) > .85f)) continue;
                 room = Math.Min(room, projected - station - 4.9f);
             }
             return room;

@@ -238,6 +238,7 @@ namespace Commute.Simulation
             }
             foreach (var obstacle in obstructions[car.Next])
             {
+                if (obstacle.AlignedCenter is float center && center < -tail) continue;
                 float room = tail + obstacle.Start - CarLength * .5f;
                 if (room >= gap) continue;
                 gap = room;
