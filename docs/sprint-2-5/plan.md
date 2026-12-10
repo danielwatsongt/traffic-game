@@ -84,3 +84,76 @@ Smoke all three preferences, Medium and Heavy traffic, restart/recovery, F2–F6
 - Twelve focused Edit Mode cases passed. They cover legal acceptance and same-sample comparisons, stale pose and report rejection, preference and route persistence, expiry, deduplication, lead time and automatic recovery. TrafficBench Release compiled with zero warnings or errors. The final Windows player passed both standalone smoke phases, including a same-world restart with 300 NPCs.
 - Nine focused Play Mode cases passed on the final source. The driving case held scripted throttle while a deterministic offer was visible and after invoking the shared HUD response handler. The existing restart and preference test also passed during development.
 - #42 is the next ticket in the approved sequence. Standalone checks of the offer buttons and physical F7/F8 keys, the full commute matrix and integration performance checks remain open for that gate.
+
+### #42 regression validation and Windows handoff
+
+- Validation started at `152ea31` on `epic/35-recalculating`. The initial Windows player, `Builds/Issue42-QA-v1/BeThereInFive.exe`, was built from that revision and handed off after its 300-NPC smoke passed. Earlier build directories are preserved.
+- The Windows registry's shipped size defaults were 2564 × 990. After the 1280 × 720 capture runs, an unqualified v1 launch reused that saved resolution. A second held v1 launch with explicit 2564 × 990 arguments measured a 2564 × 990 Win32 client area. Both reached gameplay with Medium traffic. The owner asked for the normal startup size to recover automatically. The Windows standalone now requests a 2564 × 990 window once before scene load on ordinary launches. Batch runs and explicit Unity width, height, fullscreen, window mode, popup and embedded-window arguments bypass the request.
+- The corrected player is `Builds/Issue42-QA-v2/BeThereInFive.exe`. On v2, the explicit compact launch reached gameplay at 1280 × 720, exited normally and saved that size. The next launch took only a log path and reached gameplay at 2564 × 990. Another ordinary launch after the three v2 capture drives also reached 2564 × 990. Win32 `GetClientRect` measured the client size. The probes did not send keyboard or mouse input.
+- Medium (3,000) and Heavy (5,000) passed the two-phase standalone smoke at seed 197 on both builds. The proving-ground throttle/brake phase moved 9.2 m. On v2 the same-world restart took 1,202 ms and 3,671 ms respectively, with 2,994 and 4,986 NPCs active and the player on lane 0. The corresponding v1 restart times were 1,182 ms and 3,640 ms. Smoke frame samples came from the Null graphics device.
+- The three capture drives on each build selected Arterial, Freeway and Backroads and started with distinct 7,064 m, 7,431 m and 7,850 m itineraries. The 1280 × 720 local and expanded camera/map composites showed the expected common opening stretch and distinct full-city routes. Each run reached the planned 60 simulated seconds with zero incidents or recoveries and covered 436.6, 436.6 and 431.8 m respectively. The validator recorded `reason=time-limit` and exit 5 for each. These were screenshot checks without full arrivals or an autonomous density matrix.
+- Focused regression coverage extends the existing sample-cadence and restart tests. The new Play Mode input case exercises 1/2/3, M/Escape and F2–F6 in the regional scene. The offer-driving case exercises F8 decline and F7 accept with a deterministic fixture. The initial Play Mode run passed 16/18 because two new virtual-keyboard cases hit Unity's Game View focus routing. The fixture now scopes the synthetic keyboard's input routing for batch and restores the original settings on disposal. Both focused cases then passed.
+- Final Unity suites passed 51/51 Edit Mode and 18/18 Play Mode. The existing cases cover legal lane routes and maneuvers, travel costs and provider isolation, the offer lifecycle, 126 junction hops under hold, road recovery, and HUD layout at five viewport sizes from 800 × 600 to 2564 × 990. XML and editor logs are in `Logs/issue42-final-{EditMode,PlayMode}.{xml,log}`.
+- The six steady/obstruction traffic hashes matched the earlier #41 baseline in `Logs/issue39-baseline-traffic.log`. Generated and regional bidirectional connectivity were 219/219 and 238/238. The regional layout audit found zero road pairs with below-clearance centerline crossings. All 53 regional movement definitions returned paths in the headless check.
+- The Release routing benchmark held the car at the regional spawn and stepped real traffic. The initial report plus three preference searches took 11.75 ms at 2,999/3,000 active NPCs and 11.67 ms at 4,999/5,000. Across 47 warm fastest-route queries per run, p50/p95 were 1.30/1.50 ms and 1.40/1.66 ms respectively. The tool times the same search an eligible offer requests and repeats each query for measurement.
+- At both densities the benchmark observed both inactive plans refresh at offsets 40, 80, 120, 160 and 200 ticks after startup, for 10 candidate searches across 10 simulated seconds. Reports refreshed on those same ticks. The offer path can add at most one search per new report, yielding a routine upper bound of three searches per two simulated seconds when eligible. Cooldown and pending offers can reduce that count. Preference switches and required recovery search immediately. Failed recovery searches are retried after 10 ticks if the player stays matched to the same lane.
+- The optional NPC elevation audit was previously reproduced at node 36 on `Issue36-HudFinal` and `Issue37-MapFinal` at 300 NPCs. Both logged one 0.554 m mismatch for NPC 160, lane 505 to 507, after 10 simulated seconds. Evidence is in `Logs/issue37-audit-baseline36.log` and `Logs/issue37-final-audit.log`. World geometry and the optional audit were outside this pass.
+
+#### Reproduction commands
+
+Run from `C:/unity/traffic-game/sprint-2.5`. The Unity editor version was 6000.6.12f1.
+
+```powershell
+$unity = "$env:ProgramFiles/Unity/Hub/Editor/6000.6.12f1/Editor/Unity.exe"
+Start-Process $unity -WindowStyle Hidden -Wait -PassThru -ArgumentList '-batchmode -nographics -projectPath C:/unity/traffic-game/sprint-2.5 -quit -executeMethod Commute.Editor.CommuteBuild.Windows -commute-build-path Builds/Issue42-QA-v1/BeThereInFive.exe -logFile Logs/issue42-build-v1.log'
+$player = (Resolve-Path Builds/Issue42-QA-v1/BeThereInFive.exe).Path
+Start-Process $player -WindowStyle Hidden -Wait -PassThru -ArgumentList '-commute-smoke -batchmode -nographics -logFile C:/unity/traffic-game/sprint-2.5/Logs/issue42-smoke-v1.log'
+foreach ($density in 3000,5000) {
+    Start-Process $player -WindowStyle Hidden -Wait -PassThru -ArgumentList "-commute-smoke -commute-smoke-density $density -batchmode -nographics -logFile C:/unity/traffic-game/sprint-2.5/Logs/issue42-smoke-$density.log"
+}
+foreach ($mode in 'EditMode','PlayMode') {
+    Start-Process $unity -WindowStyle Hidden -Wait -PassThru -ArgumentList "-batchmode -nographics -projectPath C:/unity/traffic-game/sprint-2.5 -runTests -testPlatform $mode -testResults Logs/issue42-final-$mode.xml -logFile Logs/issue42-final-$mode.log"
+}
+$filter = '"Commute.Tests.PlayerTests.RegionalHudKeyboardControlsReachTheLiveGame;Commute.Tests.PlayerTests.RouteOfferResponseKeepsDrivingActive"'
+Start-Process $unity -WindowStyle Hidden -Wait -PassThru -ArgumentList "-batchmode -nographics -projectPath C:/unity/traffic-game/sprint-2.5 -runTests -testPlatform PlayMode -testFilter $filter -testResults Logs/issue42-keyboard.xml -logFile Logs/issue42-keyboard.log"
+dotnet build Tools/TrafficBench -c Release
+dotnet run --no-build --project Tools/TrafficBench -c Release
+dotnet run --no-build --project Tools/TrafficBench -c Release -- --world-only
+dotnet run --no-build --project Tools/TrafficBench -c Release -- --sprint-2 --world-only
+dotnet run --no-build --project Tools/TrafficBench -c Release -- --sprint-2 --layout-audit
+dotnet run --no-build --project Tools/TrafficBench -c Release -- --sprint-2 --movements
+foreach ($density in 3000,5000) {
+    dotnet run --no-build --project Tools/TrafficBench -c Release -- --sprint-2 --routing-bench --density $density
+}
+foreach ($route in 'arterial','freeway','backroads') {
+    & .\Tools\ValidateDrive.ps1 -Route $route -Density 0 -TimeScale 10 -SimSeconds 60 -StallSeconds 55 -TimeoutSeconds 100 -Player $player
+}
+Start-Process $unity -WindowStyle Hidden -Wait -PassThru -ArgumentList '-batchmode -nographics -projectPath C:/unity/traffic-game/sprint-2.5 -quit -executeMethod Commute.Editor.CommuteBuild.Windows -commute-build-path Builds/Issue42-QA-v2/BeThereInFive.exe -logFile Logs/issue42-build-v2.log'
+$playerV2 = (Resolve-Path Builds/Issue42-QA-v2/BeThereInFive.exe).Path
+& Logs/issue42-window-v2.ps1 -Player $playerV2 -LogName issue42-v2-compact -Screen '-screen-width 1280 -screen-height 720 -screen-fullscreen 0'
+& Logs/issue42-window-v2.ps1 -Player $playerV2 -LogName issue42-v2-vanilla
+foreach ($density in 3000,5000) {
+    Start-Process $playerV2 -WindowStyle Hidden -Wait -PassThru -ArgumentList "-commute-smoke -commute-smoke-density $density -batchmode -nographics -logFile C:/unity/traffic-game/sprint-2.5/Logs/issue42-v2-smoke-$density.log"
+}
+$root = (Get-Location).Path
+$routes = 'arterial','freeway','backroads'
+for ($choice = 0; $choice -lt $routes.Count; $choice++) {
+    $route = $routes[$choice]
+    $capture = Join-Path $root "Builds/Issue42-Captures-v2/$route"
+    $log = Join-Path $root "Logs/issue42-v2-capture-$route.log"
+    Start-Process $playerV2 -WindowStyle Hidden -Wait -PassThru -ArgumentList "-commute-drive $choice -commute-limit 60 -commute-stall 55 -commute-density 0 -commute-time 10 -commute-method manual -screen-fullscreen 0 -screen-width 1280 -screen-height 720 -force-d3d11 -commute-world-seed 197 -commute-city-blocks 13 -commute-captures `"$capture`" -logFile `"$log`""
+}
+& Logs/issue42-window-v2.ps1 -Player $playerV2 -LogName issue42-v2-postcapture
+```
+
+Use a fresh output directory for another player build. The headless results are in `Logs/issue42-{traffic,generated-world,regional-world,regional-layout,regional-movements,routing-3000,routing-5000}.log`. The v2 screenshots and review sheet are in `Builds/Issue42-Captures-v2`. The v1 screenshots are in `Builds/DriveValidation/<preference>-0-manual-10-limit60-stall55/` and their review sheet is `Logs/issue42-capture-review.png`. The v1 resolution checks used `-force-d3d11 -commute-repro-at 0 -commute-repro-hold`, with `-screen-width 2564 -screen-height 990 -screen-fullscreen 0` added for the wide check. The v1 size probes and output are `Logs/issue42-{default,wide}-window.ps1` and `.log`.
+
+#### Tuning and human QA
+
+The navigation HUD defaults to 27% of window width, with a saved 80–130% scale range. The local map starts at 750 m and auto-zooms to 2,050 m with speed. Local view defaults to heading up and the city view uses north up. Congestion thresholds are 1.22× and 1.65× free-flow time after scheduled signal delay is removed. The honest provider is the default. ETAs are travel seconds estimated from sampled lane pace, cycle-average signal delay and a two-second queue headway. Lane-change eligibility uses lane geometry and speeds. The driver still selects a safe live gap.
+
+Offer settings on `CommuteGame` default to 15 s minimum savings, 30 s cooldown after closing, 12 s expiry and 5 s diversion lead. Cooldown and expiry use unscaled time. The itinerary can remain stable while the ETA changes, and preferences can share stretches of road. Recovery preserves the selected preference.
+
+For owner QA, launch the Windows player normally. Use 1/2/3 or the GPS buttons to check each preference, and check the GPS at the wide size and at a smaller window. Press physical M and Escape to open and close the city map. While driving, use the mouse buttons on a faster-route card and exercise physical F7/F8 on separate offers. Verify that accepting updates the map and guidance, declining retains the current route, and the throttle stays responsive. Offers depend on traffic and require a feasible, timely divergence. Check F2 tuning, F3 traffic reporting, F4 diagnostics, F5 hold/resume, F6 NPC picking, Previous/Next junction, Backspace recovery and R restart. Visual checks of the live IMGUI card and mouse hit targets, physical standalone input, and full human commutes remain for owner QA before merge.
+
+The next step is a fresh integration review of the shared branch using `Issue42-QA-v2`. Human QA and explicit merge approval remain pending.

@@ -60,6 +60,64 @@ if (connectivity.reachable != graph.Nodes.Length || connectivity.returning != gr
     Environment.ExitCode = 1;
     return;
 }
+if (args.Contains("--routing-bench"))
+{
+    var traffic = new Traffic(graph, city.WorldSeed ?? City.DefaultWorldSeed, Option("--density", 3000));
+    var empty = Array.Empty<Obstacle>();
+    for (int i = 0; i < 600; i++) traffic.Step(empty);
+
+    var gps = new Navigation(graph);
+    var first = graph.Lanes[graph.Route(graph.Home, graph.Work, lane => lane.Length / lane.Speed)[0]];
+    var spawn = first.At(13, out var heading);
+    gps.Match(spawn, heading);
+    int laneId = gps.MatchedLane;
+    float remaining = gps.Remaining;
+    int startTick = traffic.Tick;
+    long start = Stopwatch.GetTimestamp();
+    gps.Update(traffic, laneId, remaining, (int)RoutePreference.Arterial);
+    double initialMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+    if (gps.Plans.Any(route => route == null)) throw new InvalidOperationException("Missing spawn route");
+    Console.WriteLine($"Routing spawn lane {laneId}, traffic {traffic.Active}/{traffic.Target}: " +
+        $"initial report and three preference searches {initialMs:F2} ms");
+
+    const int updates = 200;
+    var candidateRefreshTicks = new List<int>();
+    var reportTicks = new List<int>();
+    var fastestMs = new List<double>();
+    for (int i = 0; i <= updates; i++)
+    {
+        var previousReport = gps.ReportedTraffic;
+        if (i > 0)
+        {
+            var freeway = gps.Plans[(int)RoutePreference.Freeway];
+            var backroads = gps.Plans[(int)RoutePreference.Backroads];
+            traffic.Step(empty);
+            gps.Update(traffic, laneId, remaining, (int)RoutePreference.Arterial);
+            if (freeway != gps.Plans[(int)RoutePreference.Freeway] &&
+                backroads != gps.Plans[(int)RoutePreference.Backroads])
+                candidateRefreshTicks.Add(traffic.Tick - startTick);
+        }
+        if (i == 0 || previousReport != gps.ReportedTraffic)
+        {
+            reportTicks.Add(traffic.Tick - startTick);
+            // Time the search an eligible offer would request, without expiry or cooldown.
+            for (int query = 0; query < 8; query++)
+            {
+                start = Stopwatch.GetTimestamp();
+                var fastest = gps.FindFastestRoute();
+                fastestMs.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+                if (fastest == null) throw new InvalidOperationException("Missing fastest spawn route");
+            }
+        }
+    }
+    fastestMs.RemoveAt(0);
+    fastestMs.Sort();
+    Console.WriteLine($"Routing fastest at fixed spawn, {fastestMs.Count} warm queries: " +
+        $"p50 {fastestMs[fastestMs.Count / 2]:F2} ms, p95 {fastestMs[(int)Math.Ceiling(fastestMs.Count * .95) - 1]:F2} ms");
+    Console.WriteLine($"Routing report tick offsets [{string.Join(", ", reportTicks)}]; " +
+        $"inactive preference refresh offsets [{string.Join(", ", candidateRefreshTicks)}]");
+    return;
+}
 if (args.Contains("--world-only"))
 {
     var traffic = new Traffic(graph, city.WorldSeed ?? City.DefaultWorldSeed, 0);

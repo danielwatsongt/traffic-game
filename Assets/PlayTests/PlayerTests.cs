@@ -6,6 +6,8 @@ using Commute.Simulation;
 using Commute.Presentation;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 
@@ -13,6 +15,96 @@ namespace Commute.Tests
 {
     public sealed class PlayerTests
     {
+        [UnityTest]
+        public IEnumerator RegionalHudKeyboardControlsReachTheLiveGame()
+        {
+            yield return SceneManager.LoadSceneAsync(0);
+            yield return new WaitUntil(() => Object.FindAnyObjectByType<CommuteGame>() is { Ready: true });
+            var game = Object.FindAnyObjectByType<CommuteGame>();
+            var car = Object.FindAnyObjectByType<PlayerCar>();
+            const System.Reflection.BindingFlags members = System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic;
+            var type = typeof(CommuteGame);
+            var gps = (Navigation)type.GetField("gps", members).GetValue(game);
+            var traffic = (Traffic)type.GetField("traffic", members).GetValue(game);
+            var map = type.GetField("mapLarge", members);
+            var diagnostics = type.GetField("diagnostics", members);
+            using var input = new TestKeyboard();
+            try
+            {
+                Key[] selections = { Key.Digit1, Key.Digit2, Key.Digit3 };
+                for (int i = 0; i < selections.Length; i++)
+                {
+                    yield return input.Press(selections[i]);
+                    Assert.That(gps.Preference, Is.EqualTo((RoutePreference)i));
+                    Assert.That(gps.ActiveRoute, Is.Not.Null);
+                    Assert.That(gps.UpcomingManeuver, Is.Not.Null);
+                }
+
+                yield return input.Press(Key.M);
+                Assert.That(map.GetValue(game), Is.True);
+                yield return input.Press(Key.Escape);
+                Assert.That(map.GetValue(game), Is.False);
+                yield return input.Press(Key.F2);
+                Assert.That(car.Tuning, Is.True);
+                yield return input.Press(Key.F2);
+                Assert.That(car.Tuning, Is.False);
+                yield return input.Press(Key.F3);
+                Assert.That(type.GetField("debug", members).GetValue(game), Is.True);
+                yield return input.Press(Key.F4);
+                Assert.That(diagnostics.GetValue(game), Is.True);
+                Assert.That(type.GetField("debug", members).GetValue(game), Is.False);
+                yield return input.Press(Key.F5);
+                Assert.That(Time.timeScale, Is.Zero);
+                int tick = traffic.Tick;
+                var inspected = type.GetField("inspectedNpc", members);
+                inspected.SetValue(game, int.MaxValue);
+                yield return input.Press(Key.F6);
+                Assert.That(inspected.GetValue(game), Is.Not.EqualTo(int.MaxValue));
+                Assert.That(traffic.Tick, Is.EqualTo(tick));
+                yield return input.Press(Key.F5);
+                Assert.That(Time.timeScale, Is.EqualTo(1));
+            }
+            finally
+            {
+                Time.timeScale = 1;
+            }
+        }
+
+        private sealed class TestKeyboard : System.IDisposable
+        {
+            private readonly InputSettings settings = InputSystem.settings;
+            private readonly InputSettings.BackgroundBehavior previousBackground;
+            private readonly InputSettings.EditorInputBehaviorInPlayMode previousEditorInput;
+            private readonly Keyboard keyboard;
+
+            public TestKeyboard()
+            {
+                previousBackground = settings.backgroundBehavior;
+                previousEditorInput = settings.editorInputBehaviorInPlayMode;
+                settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+                settings.editorInputBehaviorInPlayMode =
+                    InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+                keyboard = InputSystem.AddDevice<Keyboard>();
+            }
+
+            public IEnumerator Press(Key key)
+            {
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(key));
+                yield return null;
+                Assert.That(keyboard[key].isPressed, Is.True, $"Input System did not process {key}");
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return null;
+            }
+
+            public void Dispose()
+            {
+                InputSystem.RemoveDevice(keyboard);
+                settings.editorInputBehaviorInPlayMode = previousEditorInput;
+                settings.backgroundBehavior = previousBackground;
+            }
+        }
+
         [UnityTest]
         public IEnumerator JunctionTourVisitsEveryJunctionWhileTrafficIsHeld()
         {
@@ -514,6 +606,7 @@ namespace Commute.Tests
                 System.Reflection.BindingFlags.NonPublic;
             var offerField = typeof(CommuteGame).GetField("routeOffers", fields);
             var original = offerField.GetValue(game);
+            using var input = new TestKeyboard();
             try
             {
                 offerField.SetValue(game, offers);
@@ -525,11 +618,17 @@ namespace Commute.Tests
                 Assert.That(Vector3.Distance(initial, car.Body.position), Is.GreaterThan(.5f));
 
                 var beforeDecline = car.Body.position;
-                typeof(CommuteGame).GetMethod("RespondToOffer", fields).Invoke(game, new object[] { offers.Pending, false });
+                yield return input.Press(Key.F8);
                 Assert.That(offers.Pending, Is.Null);
                 Assert.That(offers.Provenance, Does.Contain("Declined"));
                 for (int i = 0; i < 35; i++) yield return new WaitForFixedUpdate();
                 Assert.That(Vector3.Distance(beforeDecline, car.Body.position), Is.GreaterThan(1));
+
+                offers = DrivingOfferFixture();
+                offerField.SetValue(game, offers);
+                yield return input.Press(Key.F7);
+                Assert.That(offers.Pending, Is.Null);
+                Assert.That(offers.Provenance, Does.Contain("Accepted"));
             }
             finally
             {
@@ -595,13 +694,20 @@ namespace Commute.Tests
             var initialGraph = graph.GetValue(game);
             var initialWorld = world.GetValue(game);
             var navigation = typeof(CommuteGame).GetField("gps", fields);
+            var routeOffers = typeof(CommuteGame).GetField("routeOffers", fields);
             typeof(CommuteGame).GetMethod("SelectRoute", fields).Invoke(game, new object[] { 1 });
+            routeOffers.SetValue(game, DrivingOfferFixture());
             for (int i = 0; i < 3; i++)
             {
                 var oldGps = (Navigation)navigation.GetValue(game);
+                var oldOffers = (RouteOffers)routeOffers.GetValue(game);
                 typeof(CommuteGame).GetMethod("Restart", fields).Invoke(game, new object[] { false, 300 });
                 var gps = (Navigation)navigation.GetValue(game);
+                var offers = (RouteOffers)routeOffers.GetValue(game);
                 Assert.That(gps, Is.Not.SameAs(oldGps));
+                Assert.That(offers, Is.Not.SameAs(oldOffers));
+                Assert.That(offers.Pending, Is.Null);
+                Assert.That(offers.Provenance, Is.EqualTo("None"));
                 Assert.That(gps.Preference, Is.EqualTo(RoutePreference.Freeway));
                 Assert.That(gps.Status, Is.EqualTo(NavigationStatus.EnRoute));
                 Assert.That(gps.UpcomingManeuver, Is.Not.Null);

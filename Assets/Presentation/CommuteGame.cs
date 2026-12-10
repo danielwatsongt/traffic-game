@@ -101,6 +101,20 @@ namespace Commute.Presentation
             provingGround = Environment.GetCommandLineArgs().Contains("-commute-smoke");
         }
 
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void ApplyStartupWindow()
+        {
+            if (Application.isBatchMode || Environment.GetCommandLineArgs().Any(arg =>
+                arg.ToLowerInvariant() is "-screen-width" or "-screen-height" or "-screen-fullscreen"
+                    or "-window-mode" or "-popupwindow" or "-parenthwnd")) return;
+
+            // Unity remembers the last window size, including sizes supplied by the capture runner.
+            // Keep this in sync with the Windows player defaults in ProjectSettings.
+            Screen.SetResolution(2564, 990, FullScreenMode.Windowed);
+        }
+#endif
+
         private IEnumerator Start()
         {
             navigationHud = new NavigationHud();

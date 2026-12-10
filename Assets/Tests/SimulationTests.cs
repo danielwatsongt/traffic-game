@@ -456,13 +456,25 @@ namespace Commute.Tests
             Assert.That(initial[graph.Lanes.First(road => graph.Controls[road.To] == Control.Signal).Id]
                 .SignalDelaySeconds, Is.GreaterThan(0));
 
-            for (int i = 0; i < 40; i++) traffic.Step(Array.Empty<Obstacle>());
+            var active = gps.ActiveRoute;
+            var inactive = gps.Plans[0];
+            Assert.That(inactive, Is.Not.Null);
+            for (int i = 0; i < 39; i++)
+            {
+                traffic.Step(Array.Empty<Obstacle>());
+                gps.Update(traffic, lane, remaining, 1);
+                Assert.That(gps.ReportedTraffic, Is.SameAs(initial));
+                Assert.That(gps.Plans[0], Is.SameAs(inactive));
+            }
+            traffic.Step(Array.Empty<Obstacle>());
             gps.Update(traffic, lane, remaining, 1, sampleTraffic: false);
             Assert.That(gps.ReportedTraffic, Is.SameAs(initial));
+            Assert.That(gps.Plans[0], Is.Not.SameAs(inactive), "Candidate refresh has its own tick gate");
             gps.Update(traffic, lane, remaining, 1);
             var refreshed = gps.ReportedTraffic;
             Assert.That(refreshed.SourceTick, Is.EqualTo(43));
             Assert.That(gps.Routes[1], Is.SameAs(route));
+            Assert.That(gps.ActiveRoute, Is.SameAs(active));
             gps.Update(traffic, lane, remaining, 1);
             Assert.That(gps.ReportedTraffic, Is.SameAs(refreshed));
             traffic.Step(Array.Empty<Obstacle>());
