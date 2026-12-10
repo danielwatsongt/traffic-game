@@ -352,7 +352,7 @@ namespace Commute.Simulation
                     else if (lane.Auxiliary && next.Freeway && !Network.Lanes[Network.OutsideLane[next.Id]].Auxiliary)
                         exitLane = lane.Adjacent;
                 }
-                if (Network.Trips != null && lane.Class == RoadClass.Arterial && remaining < 260 &&
+                if (Network.Trips != null && (lane.Class == RoadClass.Arterial || Network.IsRampTurnLane(lane)) && remaining < 260 &&
                     car.RouteIndex < car.Route.Length)
                     exitLane = Network.LaneForPocket(lane, Network.Lanes[car.Route[car.RouteIndex]]).Id;
                 if (!car.SurfaceCommitted && remaining > 40 && car.Along > 20 && Tick - car.ChangeTick > 42 &&

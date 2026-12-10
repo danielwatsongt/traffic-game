@@ -17,7 +17,8 @@ namespace Commute.Simulation
         public HashSet<int> ExitPocketStarts;
         public Dictionary<int, string> MergeNames;
         public HashSet<int> PlayerReturnRoads;
-        public int RampTurnTerminal = -1;
+        public HashSet<int> RampTurnTerminals;
+        public int TwoLaneExitPort = -1;
     }
 
     public readonly struct RegionalMovement
@@ -576,6 +577,7 @@ namespace Commute.Simulation
                 float toStation = target + (stack ? (left ? 625 : span) : 215) * toSign;
                 var departureWay = stack ? from : from.Distributor;
                 var arrivalWay = stack ? to : to.Distributor;
+                bool joinsThreeLanes = stack && to.Name == "A northeast";
                 int a = Port(departureWay, fromStation, Control.Merge);
                 int b = Port(arrivalWay, toStation, Control.Merge);
                 if (!stack)
@@ -588,13 +590,14 @@ namespace Commute.Simulation
                     Auxiliary(from, fromStation - 150 * fromSign, fromStation);
                     if (!commuteTransfer)
                     {
-                        float taper = target + (left ? 875 : 525) * toSign;
+                        float taper = toStation + (joinsThreeLanes ? 170 : 250) * toSign;
                         Auxiliary(to, toStation, taper, $"Stack {from.Name} to {to.Name}");
                     }
                 }
                 bool secondBEastArrival = stack && to.Name == "B east" && !commuteTransfer;
+                int arrivalLayer = secondBEastArrival || joinsThreeLanes ? 2 : 1;
                 Vector3 startPoint = Outside(departureWay, fromStation);
-                Vector3 endPoint = Outside(arrivalWay, toStation, secondBEastArrival ? 2 : 1);
+                Vector3 endPoint = Outside(arrivalWay, toStation, arrivalLayer);
                 movements.Add(new RegionalMovement(movement, a, b));
                 if (commuteTransfer)
                 {
@@ -610,7 +613,7 @@ namespace Commute.Simulation
                     var startControl = startPoint + startHeading * (span * .96f) + rightIn * 55;
                     float mergeOffset = secondBEastArrival ? 150 : 55;
                     float touchdown = target + 510 * toSign;
-                    Vector3 landing = Outside(to, touchdown, secondBEastArrival ? 2 : 1);
+                    Vector3 landing = Outside(to, touchdown, arrivalLayer);
                     Vector3 landingTangent = to.Heading(touchdown);
                     Vector3 landingRight = new(landingTangent.Z, 0, -landingTangent.X);
                     if (secondBEastArrival) landing += landingRight * 13;
@@ -618,7 +621,6 @@ namespace Commute.Simulation
                     bool upper = from.Axis.At(source, fromSign).Y > to.Axis.At(target, toSign).Y;
                     var line = Cubic(startPoint, startControl, endControl, landing);
                     ProfileFlyover(line, upper ? 63 : 53);
-                    int layer = secondBEastArrival ? 2 : 1;
                     Vector3 tangent = Vector3.Normalize(landing - endControl);
                     var tail = Cubic(landing, landing + tangent * 32, endPoint - endHeading * 42, endPoint);
                     FitRampGrade(tail);
@@ -664,9 +666,9 @@ namespace Commute.Simulation
                 return low + (high - low) * distance / (length - ease);
             }
 
-            private void Ramp(int from, int to, Vector3[] points, float kmh, string name = null)
+            private void Ramp(int from, int to, Vector3[] points, float kmh, string name = null, int lanes = 1)
             {
-                Road(from, to, kmh / 3.6f, 1, RoadClass.Ramp, points, true, structure: true);
+                Road(from, to, kmh / 3.6f, lanes, RoadClass.Ramp, points, true, structure: true);
                 city.Streets[city.Streets.Count - 1].Name = name;
             }
 
@@ -676,9 +678,18 @@ namespace Commute.Simulation
                 Vector3 cross = city.Nodes[terminal];
                 float station = way.Axis.Station(new Vector3(cross.X, 0, cross.Z));
                 float diverge = station - 325 * way.Direction, join = station + 325 * way.Direction;
+                bool twoLaneExit = name == "D4" && way.Name == "A northeast";
+                if (twoLaneExit)
+                {
+                    // The third lane continues through both stack arrivals into the D4 exit lane.
+                    int stackExit = movements.Single(move => move.Name == "Stack A northeast to B east").From;
+                    float start = way.Nodes.Single(node => node.Value == stackExit).Key;
+                    way.Auxiliary.Add((start, diverge - 150 * way.Direction));
+                }
                 if (name == "D5" && way.Direction > 0)
                     Auxiliary(way, way.StackAuxiliaryStart, diverge);
                 else Auxiliary(way, diverge - 150 * way.Direction, diverge);
+                if (twoLaneExit) way.Auxiliary.Add((diverge - 150 * way.Direction, diverge));
                 Auxiliary(way, join, join + 250 * way.Direction, $"{name} {way.Name} entrance");
                 int from = Port(way, diverge, Control.Merge);
                 int to = Port(way, join, Control.Merge);
@@ -692,6 +703,7 @@ namespace Commute.Simulation
                 movements.Add(new RegionalMovement(entranceName, rampTerminal, to));
 
                 var entry = Outside(way, diverge);
+                if (twoLaneExit) entry += right * 1.85f;
                 var exit = Outside(way, join);
                 var off = Cubic(entry, entry + way.Heading(diverge) * 116 + right * 24,
                     rampEnd - heading * 86, rampEnd);
@@ -699,7 +711,7 @@ namespace Commute.Simulation
                     exit - way.Heading(join) * 116 + right * 24, exit);
                 FitRampGrade(off);
                 FitRampGrade(on);
-                Ramp(from, rampTerminal, off, 55, exitName);
+                Ramp(from, rampTerminal, off, 55, exitName, twoLaneExit ? 2 : 1);
                 Ramp(rampTerminal, to, on, 55, entranceName);
             }
 
@@ -886,6 +898,7 @@ namespace Commute.Simulation
                 movements.Add(new RegionalMovement("D3 to D5 exit and rejoin", exit.From, rejoin.To,
                     via: new[] { exit.To, rejoin.From }));
                 var d5East = movements.Single(test => test.Name == "D5 B east off-ramp");
+                var d4Northeast = movements.Single(test => test.Name == "D4 A northeast off-ramp");
                 AddD5EastTurnLanes(d5East);
                 SignalWideArterialJunctions();
                 int[] Stops(params string[] names) => names.Select(name => junctions[name]).ToArray();
@@ -900,7 +913,9 @@ namespace Commute.Simulation
                         "Logistics", "LogisticsEast", "LogisticsSouth"),
                     Shops = Stops("CreeksideShops", "BenchWestShops", "BenchEastShops", "SouthShops"),
                     Gateways = gateways.ToArray(), StackTransfer = stackTransfer,
-                    Movements = movements.ToArray(), DiamondSignals = diamondSignals, RampTurnTerminal = d5East.To,
+                    Movements = movements.ToArray(), DiamondSignals = diamondSignals,
+                    RampTurnTerminals = new HashSet<int> { d5East.To, d4Northeast.To },
+                    TwoLaneExitPort = d4Northeast.From,
                     FreewayPorts = freewayPorts, ExitOnlyPorts = exitOnlyPorts,
                     ExitPocketStarts = exitPocketStarts, MergeNames = mergeNames, PlayerReturnRoads = playerReturnRoads
                 };

@@ -8,7 +8,10 @@ namespace Commute.Simulation
         private int FreewayNext(Driver car, Lane approach, Lane planned)
         {
             if (Network.IsRampTurnLane(planned) && car.RouteIndex + 1 < car.Route.Length)
-                return Network.LaneForPocket(planned, Network.Lanes[car.Route[car.RouteIndex + 1]]).Id;
+            {
+                int turnLane = Network.LaneForPocket(planned, Network.Lanes[car.Route[car.RouteIndex + 1]]).Id;
+                if (Network.AllowsMovement(approach.Id, turnLane)) return turnLane;
+            }
 
             int sameRoad = -1;
             foreach (int id in Network.LegalMovements[approach.Id])
@@ -23,7 +26,18 @@ namespace Commute.Simulation
                 }
                 if (car.RouteIndex + 1 < car.Route.Length &&
                     LeavesCarriageway(departure, Network.Lanes[car.Route[car.RouteIndex + 1]]))
+                {
+                    var exit = Network.Lanes[car.Route[car.RouteIndex + 1]];
+                    if (departure.To == Network.Trips.TwoLaneExitPort &&
+                        car.RouteIndex + 2 < car.Route.Length &&
+                        !Network.AllowsMovement(id, Network.LaneForPocket(exit,
+                            Network.Lanes[car.Route[car.RouteIndex + 2]]).Id))
+                    {
+                        sameRoad = id;
+                        continue;
+                    }
                     return id;
+                }
             }
             if (sameRoad >= 0 || approach.Length - car.Along > 43) return sameRoad;
 
@@ -96,11 +110,21 @@ namespace Commute.Simulation
                     bool exiting = LeavesCarriageway(road, next);
                     if (exiting)
                     {
+                        if (road.To == Network.Trips.TwoLaneExitPort && road.Id == lane.Id &&
+                            i + 1 < car.Route.Length)
+                        {
+                            var ramp = Network.LaneForPocket(next, Network.Lanes[car.Route[i + 1]]);
+                            return ramp.Side == 0 ? Network.Lanes[outside].Adjacent : outside;
+                        }
                         if (road.Id == lane.Id || !Network.Lanes[outside].Auxiliary) return outside;
+                        if (road.To == Network.Trips.TwoLaneExitPort && lane.To != road.To) return outside;
                         return Network.Lanes[outside].Adjacent;
                     }
-                    if (lane.Auxiliary && Network.Trips.ExitOnlyPorts.Contains(lane.To))
-                        return lane.Adjacent;
+                    if (Network.IsExitOnlyLane(lane))
+                    {
+                        var through = Network.Lanes[lane.Adjacent];
+                        return Network.IsExitOnlyLane(through) ? through.Adjacent : through.Id;
+                    }
                     if (lane.Auxiliary && road.Id != lane.Id && lane.Freeway &&
                         !Network.Trips.ExitPocketStarts.Contains(lane.To))
                         return lane.Adjacent;
@@ -132,8 +156,7 @@ namespace Commute.Simulation
 
         private float FreewayExitApproach(Driver car, Lane lane, float acceleration, float remaining)
         {
-            if (!lane.Auxiliary || !Network.Trips.ExitOnlyPorts.Contains(lane.To) ||
-                lane.Id != Network.OutsideLane[lane.Id]) return acceleration;
+            if (!Network.IsExitOnlyLane(lane)) return acceleration;
             if (Network.LegalMovements[lane.Id].Length == 0) return acceleration;
             int next = Network.LegalMovements[lane.Id][0];
             float target = Network.Lanes[next].Speed * car.Desired;

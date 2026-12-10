@@ -221,7 +221,7 @@ namespace Commute.Tests
             var graph = City.FreewayRevolution().Bake();
             var traffic = new Traffic(graph, 197, 0);
             var gps = new Navigation(graph);
-            var lane = graph.Lanes[456];
+            var lane = graph.Lanes[457];
 
             void UpdateAt(float along)
             {
@@ -234,13 +234,13 @@ namespace Commute.Tests
             UpdateAt(13);
             var earlier = gps.ActiveRoute;
             CheckLegalRoute(graph, earlier);
-            Assert.That(earlier.Legs[0].DepartureLane, Is.EqualTo(457));
-            Assert.That(earlier.Legs[1].EntryLane, Is.EqualTo(459));
-            Assert.That(graph.AllowsMovement(lane.Id, 459), Is.False);
+            Assert.That(earlier.Legs[0].DepartureLane, Is.EqualTo(458));
+            Assert.That(earlier.Legs[1].EntryLane, Is.EqualTo(460));
+            Assert.That(graph.AllowsMovement(lane.Id, 460), Is.False);
             var change = earlier.Legs[0].LaneChanges[0];
             var upcoming = gps.UpcomingManeuver.Value;
             Assert.That(upcoming.Kind, Is.EqualTo(ManeuverKind.Exit));
-            Assert.That(upcoming.ToLane, Is.EqualTo(376));
+            Assert.That(graph.Lanes[upcoming.ToLane].Name, Is.EqualTo("D4 A northeast off-ramp"));
             float laneTravel = change.StartAlong - earlier.StartAlong + change.EndAlong - change.StartAlong +
                 graph.Lanes[change.ToLane].Length - change.TargetAlong;
             Assert.That(upcoming.DistanceMeters, Is.GreaterThan(laneTravel));
@@ -249,23 +249,23 @@ namespace Commute.Tests
             var recovery = gps.ActiveRoute;
             CheckLegalRoute(graph, recovery);
             Assert.That(recovery.Legs[0].LaneChanges, Is.Empty);
-            Assert.That(recovery.Legs[1].EntryLane, Is.EqualTo(458));
+            Assert.That(recovery.Legs[1].EntryLane, Is.EqualTo(459));
             Assert.That(gps.Preference, Is.EqualTo(RoutePreference.Freeway));
             Assert.That(gps.TryActivateAlternative(earlier), Is.False);
             Assert.That(gps.ActiveRoute, Is.SameAs(recovery));
 
-            var connector = graph.Movement(lane.Id, 458);
+            var connector = graph.Movement(lane.Id, 459);
             var position = connector.At(connector.Length / 2, out var heading);
             gps.Match(position + System.Numerics.Vector3.UnitY * .92f, heading);
             gps.Update(traffic, gps.MatchedLane, gps.Remaining, (int)RoutePreference.Freeway);
             Assert.That(gps.ActiveRoute.FirstConnectorRemaining, Is.GreaterThan(0));
-            Assert.That(gps.ActiveRoute.Legs[1].EntryLane, Is.EqualTo(458));
+            Assert.That(gps.ActiveRoute.Legs[1].EntryLane, Is.EqualTo(459));
 
-            var next = graph.Lanes[458];
+            var next = graph.Lanes[459];
             position = next.At(12, out heading);
             gps.Match(position + System.Numerics.Vector3.UnitY * .92f, heading);
             gps.Update(traffic, gps.MatchedLane, gps.Remaining, (int)RoutePreference.Freeway);
-            Assert.That(gps.ActiveRoute.Legs[0].EntryLane, Is.EqualTo(458));
+            Assert.That(gps.ActiveRoute.Legs[0].EntryLane, Is.EqualTo(459));
             CollectionAssert.AreEqual(recovery.Legs.Skip(2), gps.ActiveRoute.Legs.Skip(1));
         }
 
@@ -277,18 +277,19 @@ namespace Commute.Tests
             var traffic = new Traffic(graph, 197, 0);
             var gps = new Navigation(graph);
             const int choice = (int)RoutePreference.Freeway;
-            var source = graph.Lanes[514];
-            var target = graph.Lanes[515];
+            var source = graph.Lanes[520];
+            var target = graph.Lanes[521];
             gps.Update(traffic, source.Id, source.Length, choice);
             var route = gps.ActiveRoute;
             var change = route.Legs[0].LaneChanges.Single();
-            Assert.That((change.FromLane, change.ToLane), Is.EqualTo((514, 515)));
+            Assert.That((change.FromLane, change.ToLane), Is.EqualTo((520, 521)));
             Assert.That(change.EndAlong - change.StartAlong, Is.EqualTo(45));
             Assert.That(route.Legs[1].EntryLane, Is.EqualTo(376));
             Assert.That(graph.AllowsMovement(source.Id, 376), Is.False);
             int revision = gps.RouteRevision;
             float eta = gps.Eta;
             float meters = gps.RemainingTripMeters.Value;
+            float exitDistance = gps.UpcomingManeuver.Value.DistanceMeters;
             float targetStart = target.Project(source.At(change.StartAlong, out _), out _);
 
             void Drive(float advanced)
@@ -306,7 +307,7 @@ namespace Commute.Tests
             if (!changeLanes)
             {
                 Assert.That(gps.RouteRevision, Is.EqualTo(revision + 1));
-                Assert.That(gps.ActiveRoute.Legs[1].EntryLane, Is.EqualTo(517));
+                Assert.That(gps.ActiveRoute.Legs[1].EntryLane, Is.EqualTo(524));
                 Assert.That(gps.RevalidateRoute(route), Is.Null);
                 CheckLegalRoute(graph, gps.ActiveRoute);
                 return;
@@ -316,7 +317,6 @@ namespace Commute.Tests
                 target.At(change.TargetAlong, out _));
             float length = change.EndAlong - change.StartAlong;
             float following = gps.FollowingManeuver.Value.DistanceMeters;
-            float exitDistance = gps.UpcomingManeuver.Value.DistanceMeters;
             foreach (float advanced in new[] { 5f, 27f, 44f })
             {
                 Drive(advanced);
@@ -1254,8 +1254,8 @@ namespace Commute.Tests
             Assert.That(graph.Lanes[driver.Route[^1]].To, Is.EqualTo(turn.To));
         }
 
-        [TestCase(756, 598, 76)]
-        [TestCase(46, 599, 23)]
+        [TestCase(756, 605, 76)]
+        [TestCase(46, 606, 23)]
         public void DriverWhoMissesFinalOffRampContinuesToGateway(int id, int lane, int destination)
         {
             var graph = City.FreewayRevolution(197).Bake();
@@ -1264,8 +1264,8 @@ namespace Commute.Tests
             var traffic = new Traffic(graph, 197, 0);
             var driver = new Driver { Id = id, Lane = approach.Id, Along = approach.Length,
                 Speed = approach.Speed, Desired = 1, Headway = 1.2f, Destination = destination,
-                Route = lane == 598 ? new[] { 380, 379, 336, 342, 126, 38, 307 } :
-                    new[] { 380, 379, 337, 344, 127 } };
+                Route = lane == 605 ? new[] { 381, 380, 336, 342, 126, 38, 307 } :
+                    new[] { 381, 380, 337, 344, 127 } };
             traffic.Drivers.Add(driver);
 
             traffic.BlockedJunctions.Add(approach.To);
@@ -1284,8 +1284,8 @@ namespace Commute.Tests
         public void DriverOnCollectorRampCanRecoverToReachableGateway()
         {
             var graph = City.FreewayRevolution(197).Bake();
-            var approach = graph.Lanes[530];
-            var planned = graph.Lanes[531];
+            var approach = graph.Lanes[537];
+            var planned = graph.Lanes[538];
             const int unreachableDestination = 235;
             Assert.That(graph.AllowsMovement(approach.Id, planned.Id), Is.False);
             Assert.That(graph.LegalMovements[approach.Id], Is.EqualTo(new[] { 324 }));
@@ -1313,15 +1313,15 @@ namespace Commute.Tests
         public void CloverleafZipperAlternatesBetweenMovingFeeders()
         {
             var graph = City.FreewayRevolution(197).Bake();
-            var receiving = graph.Lanes[540];
+            var receiving = graph.Lanes[547];
             var feeders = graph.FeederLanes[receiving.Id];
-            Assert.That(feeders, Is.EqualTo(new[] { 538, 539 }));
+            Assert.That(feeders, Is.EqualTo(new[] { 545, 546 }));
             var traffic = new Traffic(graph, 197, 0);
             foreach (int feeder in feeders)
             {
                 var approach = graph.Lanes[feeder];
                 for (int i = 0; i < 5; i++)
-                    traffic.Drivers.Add(new Driver { Id = (feeder - 538) * 10 + i, Lane = feeder,
+                    traffic.Drivers.Add(new Driver { Id = (feeder - feeders[0]) * 10 + i, Lane = feeder,
                         Along = approach.Length - 25 - i * 12, Speed = 9, Desired = 1, Headway = 1.4f,
                         Destination = receiving.To, Route = new[] { receiving.Id }, ChangeTick = int.MaxValue / 2 });
             }
@@ -1379,6 +1379,45 @@ namespace Commute.Tests
             Assert.That(exits, Has.Count.EqualTo(count));
             Assert.That(exits.Skip(1).Zip(exits, (one, previous) => (one - previous) * Traffic.Dt).Max(),
                 Is.LessThan(5.5f), "A queue held with clear downstream storage");
+        }
+
+        [Test]
+        public void StackArrivalsPreserveThreeThroughLanesAndMergeFromAFourth()
+        {
+            var graph = City.FreewayRevolution(197).Bake();
+            foreach (string name in new[] { "Stack B south to A northeast", "Stack B east to A northeast" })
+            {
+                var ramp = graph.Lanes.Single(lane => lane.Name == name);
+                var accelerationLane = graph.Lanes[graph.LegalMovements[ramp.Id].Single()];
+                Assert.That(accelerationLane.Side, Is.EqualTo(3));
+                Assert.That(accelerationLane.Length, Is.InRange(80, 130));
+                foreach (int id in graph.Incoming[ramp.To].Where(id => graph.Lanes[id].Freeway))
+                {
+                    var through = graph.Lanes[graph.LegalMovements[id].Single()];
+                    Assert.That(through.Side, Is.EqualTo(graph.Lanes[id].Side));
+                }
+                var receiver = graph.Lanes[graph.LegalMovements[accelerationLane.Id].Single()];
+                Assert.That(receiver.Side, Is.EqualTo(2));
+                Assert.That(graph.FeederLanes[receiver.Id].Select(id => graph.Lanes[id].Side),
+                    Is.EqualTo(new[] { 2, 3 }));
+            }
+        }
+
+        [Test]
+        public void D4NortheastExitHasTwoLanesFromFreewayToSignal()
+        {
+            var graph = City.FreewayRevolution(197).Bake();
+            var ramp = graph.Lanes.Where(lane => lane.Name == "D4 A northeast off-ramp").ToArray();
+            Assert.That(ramp, Has.Length.EqualTo(2));
+            var approach = graph.Incoming[ramp[0].From].Select(id => graph.Lanes[id]).OrderBy(lane => lane.Side).ToArray();
+            Assert.That(approach, Has.Length.EqualTo(4));
+            for (int i = 0; i < 2; i++)
+            {
+                Assert.That(graph.Lanes[graph.LegalMovements[approach[i].Id].Single()].Side, Is.EqualTo(i));
+                Assert.That(graph.LegalMovements[approach[i + 2].Id], Is.EqualTo(new[] { ramp[i].Id }));
+                Assert.That(graph.LegalMovements[ramp[i].Id], Is.Not.Empty);
+            }
+            Assert.That(graph.LegalMovements[ramp[0].Id].Intersect(graph.LegalMovements[ramp[1].Id]), Is.Empty);
         }
 
         [Test]

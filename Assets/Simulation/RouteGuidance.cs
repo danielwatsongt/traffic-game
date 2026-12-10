@@ -113,7 +113,8 @@ namespace Commute.Simulation
             else if (FindBranch(graph, from, to, heading) is { } other)
             {
                 kind = ManeuverKind.Fork;
-                arrow = alignment >= .95f && Label(from) == Label(to) && Label(to) != Label(other)
+                arrow = fromHighway && toHighway && alignment >= .95f &&
+                    Label(from) == Label(to) && Label(to) != Label(other)
                     ? ManeuverArrow.Straight
                     : SlightArrow(Side(heading, HorizontalOffset(LookAhead(to) - LookAhead(other))));
             }
