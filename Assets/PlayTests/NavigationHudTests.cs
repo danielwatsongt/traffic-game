@@ -145,6 +145,7 @@ namespace Commute.Tests
         [Test]
         public void AutoZoomWidensWithSpeedAndHasAnUpperLimit()
         {
+            Assert.That(NavigationMap.AutoSpan(0), Is.EqualTo(750));
             Assert.That(NavigationMap.AutoSpan(18), Is.GreaterThan(NavigationMap.AutoSpan(0)));
             Assert.That(NavigationMap.AutoSpan(37), Is.GreaterThan(NavigationMap.AutoSpan(18)));
             Assert.That(NavigationMap.AutoSpan(90), Is.EqualTo(NavigationMap.AutoSpan(37)));

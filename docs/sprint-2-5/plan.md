@@ -62,3 +62,9 @@ Smoke all three preferences, Medium and Heavy traffic, restart/recovery, F2–F6
 - Owner confirmed registration for 2026-12-09 at 7:37 PM Pacific. Windows task TrafficGame-Sprint25-Resume is Ready with a single trigger and zero retries. It runs under the signed-in Windows account and uses the existing Codex login.
 - The launcher and local logs are in %LOCALAPPDATA%/TrafficGame/Sprint25Resume. The launcher requires the epic branch, a clean worktree and a visual-qa-approved.json file with approved set to true, head set to the approved current commit, and nextIssue set to 40. Only record that file after explicit owner approval and when the scheduled task should take over from an inactive orchestrator. A missing or stale approval file skips the run without launching Codex. A preflight test verified the missing-approval path.
 - The scheduler is independent of this session. A sleeping or signed-out PC can miss the trigger. Do not reschedule automatically after a missed trigger or a usage limit. The separately gated merge still requires explicit owner approval.
+
+### Owner visual approval and scheduled handoff
+
+- Owner approved the intermediate visual QA build and requested two finishing adjustments. The default local map span starts at 750 m (the next wider manual step from the old 650 m start), retains speed-aware zoom up to 2,050 m, and keeps the existing manual steps. Windows defaults to a 2564 × 990 window.
+- The focused auto-zoom Play Mode test passed. A Windows build succeeded and reached gameplay readiness. Win32 measured a 2564 × 990 client area on startup without resolution arguments. The updated build is Builds/VisualQA-Wide/BeThereInFive.exe and earlier handoffs are preserved.
+- This checkpoint supersedes the pending visual approval entries above. No subagent is active. The one-time task is taking over at #40 and may proceed with the sequential plan. The final human QA and merge approval gates remain pending.

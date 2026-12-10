@@ -79,7 +79,7 @@ namespace Commute.Presentation
 
         public void InvalidateRoute() => frameReady = false;
 
-        internal static float AutoSpan(float speed) => Mathf.Lerp(650, 2050, Mathf.InverseLerp(2, 37, speed));
+        internal static float AutoSpan(float speed) => Mathf.Lerp(750, 2050, Mathf.InverseLerp(2, 37, speed));
 
         public void UpdateSpeed(float speed, float deltaTime) =>
             autoSpan = Mathf.Lerp(autoSpan, AutoSpan(speed), 1 - Mathf.Exp(-3 * deltaTime));
