@@ -68,3 +68,8 @@ Smoke all three preferences, Medium and Heavy traffic, restart/recovery, F2–F6
 - Owner approved the intermediate visual QA build and requested two finishing adjustments. The default local map span starts at 750 m (the next wider manual step from the old 650 m start), retains speed-aware zoom up to 2,050 m, and keeps the existing manual steps. Windows defaults to a 2564 × 990 window.
 - The focused auto-zoom Play Mode test passed. A Windows build succeeded and reached gameplay readiness. Win32 measured a 2564 × 990 client area on startup without resolution arguments. The updated build is Builds/VisualQA-Wide/BeThereInFive.exe and earlier handoffs are preserved.
 - This checkpoint supersedes the pending visual approval entries above. No subagent is active. The one-time task is taking over at #40 and may proceed with the sequential plan. The final human QA and merge approval gates remain pending.
+
+### Scheduled attempt outcome
+
+- The 7:37 PM Pacific task fired, passed the approval checkpoint and exited with code 1. Codex reported that the original thread already had an active writer. No work ran and no retry is scheduled. This was a thread ownership failure. For any future exact-thread resume, close or otherwise release the original client/session first. A separately authorized session can instead use the explicit checkpoint if the original needs to stay open.
+- Owner asked to resume in the original session. The visual approval and #40 handoff stand.
