@@ -1056,6 +1056,22 @@ namespace Commute.Tests
         }
 
         [Test]
+        public void PlayerCutInMakesDriverBrakeAtABoundedRate()
+        {
+            var graph = City.FirstCommute().Bake();
+            var lane = graph.Lanes[0];
+            var traffic = new Traffic(graph, 13, 0);
+            var car = new Driver { Id = 1, Lane = lane.Id, Destination = lane.To,
+                Along = 60, Speed = 12, Desired = 1, Headway = 1.3f, Route = Array.Empty<int>() };
+            traffic.Drivers.Add(car);
+
+            var player = new Obstacle(lane.Id, 62.1f, 66.5f, 2, 64.3f, isPlayer: true);
+            traffic.Step(new[] { player });
+            Assert.That(car.Speed, Is.EqualTo(12 - 8 * Traffic.Dt).Within(.001f));
+            Assert.That(car.Along, Is.EqualTo(60 + car.Speed * Traffic.Dt).Within(.001f));
+        }
+
+        [Test]
         public void OpposingPlayerFootprintMakesDriverBrakeWithoutOverlap()
         {
             var graph = City.FirstCommute().Bake();

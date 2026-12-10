@@ -195,11 +195,13 @@ namespace Commute.Simulation
         {
             float remaining = movement.Length - car.ConnectorT;
             Leader(car, car.Next, out float gap, out float speed, out int blocker, -remaining);
+            float crossingGap = float.PositiveInfinity;
             foreach (var other in crossings[lane.To])
             {
                 if (other.Lane != car.Lane || other.Next != car.Next || other.ConnectorT <= car.ConnectorT)
                     continue;
                 float distance = other.ConnectorT - car.ConnectorT - CarLength - .65f;
+                crossingGap = Math.Min(crossingGap, distance);
                 if (distance >= gap) continue;
                 gap = distance;
                 speed = other.Speed;
@@ -212,13 +214,20 @@ namespace Commute.Simulation
                 speed = 0;
                 blocker = -1;
             }
-            if (BlockedJunctions.Contains(lane.To)) gap = 0;
+            if (BlockedJunctions.Contains(lane.To)) gap = crossingGap = 0;
             float desired = SurfaceConnectorSpeed(lane, Network.Lanes[car.Next]) * car.Desired;
             car.TargetSpeed = desired;
             float acceleration = Follow(car, desired, gap, speed);
             car.BrakeReason = acceleration < -.3f ?
                 (float.IsPositiveInfinity(gap) ? "Surface connector speed" : "Connector clearance") : "";
-            float progress = Math.Min(Math.Max(0, car.Speed + acceleration * Dt) * Dt, Math.Max(0, gap));
+            float progress = Math.Max(0, car.Speed + acceleration * Dt) * Dt;
+            if (progress > gap)
+            {
+                Leader(car, car.Next, out float receivingGap, out _, out _, -remaining, includePlayer: false);
+                float hardGap = Math.Min(crossingGap, Math.Min(receivingGap,
+                    PhysicalClearance(movement, car.ConnectorT, includePlayer: false)));
+                progress = Math.Min(progress, Math.Max(0, hardGap));
+            }
             car.Speed = progress / Dt;
             car.ConnectorT += progress;
             car.StoppedTicks = progress < .25f * Dt ? car.StoppedTicks + 1 : 0;

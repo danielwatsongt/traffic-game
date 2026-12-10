@@ -11,19 +11,23 @@ namespace Commute.Simulation
         public readonly int Lane;
         public readonly float Start, End, Speed;
         public readonly float? AlignedCenter;
-        public Obstacle(int lane, float start, float end, float speed, float? alignedCenter = null)
+        public readonly bool IsPlayer;
+        public Obstacle(int lane, float start, float end, float speed, float? alignedCenter = null, bool isPlayer = false)
         {
             Lane = lane; Start = start; End = end; Speed = speed;
             AlignedCenter = alignedCenter;
+            IsPlayer = isPlayer;
         }
     }
 
     public readonly struct PhysicalFootprint
     {
         public readonly Vector3 Position, Heading;
-        public PhysicalFootprint(Vector3 position, Vector3 heading)
+        public readonly bool IsPlayer;
+        public PhysicalFootprint(Vector3 position, Vector3 heading, bool isPlayer = false)
         {
             Position = position; Heading = heading;
+            IsPlayer = isPlayer;
         }
     }
 
@@ -392,7 +396,17 @@ namespace Commute.Simulation
                     Leader(car, car.PreviousLane, out float oldGap, out _);
                     gap = Math.Min(gap, oldGap);
                 }
-                limit = Math.Min(limit, car.Along + Math.Max(0, gap));
+                if (gap < car.Speed * Dt)
+                {
+                    // The physical player still affects braking. Unity resolves contact if braking runs out of room.
+                    Leader(car, car.Lane, out float hardGap, out _, out _, includePlayer: false);
+                    if (car.PreviousLane >= 0)
+                    {
+                        Leader(car, car.PreviousLane, out float oldGap, out _, out _, includePlayer: false);
+                        hardGap = Math.Min(hardGap, oldGap);
+                    }
+                    limit = Math.Min(limit, car.Along + Math.Max(0, hardGap));
+                }
                 float next = Math.Min(limit, car.Along + car.Speed * Dt);
                 bool yieldingChicane = false;
                 if (lane.ChicaneCenter >= 0)
@@ -521,7 +535,8 @@ namespace Commute.Simulation
         private void Leader(Driver car, int lane, out float gap, out float speed, float? station = null)
             => Leader(car, lane, out gap, out speed, out _, station);
 
-        private void Leader(Driver car, int lane, out float gap, out float speed, out int blocker, float? station = null)
+        private void Leader(Driver car, int lane, out float gap, out float speed, out int blocker,
+            float? station = null, bool includePlayer = true)
         {
             gap = float.PositiveInfinity; speed = 0; blocker = -1;
             float along = station ?? Station(car, lane);
@@ -550,7 +565,7 @@ namespace Commute.Simulation
                 {
                     float distanceToExit = road.Length - along + Network.Movement(lane, car.Next).Length;
                     Leader(car, car.Next, out float receivingGap, out float receivingSpeed,
-                        out int receivingBlocker, -distanceToExit);
+                        out int receivingBlocker, -distanceToExit, includePlayer);
                     if (receivingGap < gap)
                     {
                         gap = receivingGap;
@@ -561,6 +576,7 @@ namespace Commute.Simulation
             }
             foreach (var obstacle in obstructions[lane])
             {
+                if (!includePlayer && obstacle.IsPlayer) continue;
                 if (obstacle.End < along - CarLength * .5f) continue;
                 // A following car can overlap the rear clearance envelope before contact.
                 if (obstacle.AlignedCenter is float center && center < along) continue;
@@ -980,22 +996,32 @@ namespace Commute.Simulation
                     movement.Freeway ? 21 : 13) : 8;
             var target = occupancy[car.Next];
             float exitSpace = target.Count == 0 ? float.PositiveInfinity : Station(target[0], car.Next);
+            float hardExitSpace = exitSpace;
             foreach (var obstacle in obstructions[car.Next])
                 if (obstacle.End > 0 && !(obstacle.AlignedCenter is float center && center < car.ConnectorT - movement.Length))
+                {
                     exitSpace = Math.Min(exitSpace, obstacle.Start);
+                    if (!obstacle.IsPlayer) hardExitSpace = Math.Min(hardExitSpace, obstacle.Start);
+                }
             float remaining = movement.Length - car.ConnectorT;
             float limit = Math.Min(exitSpace + remaining - CarLength - 1,
                 PhysicalClearance(movement, car.ConnectorT));
+            float hardLimit = Math.Min(hardExitSpace + remaining - CarLength - 1,
+                PhysicalClearance(movement, car.ConnectorT, includePlayer: false));
             foreach (var leading in crossings[lane.To])
                 if (leading != car && leading.Lane == car.Lane && leading.Next == car.Next &&
                     leading.ConnectorT > car.ConnectorT)
-                    limit = Math.Min(limit, leading.ConnectorT - car.ConnectorT - CarLength - 1.6f);
+                {
+                    float gap = leading.ConnectorT - car.ConnectorT - CarLength - 1.6f;
+                    limit = Math.Min(limit, gap);
+                    hardLimit = Math.Min(hardLimit, gap);
+                }
             float desired = BlockedJunctions.Contains(lane.To) ? 0 :
                 Math.Min(travelSpeed, MathF.Sqrt(Math.Max(0, 2 * 4 * limit)));
             car.TargetSpeed = desired;
             car.Speed += Math.Clamp(desired - car.Speed, -Dt * 7, Dt * 3);
             if (BlockedJunctions.Contains(lane.To)) return;
-            float progress = Math.Min(car.Speed * Dt, Math.Max(0, limit));
+            float progress = Math.Min(car.Speed * Dt, Math.Max(0, hardLimit));
             car.ConnectorT += progress;
             car.StoppedTicks = progress < .25f * Dt ? car.StoppedTicks + 1 : 0;
             car.StopReason = car.StoppedTicks == 0 ? "" : "Connector clearance";
@@ -1020,12 +1046,13 @@ namespace Commute.Simulation
             CompletedMovements++;
         }
 
-        private float PhysicalClearance(Lane movement, float station)
+        private float PhysicalClearance(Lane movement, float station, bool includePlayer = true)
         {
             float room = float.PositiveInfinity;
             var current = movement.At(station, out var bearing);
             foreach (var body in PhysicalFootprints)
             {
+                if (!includePlayer && body.IsPlayer) continue;
                 if (Vector3.DistanceSquared(body.Position, current) > 100 * 100) continue;
                 float projected = movement.Project(body.Position, out var nearest);
                 Vector3 delta = body.Position - nearest;

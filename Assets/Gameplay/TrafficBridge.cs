@@ -154,7 +154,7 @@ namespace Commute.Gameplay
             traffic.PhysicalFootprints.Clear();
             obstacles.Clear();
             if (!observeOnly)
-                PlayerLane = AddFootprint(player.Body.position, player.Body.rotation, player.Body.linearVelocity);
+                PlayerLane = AddFootprint(player.Body.position, player.Body.rotation, player.Body.linearVelocity, isPlayer: true);
             foreach (var view in views.Values)
             {
                 if (!view.Car.Displaced)
@@ -231,7 +231,7 @@ namespace Commute.Gameplay
                 RecoveryPathClear(body, ideal, rotation);
         }
 
-        private int AddFootprint(Vector3 position, Quaternion rotation, Vector3 velocity)
+        private int AddFootprint(Vector3 position, Quaternion rotation, Vector3 velocity, bool isPlayer = false)
         {
             var network = traffic.Network;
             var numeric = CityGeometry.Numeric(position);
@@ -257,12 +257,12 @@ namespace Commute.Gameplay
                 float alignment = Vector3.Dot(rotation * Vector3.forward, forward);
                 float center = at + longitudinal;
                 obstacles.Add(new Obstacle(id, at - halfLength + Mathf.Min(0, speed * .15f),
-                    at + halfLength + Mathf.Max(0, speed * .15f), speed, alignment > .85f ? center : null));
+                    at + halfLength + Mathf.Max(0, speed * .15f), speed, alignment > .85f ? center : null, isPlayer));
                 float candidate = lateral + (1 - alignment) * .8f;
                 if (candidate < score || candidate == score && id < best) { best = id; score = candidate; }
             }
             traffic.PhysicalFootprints.Add(new PhysicalFootprint(numeric,
-                CityGeometry.Numeric(rotation * Vector3.forward)));
+                CityGeometry.Numeric(rotation * Vector3.forward), isPlayer));
             return best;
         }
 

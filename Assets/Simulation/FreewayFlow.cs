@@ -210,10 +210,10 @@ namespace Commute.Simulation
         }
 
         private (float Gap, float Speed, string Reason, bool Vehicle) FreewayLead(Driver car, Lane approach,
-            Lane movement, float station)
+            Lane movement, float station, bool includePlayer = true)
         {
             float tail = movement.Length - station;
-            float gap = PhysicalClearance(movement, Math.Max(0, station)) + Math.Max(0, -station);
+            float gap = PhysicalClearance(movement, Math.Max(0, station), includePlayer) + Math.Max(0, -station);
             float speed = 0;
             bool vehicle = false;
             string reason = "Physical obstacle";
@@ -246,6 +246,7 @@ namespace Commute.Simulation
             }
             foreach (var obstacle in obstructions[car.Next])
             {
+                if (!includePlayer && obstacle.IsPlayer) continue;
                 if (obstacle.AlignedCenter is float center && center < -tail) continue;
                 float room = tail + obstacle.Start - CarLength * .5f;
                 if (room >= gap) continue;
@@ -316,7 +317,10 @@ namespace Commute.Simulation
             float acceleration = Follow(car, desired, lead.Gap, lead.Speed, MergeFollowingBlend(car, lane), tightMerge);
             car.BrakeReason = acceleration < -.3f ? (float.IsPositiveInfinity(lead.Gap) ? "Ramp curve speed" : lead.Reason) : "";
             car.Speed = Math.Max(0, car.Speed + acceleration * Dt);
-            float progress = Math.Min(car.Speed * Dt, Math.Max(0, lead.Gap));
+            float progress = car.Speed * Dt;
+            if (progress > lead.Gap)
+                progress = Math.Min(progress, Math.Max(0, FreewayLead(car, lane, movement, car.ConnectorT,
+                    includePlayer: false).Gap));
             if (progress < car.Speed * Dt) car.Speed = progress / Dt;
             car.ConnectorT += progress;
             car.StoppedTicks = progress < .25f * Dt ? car.StoppedTicks + 1 : 0;
