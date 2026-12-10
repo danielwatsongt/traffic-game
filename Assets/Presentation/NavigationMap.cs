@@ -1,183 +1,490 @@
-
-using Commute.Gameplay;
+﻿using System;
 using Commute.Simulation;
 using UnityEngine;
 using N3 = System.Numerics.Vector3;
+using Object = UnityEngine.Object;
 
 namespace Commute.Presentation
 {
     internal sealed class NavigationMap
     {
-        private const int Size = 768;
-        private readonly Texture2D texture = new(Size, Size, TextureFormat.RGBA32, true);
+        private const int Size = 512;
+        private const float RefreshSeconds = 1f / 15;
+        private static readonly Color32 Background = new Color(.055f, .085f, .11f);
+        private static readonly Color32 Casing = new Color(.025f, .045f, .065f);
+        private static readonly Color32 Route = new Color(.26f, 1f, .77f);
+        private static readonly Color32 Destination = new Color(1f, .79f, .35f);
+        private static readonly Color32 Slow = new Color(1f, .59f, .25f);
+        private static readonly Color32 Heavy = new Color(.98f, .34f, .32f);
+        private static readonly Color32[] RoadColors =
+        {
+            new Color(.33f, .41f, .46f), new Color(.63f, .70f, .73f),
+            new Color(.44f, .66f, .83f), new Color(.53f, .76f, .97f)
+        };
+        private static readonly int[] RoadWidths = { 1, 2, 2, 3 };
+        private static readonly float[] ManualSpans = { 450, 750, 1200, 1850, 2700 };
+        private static readonly Vector2 MapCenter = new((Size - 1) * .5f, (Size - 1) * .5f);
+        private readonly Texture2D texture = new(Size, Size, TextureFormat.RGBA32, false)
+        {
+            wrapMode = TextureWrapMode.Clamp,
+            filterMode = FilterMode.Bilinear
+        };
+        private readonly Color32[] basePixels = new Color32[Size * Size];
         private readonly Color32[] pixels = new Color32[Size * Size];
-        private readonly City city;
+        private readonly float[] bridgeHeights = new float[Size * Size];
+        private readonly NavigationMapGeometry geometry;
         private readonly RoadNetwork graph;
-        private int[] route;
-        private int incoming = -2, sampled = -1;
-        private bool diagnostics;
-        private static readonly Color Background = new(.055f, .095f, .119f);
+        private readonly Vector2 cityCenter;
+        private readonly float citySpan;
+        private readonly float[] roadPace;
+        private TrafficSample report;
+        private PlayerRoute renderedRoute;
+        private int renderedRouteRevision;
+        private MapView renderedView;
+        private Vector2 renderedPlayer, renderedHeading, renderedWork, workMarker;
+        private bool baseReady, frameReady, renderedFullCity, upload, headingUp = true;
+        private int manualZoom = -1;
+        private float autoSpan = AutoSpan(0), nextRefresh;
+
+        internal readonly struct OverlayLayout
+        {
+            public readonly Rect ZoomOut, ZoomIn, Auto, Orientation, Mode;
+            public readonly Rect Legend, Traffic, AwaitingReport, SlowSwatch, SlowLabel,
+                HeavySwatch, HeavyLabel, NorthLabel, Compass;
+
+            public OverlayLayout(Rect map, bool fullCity)
+            {
+                float legendY = map.height - 22;
+                Legend = new Rect(0, legendY, map.width, 22);
+                Traffic = new Rect(6, legendY, 45, 22);
+                AwaitingReport = new Rect(51, legendY, 100, 22);
+                SlowSwatch = new Rect(51, legendY + 9, 10, 3);
+                SlowLabel = new Rect(64, legendY, 43, 22);
+                HeavySwatch = new Rect(107, legendY + 9, 10, 3);
+                HeavyLabel = new Rect(120, legendY, 48, 22);
+                NorthLabel = new Rect(map.width - 37, legendY, 15, 22);
+                Compass = new Rect(map.width - 21, legendY + 4, 14, 14);
+
+                ZoomOut = new Rect(5, 5, 26, 25);
+                ZoomIn = new Rect(34, 5, 26, 25);
+                Auto = new Rect(63, 5, 65, 25);
+                Orientation = new Rect(map.width - 85, 5, 80, 25);
+                // Put City above the legend when its usual slot would crowd the Heavy label.
+                float cityX = map.width - 108;
+                float cityY = cityX < HeavyLabel.xMax + 4 ? legendY - 24 : legendY + 1;
+                Mode = fullCity ? new Rect(5, 5, 108, 25) : new Rect(cityX, cityY, 66, 20);
+            }
+
+            public Rect WorkLabel(Vector2 marker)
+            {
+                const float height = 20;
+                float y = marker.y > Legend.yMin - 23 ? marker.y - height : marker.y + 3;
+                var label = new Rect(Mathf.Clamp(marker.x - 19, 2, Legend.width - 44),
+                    Mathf.Clamp(y, ZoomOut.yMax, Legend.yMin - height), 44, height);
+                if (label.Overlaps(Mode)) label.y = Mode.yMin - height;
+                return label;
+            }
+        }
+
+        private readonly struct MapView
+        {
+            public readonly Vector2 Center, Up;
+            public readonly float Span;
+
+            public MapView(Vector2 center, Vector2 up, float span) => (Center, Up, Span) = (center, up, span);
+
+            public float Scale => (Size - 1) / Span;
+            public Vector2 Right => new(Up.y, -Up.x);
+            public Vector2 Direction(Vector2 v) => new(Vector2.Dot(v, Right), Vector2.Dot(v, Up));
+            public Vector2 Project(Vector2 point) => MapCenter + Direction(point - Center) * Scale;
+        }
 
         public NavigationMap(City city, RoadNetwork graph)
         {
-            this.city = city;
+            geometry = new NavigationMapGeometry(city);
             this.graph = graph;
-            texture.wrapMode = TextureWrapMode.Clamp;
-            texture.filterMode = FilterMode.Trilinear;
+            var max = Vector2.one * city.WorldHalfSize;
+            var min = -max;
+            foreach (var road in geometry.Roads)
+            {
+                min = Vector2.Min(min, road.Bounds.min);
+                max = Vector2.Max(max, road.Bounds.max);
+            }
+            cityCenter = (min + max) * .5f;
+            citySpan = Mathf.Max(max.x - min.x, max.y - min.y) * 1.08f;
+            roadPace = new float[geometry.Roads.Length];
         }
 
         public void Dispose() => Object.Destroy(texture);
 
-        public void Draw(Rect map, Navigation navigation, Traffic traffic, int selected, bool debug,
-            Vector3 position, Vector3 forward, Vector3 destination)
+        public void InvalidateRoute() => frameReady = false;
+
+        internal static float AutoSpan(float speed) => Mathf.Lerp(750, 2050, Mathf.InverseLerp(2, 37, speed));
+
+        public void UpdateSpeed(float speed, float deltaTime) =>
+            autoSpan = Mathf.Lerp(autoSpan, AutoSpan(speed), 1 - Mathf.Exp(-3 * deltaTime));
+
+        public bool Draw(Rect map, Navigation navigation, bool fullCity, Vector3 position,
+            Vector3 forward, Vector3 destination)
         {
-            if (Event.current.type != EventType.Repaint) return;
-            Prepare(navigation, traffic, selected, debug);
             GUI.BeginGroup(map);
             var local = new Rect(0, 0, map.width, map.height);
-            GUI.DrawTexture(local, texture);
-            Vector2 work = ScreenPoint(destination, local);
-            GUI.color = new Color(1f, .71f, .27f);
-            GUI.DrawTexture(new Rect(work.x - 5, work.y - 5, 10, 10), Texture2D.whiteTexture);
-            GUI.color = Color.white;
-            GUI.Label(new Rect(work.x - 34, work.y + 5, 63, 20), "WORK");
-            var at = ScreenPoint(position, local);
-            var bearing = new Vector2(forward.x, -forward.z).normalized;
-            if (bearing == Vector2.zero) bearing = Vector2.up;
-            // Local group clipping is kept intact. No IMGUI matrix changes for map primitives.
-            for (int i = -5; i <= 8; i++)
+            var overlay = new OverlayLayout(local, fullCity);
+            if (Event.current.type == EventType.Repaint)
             {
-                float width = Mathf.Lerp(5, 0, (i + 5) / 13f);
-                var across = new Vector2(bearing.y, -bearing.x);
-                for (int j = -Mathf.CeilToInt(width); j <= Mathf.CeilToInt(width); j++)
+                Prepare(navigation, fullCity, position, forward, destination, capture: false);
+                if (upload)
                 {
-                    var p = at + bearing * i + across * j;
-                    GUI.DrawTexture(new Rect(p.x, p.y, 1.65f, 1.65f), Texture2D.whiteTexture);
+                    texture.SetPixels32(pixels);
+                    texture.Apply(false);
+                    upload = false;
                 }
+                GUI.DrawTexture(local, texture);
+                var p = workMarker / (Size - 1);
+                GUI.Label(overlay.WorkLabel(new Vector2(p.x * local.width, (1 - p.y) * local.height)), "Work");
+                DrawLegend(overlay);
             }
-            GUI.Label(new Rect(9, 4, 54, 22), "N ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã‹Å“");
-            GUI.Label(new Rect(9, map.height - 24, map.width - 18, 22),
-                debug ? "Traffic density" : city.IsFreewayRevolution ? "Freeway  /  Arterial  /  Local" : "I-5  /  Arterial  /  Local");
+            bool toggleCity = DrawControls(overlay, fullCity);
             GUI.EndGroup();
+            return toggleCity;
         }
 
-        private void Prepare(Navigation navigation, Traffic traffic, int selected, bool debug)
+        private bool DrawControls(OverlayLayout overlay, bool fullCity)
         {
-            int[] active = navigation.Routes.Length > selected ? navigation.Routes[selected] : null;
-            int sample = traffic.Tick / 40;
-            if (active != route || incoming != navigation.MatchedLane || diagnostics != debug || sampled != sample)
+            if (fullCity)
+                return GUI.Button(overlay.Mode, "Local view [M]");
+
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && manualZoom != 0;
+            if (GUI.Button(overlay.ZoomOut, "−")) ChangeZoom(-1);
+            GUI.enabled = enabled && manualZoom != ManualSpans.Length - 1;
+            if (GUI.Button(overlay.ZoomIn, "+")) ChangeZoom(1);
+            GUI.enabled = enabled;
+            if (GUI.Button(overlay.Auto, manualZoom < 0 ? "Auto on" : "Auto off"))
             {
-                route = active;
-                incoming = navigation.MatchedLane;
-                diagnostics = debug;
-                sampled = sample;
-                Raster(navigation, traffic);
+                manualZoom = -1;
+                frameReady = false;
+            }
+            if (GUI.Button(overlay.Orientation, headingUp ? "Heading up" : "North up"))
+            {
+                headingUp = !headingUp;
+                frameReady = false;
+            }
+            return GUI.Button(overlay.Mode, "City [M]");
+        }
+
+        private void ChangeZoom(int direction)
+        {
+            if (manualZoom < 0)
+            {
+                manualZoom = Array.BinarySearch(ManualSpans, autoSpan);
+                if (manualZoom < 0) manualZoom = direction > 0 ? ~manualZoom - 1 : ~manualZoom;
+                else manualZoom -= direction;
+            }
+            else manualZoom -= direction;
+            manualZoom = Mathf.Clamp(manualZoom, 0, ManualSpans.Length - 1);
+            frameReady = false;
+        }
+
+        private void DrawLegend(OverlayLayout overlay)
+        {
+            GUI.Box(overlay.Legend, "");
+            GUI.Label(overlay.Traffic, "Traffic");
+            if (report == null)
+            {
+                GUI.Label(overlay.AwaitingReport, "Awaiting report");
+            }
+            else
+            {
+                Swatch(overlay.SlowSwatch, overlay.SlowLabel, Slow, "Slow");
+                Swatch(overlay.HeavySwatch, overlay.HeavyLabel, Heavy, "Heavy");
+            }
+            var north = renderedView.Direction(Vector2.up);
+            north.y = -north.y;
+            var across = new Vector2(north.y, -north.x);
+            var origin = overlay.Compass.center;
+            GUI.Label(overlay.NorthLabel, "N");
+            for (int i = -5; i <= 5; i++) CompassPixel(origin + north * i);
+            for (int i = 1; i <= 4; i++)
+            {
+                CompassPixel(origin + north * (5 - i) + across * i);
+                CompassPixel(origin + north * (5 - i) - across * i);
+            }
+
+            static void CompassPixel(Vector2 p) =>
+                GUI.DrawTexture(new Rect(p.x - .75f, p.y - .75f, 1.5f, 1.5f), Texture2D.whiteTexture);
+
+            static void Swatch(Rect swatch, Rect bounds, Color color, string label)
+            {
+                GUI.DrawTexture(swatch, Texture2D.whiteTexture, ScaleMode.StretchToFill,
+                    true, 0, color, 0, 0);
+                GUI.Label(bounds, label);
             }
         }
 
-        public void Composite(Color32[] frame, int width, int height, bool expanded, Navigation navigation,
-            Traffic traffic, int choice, Vector3 position, Vector3 heading, Vector3 destination)
+        public void Composite(Color32[] frame, int width, int height, RectInt map, Navigation navigation,
+            bool fullCity, Vector3 position, Vector3 heading, Vector3 destination)
         {
-            Prepare(navigation, traffic, choice, false);
-            float scale = Mathf.Clamp(height / 900f, .68f, 1.35f);
-            int size = Mathf.RoundToInt((expanded ? Mathf.Min(600, height / scale - 125) : 242) * scale);
-            int left = width - size - Mathf.RoundToInt(20 * scale);
-            int bottom = height - size - Mathf.RoundToInt(18 * scale);
-            for (int y = 0; y < size; y++)
-            for (int x = 0; x < size; x++)
-                frame[(bottom + y) * width + left + x] = pixels[(y * Size / size) * Size + x * Size / size];
-            var work = Pixel(CityGeometry.Numeric(destination)) * size / Size;
-            Stamp(work, new Color(1f, .71f, .27f), 5);
-            var at = Pixel(CityGeometry.Numeric(position)) * size / Size;
-            var bearing = new Vector2(heading.x, heading.z).normalized;
-            if (bearing == Vector2.zero) bearing = Vector2.up;
-            var across = new Vector2(bearing.y, -bearing.x);
-            for (int i = -5; i <= 8; i++)
-            for (int j = -5; j <= 5; j++)
-                if (Mathf.Abs(j) <= Mathf.Lerp(5, 0, (i + 5) / 13f))
-                    Stamp(at + bearing * i + across * j, Color.white, 1);
-
-            void Stamp(Vector2 point, Color32 color, int radius)
+            if (map.width < 20 || map.height < 20) return;
+            Prepare(navigation, fullCity, position, heading, destination, capture: true);
+            int bottom = height - map.yMax;
+            for (int y = Mathf.Max(0, bottom); y < Mathf.Min(height, bottom + map.height); y++)
             {
-                int x = Mathf.Clamp(Mathf.RoundToInt(point.x), 9, size - 10);
-                int y = Mathf.Clamp(Mathf.RoundToInt(point.y), 9, size - 10);
-                for (int dx = -radius; dx <= radius; dx++)
-                for (int dy = -radius; dy <= radius; dy++)
-                    frame[(bottom + y + dy) * width + left + x + dx] = color;
-            }
-        }
-
-        private void Raster(Navigation navigation, Traffic traffic)
-        {
-            System.Array.Fill(pixels, (Color32)Background);
-            for (int kind = 0; kind < 3; kind++)
-            for (int i = 0; i < city.Streets.Count; i++)
-            {
-                var street = city.Streets[i];
-                int category = street.Freeway || street.Elevated ? 2 : street.Class == RoadClass.Arterial ||
-                    street.Class == RoadClass.Unclassified && street.Speed >= 17 ? 1 : 0;
-                if (category != kind) continue;
-                Color color = kind == 2 ? new(.35f, .68f, .94f) : kind == 1 ?
-                    new(.72f, .76f, .72f) : new(.42f, .51f, .52f);
-                float load = 0;
-                if (diagnostics || kind > 0)
+                float ty = TextureCoordinate(y - bottom, map.height);
+                int row = (int)ty * Size;
+                int next = Mathf.Min(row + Size, pixels.Length - Size);
+                for (int x = Mathf.Max(0, map.x); x < Mathf.Min(width, map.xMax); x++)
                 {
-                    foreach (int laneId in graph.Outgoing[street.From])
+                    float tx = TextureCoordinate(x - map.x, map.width);
+                    int col = (int)tx;
+                    int right = Mathf.Min(col + 1, Size - 1);
+                    var low = Color32.Lerp(pixels[row + col], pixels[row + right], tx - col);
+                    var high = Color32.Lerp(pixels[next + col], pixels[next + right], tx - col);
+                    frame[y * width + x] = Color32.Lerp(low, high, ty - (int)ty);
+                }
+            }
+
+            static float TextureCoordinate(int index, int span) => Mathf.Clamp((index + .5f) * Size / span - .5f, 0, Size - 1);
+        }
+
+        private void Prepare(Navigation navigation, bool fullCity, Vector3 position, Vector3 forward,
+            Vector3 destination, bool capture)
+        {
+            var player = new Vector2(position.x, position.z);
+            var heading = new Vector2(forward.x, forward.z).normalized;
+            if (heading == Vector2.zero) heading = Vector2.up;
+            var work = new Vector2(destination.x, destination.z);
+            var up = !fullCity && headingUp ? heading : Vector2.up;
+            float span = fullCity ? citySpan : manualZoom < 0 ? autoSpan : ManualSpans[manualZoom];
+            var center = fullCity ? cityCenter : player + (headingUp ? up * (span * .12f) : Vector2.zero);
+            var view = new MapView(center, up, span);
+            var route = navigation.ActiveRoute;
+            bool newReport = report != navigation.ReportedTraffic;
+            bool newSelection = renderedRouteRevision != navigation.RouteRevision || (renderedRoute == null) != (route == null);
+            float now = Time.unscaledTime;
+            if (!capture && frameReady && !newReport && !newSelection && renderedFullCity == fullCity && now < nextRefresh) return;
+
+            bool newView = view.Center != renderedView.Center || view.Up != renderedView.Up || view.Span != renderedView.Span;
+            if (newReport || !baseReady) UpdatePace(navigation);
+            if (newReport || newView || !baseReady)
+            {
+                renderedView = view;
+                DrawRoads();
+                baseReady = true;
+            }
+            if (!frameReady || newReport || newView || route != renderedRoute || player != renderedPlayer ||
+                heading != renderedHeading || work != renderedWork)
+            {
+                Array.Copy(basePixels, pixels, pixels.Length);
+                DrawRoute(route, casing: true);
+                DrawRoute(route, casing: false);
+                DrawMarkers(player, heading, work);
+                upload = frameReady = true;
+                renderedRoute = route;
+                renderedPlayer = player;
+                renderedHeading = heading;
+                renderedWork = work;
+            }
+            renderedRouteRevision = navigation.RouteRevision;
+            renderedFullCity = fullCity;
+            // An audit frame can use a different viewport from the live HUD.
+            nextRefresh = capture ? now : now + RefreshSeconds;
+        }
+
+        private void UpdatePace(Navigation navigation)
+        {
+            report = navigation.ReportedTraffic;
+            Array.Clear(roadPace, 0, roadPace.Length);
+            if (report == null) return;
+            foreach (var lane in graph.Lanes)
+            {
+                // Remove recurring signal wait, retaining queueing, low speeds and provider cost changes.
+                float seconds = navigation.Cost(lane.Id) - report[lane.Id].SignalDelaySeconds;
+                roadPace[lane.Road] = Mathf.Max(roadPace[lane.Road], seconds * lane.Speed / lane.Length);
+            }
+        }
+
+        private Color32 RoadColor(int road)
+        {
+            float pace = roadPace[road];
+            return pace >= 1.65f ? Heavy : pace >= 1.22f ? Slow : RoadColors[geometry.Roads[road].Class];
+        }
+
+        private void DrawRoads()
+        {
+            Array.Fill(basePixels, Background);
+            Array.Fill(bridgeHeights, float.NegativeInfinity);
+            float reach = renderedView.Span * .74f;
+            var center = renderedView.Center;
+            for (int category = 0; category < RoadColors.Length; category++)
+            for (int i = 0; i < geometry.Roads.Length; i++)
+            {
+                var road = geometry.Roads[i];
+                if (road.Class != category || road.Bounds.xMin > center.x + reach || road.Bounds.xMax < center.x - reach ||
+                    road.Bounds.yMin > center.y + reach || road.Bounds.yMax < center.y - reach) continue;
+                var color = RoadColor(i);
+                for (int j = 1; j < road.Points.Length; j++)
+                    Line(road.Points[j - 1], road.Points[j], RoadWidths[category], color, basePixels);
+            }
+            foreach (var bridge in geometry.Bridges)
+            {
+                var p = renderedView.Project(NavigationMapGeometry.Horizontal(bridge.Point));
+                if (p.x < -16 || p.x > Size + 16 || p.y < -16 || p.y > Size + 16) continue;
+                DrawBridge(bridge, casing: true);
+                DrawBridge(bridge, casing: false);
+            }
+        }
+
+        private void DrawBridge(NavigationMapGeometry.Bridge bridge, bool casing)
+        {
+            var road = geometry.Roads[bridge.Road];
+            int width = RoadWidths[road.Class] + (casing ? 2 : 0);
+            var color = casing ? Casing : RoadColor(bridge.Road);
+            float clearance = casing ? (bridge.Point.Y - bridge.LowerHeight) * .5f : float.PositiveInfinity;
+            // Keep the casing close to the crossing so it doesn't cut adjacent ramps in the overview.
+            float length = Mathf.Lerp(8, 4, bridge.Angle) / renderedView.Scale;
+            Half(bridge.Segment, 1);
+            Half(bridge.Segment - 1, -1);
+
+            void Half(int index, int direction)
+            {
+                float left = length;
+                var from = bridge.Point;
+                for (; index >= 0 && index < road.Points.Length && left > 0; index += direction)
+                {
+                    var to = road.Points[index];
+                    float length = NavigationMapGeometry.Horizontal(to - from).magnitude;
+                    if (length <= .001f) continue;
+                    Line(from, N3.Lerp(from, to, Mathf.Min(left / length, 1)), width, color, basePixels, clearance);
+                    left -= length;
+                    from = to;
+                }
+            }
+        }
+
+        private void DrawRoute(PlayerRoute route, bool casing)
+        {
+            if (route == null) return;
+            int radius = casing ? 6 : 4;
+            var color = casing ? Casing : Route;
+            for (int i = 0; i < route.Legs.Count; i++)
+            {
+                var leg = route.Legs[i];
+                if (i > 0)
+                {
+                    var connector = graph.Movement(route.Legs[i - 1].DepartureLane, leg.EntryLane);
+                    float start = i == 1 && route.FirstConnectorRemaining >= 0
+                        ? connector.Length - route.FirstConnectorRemaining : 0;
+                    LanePath(connector, start, connector.Length);
+                }
+                if (i == 0 && route.FirstConnectorRemaining >= 0) continue;
+                int lane = leg.EntryLane;
+                float along = i == 0 ? route.StartAlong : 0;
+                foreach (var change in leg.LaneChanges)
+                {
+                    var from = graph.Lanes[lane];
+                    LanePath(from, along, change.StartAlong);
+                    var end = graph.Lanes[change.ToLane].At(change.TargetAlong, out _);
+                    var start = from.At(change.StartAlong, out _);
+                    Segment(N3.Lerp(start, end, change.FractionAt(along)), end);
+                    lane = change.ToLane;
+                    along = change.TargetAlong;
+                }
+                LanePath(graph.Lanes[lane], along, graph.Lanes[lane].Length);
+            }
+
+            void Segment(N3 from, N3 to) => Line(from, to, radius, color, pixels);
+
+            void LanePath(Lane lane, float start, float end)
+            {
+                if (end <= start) return;
+                var previous = lane.At(start, out _);
+                for (int i = 1; i < lane.Points.Length && lane.Distances[i] < end; i++)
+                {
+                    if (lane.Distances[i] <= start) continue;
+                    Segment(previous, lane.Points[i]);
+                    previous = lane.Points[i];
+                }
+                Segment(previous, lane.At(end, out _));
+            }
+        }
+
+        private void DrawMarkers(Vector2 player, Vector2 heading, Vector2 work)
+        {
+            var at = renderedView.Project(player);
+            var bounds = new Rect(17, 48, Size - 34, Size - 96);
+            var destination = renderedView.Project(work);
+            // Pin an off-map destination to the edge in its true bearing from the car.
+            var anchor = Vector2.Min(Vector2.Max(at, bounds.min), bounds.max);
+            float enter = 0, exit = 1;
+            Clip(anchor, destination - anchor, bounds, ref enter, ref exit);
+            workMarker = Vector2.Lerp(anchor, destination, exit);
+            var bearing = (destination - at).normalized;
+            Arrow(workMarker, bearing == Vector2.zero ? Vector2.up : bearing, .8f, Destination);
+            Arrow(at, renderedView.Direction(heading), 1, Color.white);
+
+            void Arrow(Vector2 center, Vector2 direction, float scale, Color32 color)
+            {
+                var cross = new Vector2(direction.y, -direction.x);
+                Fill(3, Casing);
+                Fill(1, color);
+
+                void Fill(int radius, Color32 ink)
+                {
+                    for (int i = -8; i <= 13; i++)
                     {
-                        var lane = graph.Lanes[laneId];
-                        if (lane.Road != i) continue;
-                        load = Mathf.Max(load, diagnostics
-                            ? traffic.Count(laneId) * 30 / lane.Length
-                            : (navigation.Cost(laneId) * lane.Speed / lane.Length - 1.3f) / 2.7f);
+                        int half = Mathf.RoundToInt(Mathf.Lerp(8, 0, (i + 8) / 21f));
+                        for (int j = -half; j <= half; j++)
+                            Dot(center + (direction * i + cross * j) * scale, radius, ink, pixels);
                     }
                 }
-                if (kind == 2) Path(street.Center, 6, new Color(.15f, .30f, .51f));
-                Path(street.Center, kind + 2, Color.Lerp(color, new Color(.93f, .40f, .28f), Mathf.Clamp01(load)));
             }
-            if (route != null)
-            {
-                var color = new Color(.26f, .98f, .76f);
-                int previous = incoming;
-                if (previous >= 0) Path(graph.Lanes[previous].Points, 3, color);
-                foreach (int id in route)
-                {
-                    if (previous >= 0 && graph.AllowsMovement(previous, id))
-                        Path(graph.Movement(previous, id).Points, 4, color);
-                    Path(graph.Lanes[id].Points, 4, color);
-                    previous = id;
-                }
-            }
-            texture.SetPixels32(pixels);
-            texture.Apply(true);
         }
 
-        private void Path(N3[] points, int radius, Color32 color)
+        private void Line(N3 from, N3 to, int radius, Color32 color, Color32[] target,
+            float bridgeClearance = float.PositiveInfinity)
         {
-            for (int i = 1; i < points.Length; i++)
+            var a = renderedView.Project(NavigationMapGeometry.Horizontal(from));
+            var delta = renderedView.Project(NavigationMapGeometry.Horizontal(to)) - a;
+            float enter = 0, exit = 1;
+            if (!Clip(a, delta, new Rect(-radius, -radius, Size + 2 * radius, Size + 2 * radius), ref enter, ref exit)) return;
+            int steps = Mathf.Max(1, Mathf.CeilToInt(delta.magnitude * (exit - enter)));
+            for (int i = 0; i <= steps; i++)
             {
-                var a = Pixel(points[i - 1]); var b = Pixel(points[i]);
-                int steps = Mathf.Max(1, Mathf.CeilToInt(Vector2.Distance(a, b)));
-                for (int j = 0; j <= steps; j++)
-                {
-                    var p = Vector2.Lerp(a, b, (float)j / steps);
-                    int x = Mathf.RoundToInt(p.x), y = Mathf.RoundToInt(p.y);
-                    for (int dy = -radius; dy <= radius; dy++)
-                    for (int dx = -radius; dx <= radius; dx++)
-                    {
-                        if (dx * dx + dy * dy > radius * radius) continue;
-                        int px = x + dx, py = y + dy;
-                        if ((uint)px < Size && (uint)py < Size) pixels[py * Size + px] = color;
-                    }
-                }
+                float t = Mathf.Lerp(enter, exit, (float)i / steps);
+                float elevation = Mathf.Lerp(from.Y, to.Y, t);
+                Dot(a + delta * t, radius, color, target,
+                    target == pixels ? elevation : float.PositiveInfinity, elevation - bridgeClearance);
             }
         }
 
-        private Vector2 Pixel(N3 p) => new(
-            (p.X + city.WorldHalfSize) / (city.WorldHalfSize * 2) * (Size - 1),
-            (p.Z + city.WorldHalfSize) / (city.WorldHalfSize * 2) * (Size - 1));
+        private static bool Clip(Vector2 a, Vector2 delta, Rect bounds, ref float enter, ref float exit) =>
+            ClipAxis(a.x, delta.x, bounds.xMin, bounds.xMax, ref enter, ref exit) &&
+            ClipAxis(a.y, delta.y, bounds.yMin, bounds.yMax, ref enter, ref exit);
 
-        private Vector2 ScreenPoint(Vector3 p, Rect bounds) => new(
-            Mathf.Clamp(((p.x / city.WorldHalfSize) + 1) * .5f * bounds.width, 10, bounds.width - 10),
-            Mathf.Clamp((1 - (p.z / city.WorldHalfSize + 1) * .5f) * bounds.height, 10, bounds.height - 10));
+        private static bool ClipAxis(float origin, float delta, float min, float max, ref float enter, ref float exit)
+        {
+            if (Mathf.Abs(delta) < .0001f) return origin >= min && origin <= max;
+            float a = (min - origin) / delta, b = (max - origin) / delta;
+            enter = Mathf.Max(enter, Mathf.Min(a, b));
+            exit = Mathf.Min(exit, Mathf.Max(a, b));
+            return enter <= exit;
+        }
+
+        private void Dot(Vector2 p, int radius, Color32 color, Color32[] target,
+            float height = float.PositiveInfinity, float bridgeHeight = float.NegativeInfinity)
+        {
+            int x = Mathf.RoundToInt(p.x), y = Mathf.RoundToInt(p.y);
+            for (int row = Mathf.Max(0, y - radius); row <= Mathf.Min(Size - 1, y + radius); row++)
+            for (int col = Mathf.Max(0, x - radius); col <= Mathf.Min(Size - 1, x + radius); col++)
+            {
+                int dx = col - x, dy = row - y;
+                if (dx * dx + dy * dy > radius * radius + radius / 2) continue;
+                int index = row * Size + col;
+                if (height < bridgeHeights[index]) continue;
+                target[index] = color;
+                if (bridgeHeight > bridgeHeights[index]) bridgeHeights[index] = bridgeHeight;
+            }
+        }
     }
 }

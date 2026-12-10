@@ -27,8 +27,15 @@ namespace Commute.Presentation
         private CityGeometry world;
         private Camera view;
         private Navigation gps;
+        private RouteOffers routeOffers;
         private NavigationMap navigationMap;
+        private NavigationHud navigationHud;
+        private Vector2 tuningScroll, trafficDebugScroll;
         [SerializeField] private float recoveryPenalty = 15;
+        [SerializeField, Min(0)] private float offerMinimumSavings = 15;
+        [SerializeField, Min(0)] private float offerCooldown = 30;
+        [SerializeField, Min(0)] private float offerExpiry = 12;
+        [SerializeField, Min(0)] private float offerLeadTime = 5;
         private string recentRecovery;
         private float recoveryNotice;
         private static readonly string[] RouteLabels = { "Arterial", "Freeway", "Backroads" };
@@ -72,9 +79,11 @@ namespace Commute.Presentation
                 ? Mathf.Clamp(density, .25f, 1.5f) : 1;
         }
 
-        private static string Argument(string key, string fallback = null)
+        private static string Argument(string key, string fallback = null) =>
+            Argument(Environment.GetCommandLineArgs(), key, fallback);
+
+        private static string Argument(string[] args, string key, string fallback = null)
         {
-            var args = Environment.GetCommandLineArgs();
             int index = Array.IndexOf(args, key);
             return index >= 0 && index < args.Length - 1 ? args[index + 1] : fallback;
         }
@@ -92,8 +101,23 @@ namespace Commute.Presentation
             provingGround = Environment.GetCommandLineArgs().Contains("-commute-smoke");
         }
 
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void ApplyStartupWindow()
+        {
+            if (Application.isBatchMode || Environment.GetCommandLineArgs().Any(arg =>
+                arg.ToLowerInvariant() is "-screen-width" or "-screen-height" or "-screen-fullscreen"
+                    or "-window-mode" or "-popupwindow" or "-parenthwnd")) return;
+
+            // Unity remembers the last window size, including sizes supplied by the capture runner.
+            // Keep this in sync with the Windows player defaults in ProjectSettings.
+            Screen.SetResolution(2564, 990, FullScreenMode.Windowed);
+        }
+#endif
+
         private IEnumerator Start()
         {
+            navigationHud = new NavigationHud();
             var args = Environment.GetCommandLineArgs();
             bool reproduction = args.Contains("-commute-repro-at");
             seed = reproduction && int.TryParse(Argument("-commute-traffic-seed"), out int trafficSeed)
@@ -210,6 +234,7 @@ namespace Commute.Presentation
                 auditStart = RealSeconds();
             }
             FinishCommuteSetup(validateDrive || audit);
+            if (!validateDrive && !audit && !reproduction) RefreshNavigation();
             if (validateDrive || audit)
             {
                 routeChoice = Mathf.Clamp(selected, 0, RouteLabels.Length - 1);
@@ -245,7 +270,7 @@ namespace Commute.Presentation
                 Debug.Log($"DRIVE stepping type={(manualDrive ? "manual" : "unity")} requested={requestedRate}x " +
                     $"physics={PhysicsTick:F3}s traffic={Traffic.Dt:F3}s");
             }
-            if (reproduction && !validateDrive && !audit && !ReproduceStartup()) yield break;
+            if (reproduction && !validateDrive && !audit && !ReproduceStartup(args)) yield break;
             ready = true;
             Debug.Log($"COMMUTE startup ready in {generation.ElapsedMilliseconds} ms");
             if (Environment.GetCommandLineArgs().Contains("-commute-smoke"))
@@ -257,6 +282,7 @@ namespace Commute.Presentation
             traffic = new Traffic(graph, seed, testing ? 0 : demand) { CorridorDemand = corridorDemand };
             traffic.SpawnExclusion = auditTicks > 0 ? null : CityGeometry.Numeric(commuteStart);
             gps = new Navigation(graph);
+            routeOffers = new RouteOffers(gps, offerMinimumSavings, offerCooldown, offerExpiry, offerLeadTime);
             director = new Director(seed);
             run = new CommuteRun();
             inspectedNpc = -1;
@@ -324,6 +350,7 @@ namespace Commute.Presentation
             driveValidation?.Step(gps, value => mapLarge = value, Recover, dt);
             player.PhysicsStep();
             bridge.PhysicsStep();
+            if (paused && !step && tickTime < Traffic.Dt) RefreshNavigation(sampleTraffic: false);
             if (!paused) tickTime += dt * timeScale;
             while (step || tickTime >= Traffic.Dt)
             {
@@ -332,14 +359,19 @@ namespace Commute.Presentation
                 if (auditTicks > 0) AuditTraffic();
                 else if (debug) bridge.AuditTrajectories();
                 world.UpdateSignals(traffic);
-                gps.Match(CityGeometry.Numeric(player.Body.position), CityGeometry.Numeric(player.Body.rotation * Vector3.forward));
-                int lane = gps.MatchedLane;
-                gps.Update(traffic, lane, gps.Remaining, routeChoice);
-                var route = gps.Routes.Length == 0 ? Array.Empty<int>() : gps.Routes[routeChoice];
+                RefreshNavigation();
                 if (!testing)
                 {
-                    director.Step(traffic, bridge.PlayerLane, route, deadline - run.Elapsed);
-                    run.Step(Traffic.Dt, (player.Body.position - destination).sqrMagnitude < 21 * 21, player.Speed);
+                    director.Step(traffic, bridge.PlayerLane, deadline - run.Elapsed, arrived: run.Arrival >= 0);
+                    if (run.Arrival < 0)
+                    {
+                        run.Step(Traffic.Dt, (player.Body.position - destination).sqrMagnitude < 21 * 21, player.Speed);
+                        if (run.Arrival >= 0)
+                        {
+                            gps.MarkArrived();
+                            routeOffers.ClearInvalidOffer(Time.unscaledTimeAsDouble);
+                        }
+                    }
                 }
             }
         }
@@ -404,6 +436,7 @@ namespace Commute.Presentation
         private void Update()
         {
             if (!ready) return;
+            navigationMap.UpdateSpeed(player.Speed, Time.unscaledDeltaTime);
             if (driveValidation != null || auditTicks > 0)
             {
                 if (auditTicks > 0 && !Application.isBatchMode)
@@ -431,11 +464,20 @@ namespace Commute.Presentation
                 inspectedNpc = picked == inspectedNpc ? -1 : picked;
             }
             if (key?.mKey.wasPressedThisFrame == true) mapLarge = !mapLarge;
-            if (key?.digit1Key.wasPressedThisFrame == true) routeChoice = 0;
-            if (key?.digit2Key.wasPressedThisFrame == true) routeChoice = 1;
-            if (key?.digit3Key.wasPressedThisFrame == true) routeChoice = 2;
+            if (key?.digit1Key.wasPressedThisFrame == true) SelectRoute(0);
+            if (key?.digit2Key.wasPressedThisFrame == true) SelectRoute(1);
+            if (key?.digit3Key.wasPressedThisFrame == true) SelectRoute(2);
             if (key?.backspaceKey.wasPressedThisFrame == true) Recover();
             if (key?.rKey.wasPressedThisFrame == true && !debug && !player.Tuning) Restart(testing, demand);
+            if (!testing)
+            {
+                if (routeOffers.Pending is { } offer)
+                {
+                    if (key?.f8Key.wasPressedThisFrame == true) RespondToOffer(offer, false);
+                    else if (key?.f7Key.wasPressedThisFrame == true) RespondToOffer(offer, true);
+                }
+                routeOffers.Update(Time.unscaledTimeAsDouble, player.Speed);
+            }
             if (key?.escapeKey.wasPressedThisFrame == true)
             {
                 if (mapLarge) mapLarge = false;
@@ -464,8 +506,9 @@ namespace Commute.Presentation
             frame.ReadPixels(new Rect(0, 0, qaTarget.width, qaTarget.height), 0, 0);
             RenderTexture.active = previous;
             var pixels = frame.GetPixels32();
-            navigationMap.Composite(pixels, frame.width, frame.height, capture.expanded, gps, traffic,
-                routeChoice, player.Body.position, player.transform.forward, destination);
+            var layout = new NavigationHudLayout(frame.width, frame.height, navigationHud.Size, capture.expanded);
+            navigationMap.Composite(pixels, frame.width, frame.height, layout.MapPixels(), gps,
+                capture.expanded, player.Body.position, player.transform.forward, destination);
             frame.SetPixels32(pixels);
             File.WriteAllBytes(capture.path, frame.EncodeToPNG());
             Destroy(frame);
@@ -477,6 +520,7 @@ namespace Commute.Presentation
             if (manualDrive) Physics.simulationMode = SimulationMode.FixedUpdate;
             if (qaTarget != null) { qaTarget.Release(); Destroy(qaTarget); }
             navigationMap?.Dispose();
+            navigationHud?.Dispose();
             world?.Dispose();
         }
 
@@ -523,6 +567,7 @@ namespace Commute.Presentation
             if (success)
             {
                 run.ApplyPenalty(recoveryPenalty);
+                RefreshNavigationAfterPlacement();
                 PositionCamera(true);
             }
             recentRecovery = success ? $"Recovered ? +{recoveryPenalty:0} s" : "Recovery unavailable - no clear road";
@@ -566,11 +611,12 @@ namespace Commute.Presentation
             tickTime = 0;
             timeScale = 1;
             paused = step = mapLarge = debug = false;
-            routeChoice = 0;
             recoveryNotice = 0;
             tuningStatus = "";
             BeginCommute();
             FinishCommuteSetup();
+            navigationMap.InvalidateRoute();
+            RefreshNavigation();
             Debug.Log($"COMMUTE same-world restart {timer.ElapsedMilliseconds} ms at demand {demand}");
             if (Environment.GetCommandLineArgs().Contains("-commute-smoke"))
                 StartCoroutine(StandaloneSmoke());
@@ -583,44 +629,77 @@ namespace Commute.Presentation
                 GUI.Box(new Rect(Screen.width * .5f - 180, Screen.height * .5f - 24, 360, 48), loadingStage);
                 return;
             }
-            float scale = Mathf.Clamp(Screen.height / 900f, .68f, 1.35f);
-            GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1));
-            float width = Screen.width / scale, height = Screen.height / scale;
-            GUI.Box(new Rect(18, 16, 342, 127), "");
-            GUILayout.BeginArea(new Rect(29, 22, 320, 120));
+            var layout = new NavigationHudLayout(Screen.width, Screen.height, navigationHud.Size, mapLarge,
+                player.Tuning, debug || diagnostics);
+            var matrix = GUI.matrix;
+            GUI.matrix = Matrix4x4.Scale(new Vector3(layout.UiScale, layout.UiScale, 1));
+            if (!testing && routeOffers.Pending is { } offer)
+            {
+                var response = navigationHud.DrawOffer(layout.Offer, offer);
+                if (response.HasValue) RespondToOffer(offer, response.Value);
+            }
+            navigationHud.Draw(layout, gps, testing, RouteLabels, routeChoice, SelectRoute);
+            if (navigationMap.Draw(layout.Map, gps, mapLarge, player.Body.position, player.transform.forward, destination))
+                mapLarge = !mapLarge;
+            DrawStatus(layout.Status);
+            if (player.Tuning) Tuning(layout.Tuning);
+            if (debug) DebugPanel(new Rect(layout.Diagnostics.x, layout.Diagnostics.y,
+                layout.Diagnostics.width, Mathf.Min(layout.Diagnostics.height, 730)));
+            if (diagnostics) DrawDiagnostics(new Rect(layout.Diagnostics.x, layout.Diagnostics.y,
+                layout.Diagnostics.width, Mathf.Min(layout.Diagnostics.height, 328)));
+            GUI.matrix = matrix;
+        }
+
+        private void DrawStatus(Rect bounds)
+        {
+            GUI.Box(bounds, "");
+            GUILayout.BeginArea(new Rect(bounds.x + 10, bounds.y + 6, bounds.width - 20, bounds.height - 12));
             GUILayout.Label(testing ? "HANDLING PROVING GROUND" : "BE THERE IN FIVE");
             GUILayout.Label(Mathf.RoundToInt(player.Speed * 3.6f) + " km/h   " + Clock(run.Elapsed) +
                 " elapsed   " + (run.Elapsed < deadline ? Clock(deadline - run.Elapsed) + " left" : "LATE"));
-            GUILayout.Label(RouteLabels[routeChoice] + " ? " + Clock(gps.Eta) + " to work");
-            GUILayout.Label(Time.unscaledTime < recoveryNotice ? recentRecovery : gps.Guidance(routeChoice));
             GUILayout.Label(diagnosticsHeld ? "F5 resume simulation" : "M map   C camera   Backspace recover   F4 debug");
-            GUILayout.EndArea();
-
-            float size = mapLarge ? Mathf.Min(600, height - 125) : 242;
-            var map = new Rect(width - size - 20, 18, size, size);
-            navigationMap.Draw(map, gps, traffic, routeChoice, debug, player.Body.position, player.transform.forward, destination);
-            GUILayout.BeginArea(new Rect(map.x, map.yMax + 4, size, 98));
-            GUILayout.BeginHorizontal();
-            for (int i = 0; i < RouteLabels.Length; i++)
-                if (GUILayout.Toggle(routeChoice == i, (i + 1) + " " + RouteLabels[i], GUI.skin.button))
-                    routeChoice = i;
-            GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
             if (GUILayout.Button(testing ? "Commute" : "Test track")) Restart(!testing, demand);
             if (GUILayout.Button("Restart")) Restart(testing, demand);
             GUILayout.EndHorizontal();
-            GUILayout.EndArea();
-
+            if (Time.unscaledTime < recoveryNotice) GUILayout.Label(recentRecovery);
             if (!testing && run.Arrival >= 0)
+                GUILayout.Label("Arrived at work   " + Clock(run.Arrival) + "   " +
+                    (run.Arrival <= deadline ? "On time" : Clock(run.Arrival - deadline) + " late") + "   R restart");
+            GUILayout.EndArea();
+        }
+
+        private void SelectRoute(int choice)
+        {
+            if (routeChoice == choice) return;
+            routeChoice = choice;
+            RefreshNavigation(sampleTraffic: false);
+        }
+
+        private void RefreshNavigation(bool sampleTraffic = true)
+        {
+            if (!testing)
+                gps.Match(CityGeometry.Numeric(player.Body.position), CityGeometry.Numeric(player.Body.rotation * Vector3.forward));
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, routeChoice, sampleTraffic);
+            routeOffers.ClearInvalidOffer(Time.unscaledTimeAsDouble);
+        }
+
+        private void RespondToOffer(RouteOffer offer, bool accept)
+        {
+            double now = Time.unscaledTimeAsDouble;
+            if (accept)
             {
-                GUI.Box(new Rect(width * .5f - 150, height - 100, 300, 65),
-                    "ARRIVED AT WORK\n" + Clock(run.Arrival) + "   " +
-                    (run.Arrival <= deadline ? "On time" : Clock(run.Arrival - deadline) + " late") +
-                    "\nKeep driving or press R to start again");
+                RefreshNavigation();
+                routeOffers.TryAccept(offer, now, player.Speed);
             }
-            if (player.Tuning) Tuning(new Rect(18, 152, 305, 660));
-            if (debug) DebugPanel(new Rect(370, 16, 380, 730));
-            if (diagnostics) DrawDiagnostics(new Rect(370, 16, 420, 328));
+            else routeOffers.Decline(offer, now);
+        }
+
+        private void RefreshNavigationAfterPlacement()
+        {
+            gps.InvalidateMatch();
+            navigationMap.InvalidateRoute();
+            RefreshNavigation(sampleTraffic: gps.ReportedTraffic == null);
         }
 
         private static string Clock(float seconds) =>
@@ -630,6 +709,7 @@ namespace Commute.Presentation
         {
             GUI.Box(bounds, "");
             GUILayout.BeginArea(new Rect(bounds.x + 11, bounds.y + 7, bounds.width - 22, bounds.height - 14));
+            tuningScroll = GUILayout.BeginScrollView(tuningScroll);
             GUILayout.Label("Handling settings");
             var s = player.Settings;
             s.Steering = Slider("Low-speed steering", s.Steering, 12, 52);
@@ -651,6 +731,7 @@ namespace Commute.Presentation
             if (GUILayout.Button("Export tuning JSON")) tuningStatus = player.SaveTuning();
             if (GUILayout.Button("Reset defaults")) { player.Settings = new Handling(); player.ApplySuspension(); }
             GUILayout.Label(tuningStatus);
+            GUILayout.EndScrollView();
             GUILayout.EndArea();
         }
 
@@ -664,6 +745,7 @@ namespace Commute.Presentation
         {
             GUI.Box(bounds, "");
             GUILayout.BeginArea(new Rect(bounds.x + 10, bounds.y + 6, bounds.width - 20, bounds.height - 12));
+            trafficDebugScroll = GUILayout.BeginScrollView(trafficDebugScroll);
             GUILayout.Label(worldSummary);
             GUILayout.Label(connectivitySummary);
             GUILayout.Space(6);
@@ -679,13 +761,16 @@ namespace Commute.Presentation
             paused = GUILayout.Toggle(paused, "Pause traffic");
             if (GUILayout.Button("Step traffic tick")) { paused = true; step = true; }
             timeScale = Slider("Tick speed", timeScale, .25f, 3);
-            gps.Bias = Slider("GPS reporting error", gps.Bias, 0, .55f);
-            gps.DelayReports = Mathf.RoundToInt(Slider("GPS lag (two-second samples)", gps.DelayReports, 0, 12));
+            GUILayout.Label(gps.HasEta
+                ? $"ETA to work   Actual model {gps.ActualEta:F1}s   Reported {gps.Eta:F1}s"
+                : "ETA to work unavailable");
+            if (gps.ReportedTraffic is { } report)
+                GUILayout.Label($"{gps.ReportingProviderName}   Sample age {(traffic.Tick - report.SourceTick) * Traffic.Dt:F2}s");
+            GUILayout.Label($"Offer provenance   {routeOffers.Provenance}");
             director.Enabled = GUILayout.Toggle(director.Enabled, "Inconvenience director");
             director.Probability = Slider("Intervention probability", director.Probability, 0, 1);
             if (GUILayout.Button("Trigger eligible event"))
-                director.Step(traffic, bridge.PlayerLane,
-                    gps.Routes.Length == 0 ? Array.Empty<int>() : gps.Routes[routeChoice], 300, true);
+                director.Step(traffic, bridge.PlayerLane, 300, force: true, arrived: run.Arrival >= 0);
             foreach (var item in director.Events.Skip(Math.Max(0, director.Events.Count - 3)))
                 GUILayout.Label(item);
             GUILayout.BeginHorizontal();
@@ -711,6 +796,7 @@ namespace Commute.Presentation
             GUILayout.Label($"Completed trips {traffic.CompletedJourneys}  Junctions {traffic.CompletedMovements}");
             GUILayout.Label($"No pavement {bridge.Unsupported}  Elevation {bridge.ElevatedErrors}  Proxy {bridge.ProxyErrors}");
             GUILayout.Label($"Airborne incidents {bridge.AirborneIncidents}  Off-road incidents {bridge.OffRoadIncidents}");
+            GUILayout.EndScrollView();
             GUILayout.EndArea();
         }
     }

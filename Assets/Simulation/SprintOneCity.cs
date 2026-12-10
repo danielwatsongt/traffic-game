@@ -107,7 +107,7 @@ namespace Commute.Simulation
             {
                 bool auxiliary = i == 1 || i == mainline.Length - 1;
                 city.Road(mainline[i - 1], mainline[i], 65 * Mph, auxiliary ? 3 : 2,
-                    bend: curvature[i - 1], freeway: true, roadClass: RoadClass.Freeway);
+                    bend: curvature[i - 1], freeway: true, roadClass: RoadClass.Freeway, name: "I-5");
             }
 
             // Put the terminal ramps on opposite sides of each mainline approach.
@@ -115,13 +115,13 @@ namespace Commute.Simulation
             int westSlip = AddSlipJunction(nodes[0, commuteRow - 1], nodes[0, commuteRow]);
             int eastSlip = AddSlipJunction(nodes[blocks, commuteRow - 1], nodes[blocks, commuteRow]);
             city.Road(nodes[0, commuteRow], west, 35 * Mph, bend: -55,
-                oneWay: true, roadClass: RoadClass.Ramp);
+                oneWay: true, roadClass: RoadClass.Ramp, name: "I-5 west entrance");
             city.Road(west, westSlip, 35 * Mph, bend: 55,
-                oneWay: true, roadClass: RoadClass.Ramp);
+                oneWay: true, roadClass: RoadClass.Ramp, name: "I-5 west exit");
             city.Road(nodes[blocks, commuteRow - 1], east, 35 * Mph, bend: 55,
-                oneWay: true, roadClass: RoadClass.Ramp);
+                oneWay: true, roadClass: RoadClass.Ramp, name: "I-5 east entrance");
             city.Road(east, eastSlip, 35 * Mph, bend: -15,
-                oneWay: true, roadClass: RoadClass.Ramp);
+                oneWay: true, roadClass: RoadClass.Ramp, name: "I-5 east exit");
 
             city.Home = nodes[0, commuteRow - 1];
             city.Work = nodes[blocks, commuteRow - 1];

@@ -1,5 +1,6 @@
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Commute.Simulation;
 using NUnit.Framework;
@@ -186,24 +187,834 @@ namespace Commute.Tests
             Assert.That(graph.LaneChanges[outside.Id], Has.No.Member(outside.Id + 1));
         }
 
-        [Test]
-        public void GpsOffersThreeDifferentRoutesFromThePlayerSpawn()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void GpsOffersThreeDifferentRoutesFromThePlayerSpawn(bool regional)
         {
-            var graph = City.FirstCommute().Bake();
+            var graph = (regional ? City.FreewayRevolution() : City.FirstCommute()).Bake();
             var firstPath = graph.Route(graph.Home, graph.Work, lane => lane.Length / lane.Speed);
             var lane = graph.Lanes[firstPath[0]];
             var gps = new Navigation(graph);
             var position = lane.At(13, out var heading);
-            gps.Match(position + System.Numerics.Vector3.UnitY * .5f, heading);
+            gps.Match(position + System.Numerics.Vector3.UnitY * .92f, heading);
             var traffic = new Traffic(graph, 197, 0);
             gps.Update(traffic, gps.MatchedLane, gps.Remaining, 1);
             Assert.That(gps.MatchedLane, Is.EqualTo(lane.Id));
-            Assert.That(gps.Routes.Length, Is.EqualTo(3));
-            Assert.That(gps.Routes[1].Select(id => graph.Lanes[id])
-                .Where(road => road.Freeway).Sum(road => road.Length), Is.GreaterThan(1000));
-            Assert.That(gps.Routes[0].SequenceEqual(gps.Routes[1]), Is.False);
-            Assert.That(gps.Routes[0].SequenceEqual(gps.Routes[2]), Is.False);
+            var paths = gps.Plans.Select(plan => plan.Legs.Select(leg => graph.Lanes[leg.EntryLane]).ToArray()).ToArray();
+            Assert.That(paths[1].Where(road => road.Freeway).Sum(road => road.Length), Is.GreaterThan(1000));
+            for (int i = 0; i < paths.Length; i++)
+            for (int j = 0; j < i; j++)
+                CollectionAssert.AreNotEqual(paths[i].Select(road => road.Road), paths[j].Select(road => road.Road));
+            if (regional)
+                Assert.That(paths[0].Where(road => road.Class == RoadClass.Arterial).Sum(road => road.Length),
+                    Is.GreaterThan(paths[2].Where(road => road.Class == RoadClass.Arterial).Sum(road => road.Length)));
+            foreach (var plan in gps.Plans) CheckLegalRoute(graph, plan);
             Assert.That(gps.Guidance(1), Does.Contain(" in "));
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, (int)RoutePreference.Backroads, sampleTraffic: false);
+            Assert.That(gps.Preference, Is.EqualTo(RoutePreference.Backroads));
+            CollectionAssert.AreEqual(paths[2].Select(road => road.Id), gps.ActiveRoute.Legs.Select(leg => leg.EntryLane));
+            Assert.That(gps.Eta, Is.EqualTo(gps.EstimateRouteSeconds(gps.ReportedTraffic, gps.ActiveRoute)));
+        }
+
+        [Test]
+        public void FreewayRecoveryCannotJumpAcrossLanesAtADivergence()
+        {
+            var graph = City.FreewayRevolution().Bake();
+            var traffic = new Traffic(graph, 197, 0);
+            var gps = new Navigation(graph);
+            var lane = graph.Lanes[457];
+
+            void UpdateAt(float along)
+            {
+                var position = lane.At(along, out var bearing);
+                gps.Match(position + System.Numerics.Vector3.UnitY * .92f, bearing);
+                Assert.That(gps.MatchedLane, Is.EqualTo(lane.Id));
+                gps.Update(traffic, gps.MatchedLane, gps.Remaining, (int)RoutePreference.Freeway);
+            }
+
+            UpdateAt(13);
+            var earlier = gps.ActiveRoute;
+            CheckLegalRoute(graph, earlier);
+            Assert.That(earlier.Legs[0].DepartureLane, Is.EqualTo(458));
+            Assert.That(earlier.Legs[1].EntryLane, Is.EqualTo(460));
+            Assert.That(graph.AllowsMovement(lane.Id, 460), Is.False);
+            var change = earlier.Legs[0].LaneChanges[0];
+            var upcoming = gps.UpcomingManeuver.Value;
+            Assert.That(upcoming.Kind, Is.EqualTo(ManeuverKind.Exit));
+            Assert.That(graph.Lanes[upcoming.ToLane].Name, Is.EqualTo("D4 A northeast off-ramp"));
+            float laneTravel = change.StartAlong - earlier.StartAlong + change.EndAlong - change.StartAlong +
+                graph.Lanes[change.ToLane].Length - change.TargetAlong;
+            Assert.That(upcoming.DistanceMeters, Is.GreaterThan(laneTravel));
+
+            UpdateAt(lane.Length - 5);
+            var recovery = gps.ActiveRoute;
+            Assert.That(gps.DisplayedEta, Is.EqualTo(gps.Eta));
+            CheckLegalRoute(graph, recovery);
+            Assert.That(recovery.Legs[0].LaneChanges, Is.Empty);
+            Assert.That(recovery.Legs[1].EntryLane, Is.EqualTo(459));
+            Assert.That(gps.Preference, Is.EqualTo(RoutePreference.Freeway));
+            Assert.That(gps.TryActivateAlternative(earlier), Is.False);
+            Assert.That(gps.ActiveRoute, Is.SameAs(recovery));
+
+            var connector = graph.Movement(lane.Id, 459);
+            var position = connector.At(connector.Length / 2, out var heading);
+            gps.Match(position + System.Numerics.Vector3.UnitY * .92f, heading);
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, (int)RoutePreference.Freeway);
+            Assert.That(gps.ActiveRoute.FirstConnectorRemaining, Is.GreaterThan(0));
+            Assert.That(gps.ActiveRoute.Legs[1].EntryLane, Is.EqualTo(459));
+
+            var next = graph.Lanes[459];
+            position = next.At(12, out heading);
+            gps.Match(position + System.Numerics.Vector3.UnitY * .92f, heading);
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, (int)RoutePreference.Freeway);
+            Assert.That(gps.ActiveRoute.Legs[0].EntryLane, Is.EqualTo(459));
+            CollectionAssert.AreEqual(recovery.Legs.Skip(2), gps.ActiveRoute.Legs.Skip(1));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void FreewayLaneChangeKeepsTheExitOnlyWhileFollowingTheDiagonal(bool changeLanes)
+        {
+            var graph = City.FreewayRevolution().Bake();
+            var traffic = new Traffic(graph, 197, 0);
+            var gps = new Navigation(graph);
+            const int choice = (int)RoutePreference.Freeway;
+            var source = graph.Lanes[520];
+            var target = graph.Lanes[521];
+            gps.Update(traffic, source.Id, source.Length, choice);
+            var route = gps.ActiveRoute;
+            var change = route.Legs[0].LaneChanges.Single();
+            Assert.That((change.FromLane, change.ToLane), Is.EqualTo((520, 521)));
+            Assert.That(change.EndAlong - change.StartAlong, Is.EqualTo(45));
+            Assert.That(route.Legs[1].EntryLane, Is.EqualTo(376));
+            Assert.That(graph.AllowsMovement(source.Id, 376), Is.False);
+            int revision = gps.RouteRevision;
+            float eta = gps.Eta;
+            float meters = gps.RemainingTripMeters.Value;
+            float exitDistance = gps.UpcomingManeuver.Value.DistanceMeters;
+            float targetStart = target.Project(source.At(change.StartAlong, out _), out _);
+
+            void Drive(float advanced)
+            {
+                float fraction = advanced / (change.EndAlong - change.StartAlong);
+                var from = source.At(change.StartAlong + advanced, out var bearing);
+                var to = target.At(targetStart + (change.TargetAlong - targetStart) * fraction, out _);
+                var position = changeLanes ? System.Numerics.Vector3.Lerp(from, to, fraction) : from;
+                gps.Match(position + System.Numerics.Vector3.UnitY * .33f, bearing);
+                gps.Update(traffic, gps.MatchedLane, gps.Remaining, choice);
+            }
+
+            Drive(5);
+            Assert.That(gps.MatchedLane, Is.EqualTo(source.Id));
+            if (!changeLanes)
+            {
+                Assert.That(gps.RouteRevision, Is.EqualTo(revision + 1));
+                Assert.That(gps.ActiveRoute.Legs[1].EntryLane, Is.EqualTo(524));
+                Assert.That(gps.RevalidateRoute(route), Is.Null);
+                CheckLegalRoute(graph, gps.ActiveRoute);
+                return;
+            }
+
+            float diagonal = System.Numerics.Vector3.Distance(source.At(change.EndAlong, out _),
+                target.At(change.TargetAlong, out _));
+            float length = change.EndAlong - change.StartAlong;
+            float following = gps.FollowingManeuver.Value.DistanceMeters;
+            foreach (float advanced in new[] { 5f, 27f, 44f })
+            {
+                Drive(advanced);
+                Assert.That(gps.MatchedLane, Is.EqualTo(advanced == 5 ? source.Id : target.Id));
+                Assert.That(gps.RouteRevision, Is.EqualTo(revision));
+                Assert.That(gps.ActiveRoute.Legs, Is.SameAs(route.Legs));
+                Assert.That(gps.ActiveRoute.StartAlong, Is.EqualTo(advanced).Within(.05f));
+                Assert.That(gps.UpcomingManeuver.Value.Kind, Is.EqualTo(ManeuverKind.Exit));
+                Assert.That(gps.UpcomingManeuver.Value.ToLane, Is.EqualTo(376));
+                Assert.That(gps.UpcomingManeuver.Value.InProgress, Is.False);
+                Assert.That(gps.UpcomingManeuver.Value.DistanceMeters, Is.EqualTo(exitDistance -
+                    MathF.Sqrt(length * length + diagonal * diagonal) * advanced / length).Within(.06f));
+                Assert.That(gps.FollowingManeuver.Value.DistanceMeters, Is.LessThanOrEqualTo(following));
+                following = gps.FollowingManeuver.Value.DistanceMeters;
+                Assert.That(gps.RemainingTripMeters, Is.EqualTo(meters -
+                    MathF.Sqrt(length * length + diagonal * diagonal) * advanced / length).Within(.06f));
+                Assert.That(gps.Eta, Is.EqualTo(eta - advanced / source.Speed).Within(.01f));
+                var candidate = gps.FindFastestRoute();
+                Assert.That(candidate.Legs[0].LaneChanges[0], Is.EqualTo(change));
+                Assert.That(gps.RevalidateRoute(candidate), Is.SameAs(candidate));
+                CheckLegalRoute(graph, candidate);
+            }
+            Drive(45);
+            Assert.That(gps.RouteRevision, Is.EqualTo(revision));
+            Assert.That(gps.ActiveRoute.Legs[0].LaneChanges, Is.Empty);
+            Assert.That(gps.ActiveRoute.Legs[1].EntryLane, Is.EqualTo(376));
+            CheckLegalRoute(graph, gps.ActiveRoute);
+        }
+
+        [Test]
+        public void GuidanceTracksForkRampMergeAndExitAlongTheLegalRoute()
+        {
+            var nodes = new[] { new System.Numerics.Vector3(0, 0, 0), new(100, 0, 0), new(200, 0, 30),
+                new(200, 0, -30), new(300, 0, 65), new(400, 0, 95), new(500, 0, 70), new(500, 0, 0) };
+            Lane MakeLane(int id, int from, int to, RoadClass cls, string name = null)
+            {
+                var direction = System.Numerics.Vector3.Normalize(nodes[to] - nodes[from]);
+                return new Lane(id, from, to, id, -1, 0,
+                    new[] { nodes[from] + 5 * direction, nodes[to] - 5 * direction },
+                    4, 10, cls == RoadClass.Freeway, cls, name: name);
+            }
+            var graph = new RoadNetwork(nodes, new[]
+            {
+                MakeLane(0, 0, 1, RoadClass.Collector), MakeLane(1, 1, 2, RoadClass.Collector),
+                MakeLane(2, 1, 3, RoadClass.Local), MakeLane(3, 2, 4, RoadClass.Ramp, "Park entrance"),
+                MakeLane(4, 4, 5, RoadClass.Freeway, "Park Freeway"), MakeLane(5, 5, 6, RoadClass.Ramp, "Market exit"),
+                MakeLane(6, 6, 7, RoadClass.Local)
+            }, new[] { Control.Priority, Control.Merge, Control.Priority, Control.Priority,
+                Control.Merge, Control.Merge, Control.Signal, Control.Priority }, 0, 7);
+            var gps = new Navigation(graph);
+            var traffic = new Traffic(graph, 197, 0);
+
+            void Check(ManeuverKind kind, int from, int to, string name)
+            {
+                var maneuver = gps.UpcomingManeuver.Value;
+                Assert.That(maneuver.Kind, Is.EqualTo(kind));
+                Assert.That((maneuver.FromLane, maneuver.ToLane), Is.EqualTo((from, to)));
+                Assert.That(maneuver.RoadName, Is.EqualTo(name));
+                if (to >= 0) Assert.That(graph.AllowsMovement(from, to), Is.True);
+            }
+
+            gps.Update(traffic, 0, 30, 1);
+            Check(ManeuverKind.Fork, 0, 1, "collector road");
+            Assert.That(gps.UpcomingManeuver.Value.Arrow, Is.EqualTo(ManeuverArrow.SlightLeft));
+            float forkLength = graph.Movement(0, 1).Length;
+            Assert.That(gps.FollowingManeuver.Value.Kind, Is.EqualTo(ManeuverKind.EnterRamp));
+            Assert.That(gps.FollowingManeuver.Value.DistanceMeters,
+                Is.EqualTo(30 + forkLength + graph.Lanes[1].Length).Within(.001f));
+            float total = 30 + graph.Lanes.Skip(1).Where(lane => lane.Id != 2).Sum(lane => lane.Length);
+            for (int i = 1; i < gps.ActiveRoute.Legs.Count; i++)
+                total += graph.Movement(gps.ActiveRoute.Legs[i - 1].DepartureLane, gps.ActiveRoute.Legs[i].EntryLane).Length;
+            Assert.That(gps.RemainingTripMeters, Is.EqualTo(total).Within(.001f));
+
+            gps.Update(traffic, 0, 10, 1);
+            Assert.That(gps.UpcomingManeuver.Value.DistanceMeters, Is.EqualTo(10).Within(.001f));
+            Assert.That(gps.RemainingTripMeters, Is.EqualTo(total - 20).Within(.001f));
+            var fork = graph.Movement(0, 1);
+            var point = fork.At(forkLength * .6f, out var heading);
+            gps.InvalidateMatch();
+            gps.Match(point + System.Numerics.Vector3.UnitY * .92f, heading);
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, 1, sampleTraffic: false);
+            Check(ManeuverKind.Fork, 0, 1, "collector road");
+            Assert.That(gps.UpcomingManeuver.Value.InProgress, Is.True);
+            Assert.That(gps.RemainingTripMeters, Is.EqualTo(total - 30 - forkLength * .6f).Within(.01f));
+
+            gps.Update(traffic, 1, 50, 1);
+            Check(ManeuverKind.EnterRamp, 1, 3, "Park entrance");
+            gps.Update(traffic, 3, 50, 1);
+            Check(ManeuverKind.Merge, 3, 4, "Park Freeway");
+            gps.Update(traffic, 4, 50, 1);
+            Check(ManeuverKind.Exit, 4, 5, "Market exit");
+            gps.Update(traffic, 5, 50, 1);
+            Check(ManeuverKind.Turn, 5, 6, "local road");
+            Assert.That(gps.UpcomingManeuver.Value.Arrow, Is.EqualTo(ManeuverArrow.Right));
+            gps.Update(traffic, 6, 1, 1);
+            Check(ManeuverKind.Arrival, 6, -1, "Work");
+            Assert.That(gps.FollowingManeuver, Is.Null);
+            Assert.That(gps.Status, Is.EqualTo(NavigationStatus.EnRoute));
+            gps.MarkArrived();
+            gps.InvalidateMatch();
+            gps.Update(traffic, 0, 10, 0);
+            Assert.That(gps.Status, Is.EqualTo(NavigationStatus.Arrived));
+            Assert.That(gps.RemainingTripMeters, Is.Zero);
+            Assert.That(gps.ActiveRoute, Is.Null);
+            Assert.That(gps.FindFastestRoute(), Is.Null);
+            Assert.That(gps.UpcomingManeuver, Is.Null);
+            Assert.That(gps.HasEta, Is.False);
+        }
+
+        [Test]
+        public void MissedTurnAndRoadReacquisitionRefreshWithoutAdvancingTraffic()
+        {
+            var graph = NavigationFixture();
+            var gps = new Navigation(graph);
+            var traffic = new Traffic(graph, 197, 0);
+            int choice = (int)RoutePreference.Backroads;
+            gps.Update(traffic, 0, 5, choice);
+            Assert.That(gps.ActiveRoute.Legs[1].EntryLane, Is.EqualTo(1));
+            var connector = graph.Movement(0, 2);
+            var point = connector.At(connector.Length * .7f, out var bearing);
+            gps.Match(point, bearing);
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, choice);
+            Assert.That(gps.ActiveRoute.Legs[1].EntryLane, Is.EqualTo(2));
+            Assert.That(gps.UpcomingManeuver.Value.ToLane, Is.EqualTo(2));
+            Assert.That(gps.UpcomingManeuver.Value.InProgress, Is.True);
+            CheckLegalRoute(graph, gps.ActiveRoute);
+
+            gps.Match(point + System.Numerics.Vector3.UnitY * 10, bearing);
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, choice);
+            Assert.That(gps.Status, Is.EqualTo(NavigationStatus.NoRoadMatch));
+            Assert.That(gps.ActiveRoute, Is.Null);
+            Assert.That(gps.UpcomingManeuver, Is.Null);
+            Assert.That(gps.FollowingManeuver, Is.Null);
+            Assert.That(gps.RemainingTripMeters, Is.Null);
+            point = graph.Lanes[2].At(15, out bearing);
+            gps.Match(point, bearing);
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, choice);
+            Assert.That(gps.Preference, Is.EqualTo(RoutePreference.Backroads));
+            Assert.That(gps.ActiveRoute.Legs[0].EntryLane, Is.EqualTo(2));
+            CheckLegalRoute(graph, gps.ActiveRoute);
+            Assert.That(traffic.Tick, Is.Zero);
+        }
+
+        [Test]
+        public void UnreachableMatchesShareTheRetryWindowAcrossFlicker()
+        {
+            var fixture = NavigationFixture();
+            var start = new System.Numerics.Vector3(400, 0, 0);
+            var end = new System.Numerics.Vector3(500, 0, 0);
+            var nodes = fixture.Nodes.Concat(new[] { start, end }).ToArray();
+            var lanes = fixture.Lanes.Concat(new[]
+            {
+                new Lane(4, 4, 5, 4, -1, 0, new[] { start, end }, 4, 10, false),
+                new Lane(5, 5, 4, 4, -1, 0, new[] { end, start }, 4, 10, false)
+            }).ToArray();
+            var graph = new RoadNetwork(nodes, lanes, fixture.Controls.Concat(new[] { Control.Priority, Control.Priority })
+                .ToArray(), fixture.Home, fixture.Work);
+            var traffic = new Traffic(graph, 197, 0);
+            var gps = new Navigation(graph);
+
+            gps.Update(traffic, 0, 80, 0);
+            gps.Update(traffic, -1, 0, 0);
+            int firstRecovery = gps.RouteRevision;
+            gps.Update(traffic, 4, 80, 0);
+            Assert.That(gps.RouteRevision, Is.EqualTo(firstRecovery + 1));
+            gps.Update(traffic, 5, 80, 0);
+            int afterBothFailures = gps.RouteRevision;
+            Assert.That(afterBothFailures, Is.EqualTo(firstRecovery + 2));
+
+            for (int attempt = 0; attempt < 10; attempt++)
+            {
+                gps.Update(traffic, -1, 0, 0);
+                Assert.That(gps.Status, Is.EqualTo(NavigationStatus.NoRoadMatch));
+                gps.Update(traffic, 4 + attempt % 2, 80, 0);
+                Assert.That(gps.Status, Is.EqualTo(NavigationStatus.FindingRoute));
+                Assert.That(gps.RouteRevision, Is.EqualTo(afterBothFailures));
+                Assert.That(gps.Plans, Is.All.Null);
+            }
+
+            for (int tick = 0; tick < 9; tick++) traffic.Step(Array.Empty<Obstacle>());
+            gps.Update(traffic, 4, 80, 0);
+            Assert.That(gps.RouteRevision, Is.EqualTo(afterBothFailures));
+            traffic.Step(Array.Empty<Obstacle>());
+            gps.Update(traffic, 4, 80, 0);
+            Assert.That(gps.RouteRevision, Is.EqualTo(afterBothFailures + 1));
+            gps.Update(traffic, 4, 80, 1);
+            Assert.That(gps.RouteRevision, Is.EqualTo(afterBothFailures + 2));
+            gps.InvalidateMatch();
+            int placement = gps.RouteRevision;
+            gps.Update(traffic, 4, 80, 1);
+            Assert.That(gps.RouteRevision, Is.EqualTo(placement + 1));
+            gps.Update(traffic, 0, 80, 1);
+            Assert.That(gps.Status, Is.EqualTo(NavigationStatus.EnRoute));
+            Assert.That(gps.Plans, Is.All.Not.Null);
+        }
+
+        [Test]
+        public void OpposingHeadingCannotSnapToAnAdjacentOncomingLane()
+        {
+            var fixture = NavigationFixture();
+            var approach = fixture.Lanes[0];
+            var offset = new System.Numerics.Vector3(0, 0, 4);
+            var opposite = new Lane(4, approach.To, approach.From, approach.Road, -1, 0,
+                approach.Points.Reverse().Select(point => point + offset).ToArray(), approach.Width, approach.Speed, false);
+            var graph = new RoadNetwork(fixture.Nodes, fixture.Lanes.Append(opposite).ToArray(),
+                fixture.Controls, fixture.Home, fixture.Work);
+            var gps = new Navigation(graph);
+            var traffic = new Traffic(graph, 197, 0);
+            var position = graph.Lanes[0].At(30, out var heading);
+            gps.Match(position, heading);
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, (int)RoutePreference.Backroads);
+            Assert.That(gps.HasEta, Is.True);
+
+            gps.Match(position, -heading);
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, (int)RoutePreference.Backroads);
+            Assert.That(gps.MatchedLane, Is.EqualTo(-1));
+            Assert.That(gps.HasEta, Is.False);
+            Assert.That(gps.ActiveRoute, Is.Null);
+            Assert.That(gps.Preference, Is.EqualTo(RoutePreference.Backroads));
+        }
+
+        private static void CheckLegalRoute(RoadNetwork graph, PlayerRoute plan)
+        {
+            Assert.That(plan, Is.Not.Null);
+            Assert.That(graph.Lanes[plan.Legs[^1].DepartureLane].To, Is.EqualTo(graph.Work));
+            for (int i = 0; i < plan.Legs.Count; i++)
+            {
+                var leg = plan.Legs[i];
+                int lane = leg.EntryLane;
+                float along = i == 0 ? plan.StartAlong : 0;
+                foreach (var change in leg.LaneChanges)
+                {
+                    Assert.That(change.FromLane, Is.EqualTo(lane));
+                    Assert.That(graph.LaneChanges[lane], Does.Contain(change.ToLane));
+                    if (i == 0 && change.Equals(leg.LaneChanges[0]) && along > change.StartAlong)
+                        Assert.That(along, Is.LessThan(change.EndAlong));
+                    else
+                        Assert.That(change.StartAlong, Is.GreaterThanOrEqualTo(along));
+                    Assert.That(change.EndAlong, Is.InRange(change.StartAlong + 24, graph.Lanes[lane].Length - 12));
+                    Assert.That(change.TargetAlong, Is.LessThanOrEqualTo(graph.Lanes[change.ToLane].Length - 12));
+                    lane = change.ToLane;
+                    along = change.TargetAlong;
+                }
+                Assert.That(leg.DepartureLane, Is.EqualTo(lane));
+                if (i + 1 < plan.Legs.Count)
+                    Assert.That(graph.AllowsMovement(lane, plan.Legs[i + 1].EntryLane), Is.True);
+            }
+        }
+
+        [Test]
+        public void GpsReportsObservedTrafficAtABoundedCadence()
+        {
+            var graph = City.FirstCommute().Bake();
+            var traffic = new Traffic(graph, 197, 0);
+            var gps = new Navigation(graph);
+            int lane = graph.Route(graph.Home, graph.Work, road => road.Length / road.Speed)[0];
+            float remaining = graph.Lanes[lane].Length / 2;
+            for (int i = 0; i < 3; i++) traffic.Step(Array.Empty<Obstacle>());
+
+            gps.Update(traffic, lane, remaining, 1);
+            var initial = gps.ReportedTraffic;
+            var route = gps.Routes[1];
+            Assert.That(initial, Is.SameAs(gps.ActualTraffic));
+            Assert.That(initial.SourceTick, Is.EqualTo(3));
+            Assert.That(gps.HasEta, Is.True);
+            Assert.That(gps.ActualEta, Is.EqualTo(gps.Eta));
+            Assert.That(initial[graph.Lanes.First(road => graph.Controls[road.To] == Control.Signal).Id]
+                .SignalDelaySeconds, Is.GreaterThan(0));
+
+            var active = gps.ActiveRoute;
+            var inactive = gps.Plans[0];
+            Assert.That(inactive, Is.Not.Null);
+            for (int i = 0; i < 39; i++)
+            {
+                traffic.Step(Array.Empty<Obstacle>());
+                gps.Update(traffic, lane, remaining, 1);
+                Assert.That(gps.ReportedTraffic, Is.SameAs(initial));
+                Assert.That(gps.Plans[0], Is.SameAs(inactive));
+            }
+            traffic.Step(Array.Empty<Obstacle>());
+            gps.Update(traffic, lane, remaining, 1, sampleTraffic: false);
+            Assert.That(gps.ReportedTraffic, Is.SameAs(initial));
+            Assert.That(gps.Plans[0], Is.Not.SameAs(inactive), "Candidate refresh has its own tick gate");
+            gps.Update(traffic, lane, remaining, 1);
+            var refreshed = gps.ReportedTraffic;
+            Assert.That(refreshed.SourceTick, Is.EqualTo(43));
+            Assert.That(gps.Routes[1], Is.SameAs(route));
+            Assert.That(gps.ActiveRoute, Is.SameAs(active));
+            gps.Update(traffic, lane, remaining, 1);
+            Assert.That(gps.ReportedTraffic, Is.SameAs(refreshed));
+            traffic.Step(Array.Empty<Obstacle>());
+            gps.Update(traffic, lane, remaining, 1);
+            Assert.That(gps.ReportedTraffic, Is.SameAs(refreshed));
+            int next = route[0];
+            gps.Update(traffic, next, graph.Lanes[next].Length, 1);
+            CollectionAssert.AreEqual(route.Skip(1), gps.Routes[1]);
+            gps.Update(traffic, -1, 0, 1);
+            Assert.That(gps.HasEta, Is.False);
+        }
+
+        [Test]
+        public void FakeReportChangesEtaAndRankingWithoutChangingTheSelectedPath()
+        {
+            var graph = NavigationFixture();
+            var actual = new Traffic(graph, 671, 0);
+            var simulated = new Traffic(graph, 671, 0);
+            var honest = new Navigation(graph);
+            var provider = new DelayedPenaltyReport();
+            var gps = new Navigation(graph, provider);
+            foreach (var traffic in new[] { actual, simulated })
+            {
+                traffic.BlockedJunctions.Add(3);
+                traffic.Drivers.Add(new Driver { Id = 11, Lane = 2, Along = graph.Lanes[2].Length - 4,
+                    Desired = 1, Headway = 1.2f, Route = new[] { 3 }, Destination = graph.Work });
+            }
+            const float remaining = 45;
+            for (int i = 0; i <= 160; i++)
+            {
+                honest.Update(actual, 0, remaining, 0);
+                gps.Update(simulated, 0, remaining, 0);
+                Assert.That(gps.Routes[0], Is.EqualTo(new[] { 1 }));
+                if (i == 0) Assert.That(gps.FindFastestRoute().Legs[1].EntryLane, Is.EqualTo(1));
+                if (i == 160) break;
+                actual.Step(Array.Empty<Obstacle>());
+                simulated.Step(Array.Empty<Obstacle>());
+            }
+
+            Assert.That(provider.Calls, Is.EqualTo(5));
+            Assert.That(gps.ReportedTraffic.SourceTick, Is.EqualTo(120));
+            Assert.That(gps.ActualTraffic.SourceTick, Is.EqualTo(160));
+            Assert.That(gps.ActualEta, Is.EqualTo(honest.Eta));
+            Assert.That(gps.Eta - gps.ActualEta, Is.EqualTo(60).Within(.001f));
+            var fastest = gps.FindFastestRoute();
+            Assert.That(fastest.Legs[1].EntryLane, Is.EqualTo(2));
+            Assert.That(gps.EstimateRouteSeconds(gps.ActualTraffic, fastest), Is.GreaterThan(gps.ActualEta));
+            Assert.That(gps.EstimateRouteSeconds(gps.ReportedTraffic, fastest), Is.LessThan(gps.Eta));
+            Assert.That(gps.Plans[1].Legs[1].EntryLane, Is.EqualTo(2), "Inactive preferences use reported costs");
+            Assert.That(gps.TryActivateAlternative(fastest), Is.True);
+            Assert.That(gps.Preference, Is.EqualTo(RoutePreference.Arterial));
+            Assert.That(gps.Routes[0], Is.EqualTo(new[] { 2, 3 }));
+            gps.Update(simulated, 0, remaining, 0);
+            Assert.That(gps.Routes[0], Is.EqualTo(new[] { 2, 3 }));
+            gps.InvalidateMatch();
+            Assert.That(gps.ActiveRoute, Is.Null);
+            Assert.That(gps.UpcomingManeuver, Is.Null);
+            gps.Update(simulated, 0, remaining - 3, 0, sampleTraffic: false);
+            Assert.That(gps.Routes[0], Is.EqualTo(new[] { 2, 3 }));
+            Assert.That(simulated.Active, Is.EqualTo(1));
+            CollectionAssert.AreEqual(actual.Drivers.Select(car => (car.Id, car.Lane, car.Along, car.Speed, car.Next)),
+                simulated.Drivers.Select(car => (car.Id, car.Lane, car.Along, car.Speed, car.Next)));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ReportedRoutesDoNotChangeLegacyDirectorEvents(bool forceFirstEvent)
+        {
+            var graph = NavigationFixture(workControl: Control.Signal);
+            const int seed = 671;
+            const int playerLane = 0;
+            var honestTraffic = new Traffic(graph, seed, 0);
+            var fakeTraffic = new Traffic(graph, seed, 0);
+            var honest = new Navigation(graph);
+            var fake = new Navigation(graph, new OfferReport { Penalty = 60 });
+            var honestDirector = new Director(seed);
+            var fakeDirector = new Director(seed);
+            float initialDelay = honestTraffic.Observe()[1].SignalDelaySeconds;
+            int eventTick = forceFirstEvent ? 0 : 85;
+            // Work's signal latches the requested change at its next cycle boundary.
+            const int signalCycleTick = 960 - 2 * 137;
+
+            for (int tick = 0; tick <= signalCycleTick; tick++)
+            {
+                honest.Update(honestTraffic, playerLane, 80, 0);
+                fake.Update(fakeTraffic, playerLane, 80, 0);
+                bool force = forceFirstEvent && tick == 0;
+                honestDirector.Step(honestTraffic, playerLane, 300, force: force);
+                fakeDirector.Step(fakeTraffic, playerLane, 300, force: force);
+
+                Assert.That(fakeDirector.Events, Is.EqualTo(honestDirector.Events), $"Tick {tick}");
+                Assert.That((fakeTraffic.BoostNode, fakeTraffic.SlowDriver, fakeTraffic.FastDriver),
+                    Is.EqualTo((honestTraffic.BoostNode, honestTraffic.SlowDriver, honestTraffic.FastDriver)), $"Tick {tick}");
+                Assert.That(graph.Lanes.Select(fakeTraffic.SignalFor),
+                    Is.EqualTo(graph.Lanes.Select(honestTraffic.SignalFor)), $"Tick {tick}");
+                if (tick == eventTick)
+                {
+                    Assert.That(honest.Routes[0], Is.EqualTo(new[] { 1 }));
+                    Assert.That(fake.Routes[0], Is.EqualTo(new[] { 2, 3 }));
+                    Assert.That(honestDirector.Events.Single(), Does.EndWith("Demand shifted toward junction 1"));
+                    Assert.That(honestTraffic.BoostNode, Is.EqualTo(1));
+                }
+                if (tick == eventTick + 260)
+                    Assert.That(honestTraffic.BoostNode, Is.EqualTo(-1), "The demand shift expires on schedule");
+                if (tick == signalCycleTick) break;
+                honestTraffic.Step(Array.Empty<Obstacle>());
+                fakeTraffic.Step(Array.Empty<Obstacle>());
+            }
+
+            float actualDelay = honestTraffic.Observe()[1].SignalDelaySeconds;
+            Assert.That(actualDelay, Is.LessThan(initialDelay));
+            Assert.That(fakeTraffic.Observe()[1].SignalDelaySeconds, Is.EqualTo(actualDelay));
+        }
+
+        [Test]
+        public void DisplayedEtaRefreshesEveryFiveSecondsWhileRouteProgressStaysLive()
+        {
+            var graph = NavigationFixture();
+            var traffic = new Traffic(graph, 197, 0);
+            var gps = new Navigation(graph);
+            float half = graph.Lanes[0].Length / 2;
+            gps.Update(traffic, 0, half, 0);
+            float original = gps.DisplayedEta.Value;
+            int revision = gps.RouteRevision;
+            for (int i = 0; i < 99; i++) traffic.Step(Array.Empty<Obstacle>());
+
+            gps.Update(traffic, 0, half / 2, 0);
+            Assert.That(gps.RouteRevision, Is.EqualTo(revision));
+            Assert.That(gps.Eta, Is.LessThan(original));
+            Assert.That(gps.DisplayedEta, Is.EqualTo(original));
+            traffic.Step(Array.Empty<Obstacle>());
+            gps.Update(traffic, 0, half / 2, 0);
+            Assert.That(gps.DisplayedEta, Is.EqualTo(gps.Eta));
+
+            gps.MarkArrived();
+            Assert.That(gps.DisplayedEta, Is.Null);
+        }
+
+        [Test]
+        public void EtaChargesPartialRunningTimeAndOneApproachWait()
+        {
+            var graph = NavigationFixture();
+            var traffic = new Traffic(graph, 197, 0);
+            var gps = new Navigation(graph);
+            float half = graph.Lanes[0].Length / 2;
+            gps.Update(traffic, 0, half, 0);
+            float signal = gps.ActualTraffic[0].SignalDelaySeconds;
+            float connector = graph.Movement(0, 1).Length / graph.Lanes[0].Speed;
+            float running = (half + graph.Lanes[1].Length) / graph.Lanes[0].Speed;
+            Assert.That(signal, Is.GreaterThan(0));
+            Assert.That(gps.Eta, Is.EqualTo(running + signal + connector).Within(.001f));
+            gps.Update(traffic, 0, half / 2, 0);
+            Assert.That(gps.Eta, Is.EqualTo(running + signal + connector - half / 2 / graph.Lanes[0].Speed).Within(.001f));
+
+            // At the stop line the entire wait is still ahead, but on the connector it has been consumed.
+            gps.Update(traffic, 0, 0, 0);
+            Assert.That(gps.Eta, Is.EqualTo(graph.Lanes[1].Length / graph.Lanes[1].Speed + signal + connector).Within(.001f));
+            var before = graph.Lanes[0].At(graph.Lanes[0].Length - 1, out var bearing);
+            gps.Match(before, bearing);
+            var movement = graph.Movement(0, 1);
+            var onConnector = movement.At(movement.Length / 2, out bearing);
+            gps.Match(onConnector, bearing);
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, 0);
+            Assert.That(gps.ActiveRoute.FirstConnectorRemaining, Is.EqualTo(movement.Length / 2).Within(.01f));
+            Assert.That(gps.Eta, Is.EqualTo(graph.Lanes[1].Length / graph.Lanes[1].Speed + connector / 2).Within(.01f));
+        }
+
+        [Test]
+        public void RealStoppedTrafficAddsDelayWithoutCountingItsSpeedLossTwice()
+        {
+            var graph = NavigationFixture();
+            var traffic = new Traffic(graph, 197, 0);
+            var gps = new Navigation(graph);
+            var lane = graph.Lanes[0];
+            float remaining = lane.Length / 2;
+            gps.Update(traffic, 0, remaining, 0);
+            float emptyEta = gps.Eta;
+            gps.Update(traffic, 0, 0, 0);
+            float emptyStopLineEta = gps.Eta;
+            float emptySignal = gps.ActualTraffic[0].SignalDelaySeconds;
+            traffic.BlockedJunctions.Add(lane.To);
+            traffic.Drivers.Add(new Driver { Id = 1, Lane = 0, Along = lane.Length - 4,
+                Desired = 1, Headway = 1.2f, Route = new[] { 1 }, Destination = graph.Work });
+            for (int i = 0; i < 480; i++) traffic.Step(Array.Empty<Obstacle>());
+            gps.Update(traffic, 0, remaining, 0);
+            var observed = gps.ActualTraffic[0];
+            Assert.That(observed.QueuedVehicles, Is.EqualTo(1));
+            Assert.That(observed.AverageSpeed, Is.LessThan(lane.Speed));
+            Assert.That(gps.ActualEta, Is.EqualTo(gps.Eta));
+            float speedLoss = remaining / observed.AverageSpeed - remaining / lane.Speed;
+            float extraWait = 2 + observed.SignalDelaySeconds - emptySignal;
+            Assert.That(gps.Eta - emptyEta, Is.InRange(extraWait - .001f, extraWait + speedLoss - .001f));
+            gps.Update(traffic, 0, 0, 0);
+            Assert.That(gps.Eta - emptyStopLineEta, Is.EqualTo(extraWait).Within(.001f));
+        }
+
+        [Test]
+        public void RouteOfferAcceptsLegalDivergenceAndKeepsPreferenceAndItinerary()
+        {
+            var graph = NavigationFixture();
+            var traffic = new Traffic(graph, 671, 0);
+            var report = new OfferReport();
+            var gps = new Navigation(graph, report);
+            const int choice = (int)RoutePreference.Backroads;
+            const float remaining = 80;
+            gps.Update(traffic, 0, remaining, choice);
+            var initial = gps.ActiveRoute;
+            var offers = new RouteOffers(gps);
+            Assert.That(ShowRouteOffer(offers, gps, traffic, report, choice), Is.Not.Null);
+            var offer = offers.Pending;
+            Assert.That(gps.ActiveRoute, Is.SameAs(initial));
+            Assert.That(offer.CurrentEta, Is.EqualTo(gps.Eta));
+            Assert.That(offer.Savings, Is.GreaterThan(15));
+            Assert.That(offer.OfferedSourceTick, Is.EqualTo(gps.ReportedTraffic.SourceTick));
+            Assert.That(offer.Description, Does.StartWith("Via "));
+
+            report.Penalty = 55;
+            AdvanceOfferSample(traffic, gps, 0, remaining - 5, choice);
+            float latestCurrentEta = gps.Eta;
+            int revision = gps.RouteRevision;
+            Assert.That(offers.TryAccept(offer, 3, 10), Is.True);
+            Assert.That(gps.RouteRevision, Is.EqualTo(revision + 1));
+            Assert.That(gps.ActiveRoute.StartAlong, Is.EqualTo(graph.Lanes[0].Length - (remaining - 5)));
+            Assert.That(gps.Preference, Is.EqualTo(RoutePreference.Backroads));
+            CollectionAssert.AreEqual(new[] { 2, 3 }, gps.Routes[choice]);
+            Assert.That(gps.Eta, Is.EqualTo(offer.AlternativeEta));
+            Assert.That(offer.SourceTick, Is.GreaterThan(offer.OfferedSourceTick));
+            Assert.That(offer.CurrentEta, Is.EqualTo(latestCurrentEta));
+            Assert.That(gps.UpcomingManeuver?.ToLane, Is.EqualTo(2));
+            Assert.That(gps.RemainingTripMeters, Is.GreaterThan(remaining));
+            for (int i = 1; i < gps.ActiveRoute.Legs.Count; i++)
+                Assert.That(graph.AllowsMovement(gps.ActiveRoute.Legs[i - 1].DepartureLane,
+                    gps.ActiveRoute.Legs[i].EntryLane), Is.True);
+            Assert.That(offers.Pending, Is.Null);
+            Assert.That(offers.Provenance, Does.Contain("Accepted").And.Contain(report.Name));
+
+            report.PenaltyLane = 2;
+            AdvanceOfferSample(traffic, gps, 0, remaining - 10, choice);
+            var reverse = gps.FindFastestRoute();
+            Assert.That(gps.Eta - gps.EstimateRouteSeconds(gps.ReportedTraffic, reverse), Is.GreaterThan(15));
+            offers.Update(99, 10);
+            Assert.That(offers.Pending, Is.Null, "Do not offer an immediate return to the abandoned corridor");
+            Assert.That(gps.Routes[choice], Is.EqualTo(new[] { 2, 3 }));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RouteOfferDeclineOrExpiryPreservesRouteAndDeduplicatesAfterCooldown(bool expire)
+        {
+            var graph = NavigationFixture();
+            var traffic = new Traffic(graph, 671, 0);
+            var report = new OfferReport();
+            var gps = new Navigation(graph, report);
+            gps.Update(traffic, 0, 80, 0);
+            var initial = gps.ActiveRoute;
+            var offers = new RouteOffers(gps, cooldown: 3, expiry: 2);
+            var offer = ShowRouteOffer(offers, gps, traffic, report, 0);
+            Assert.That(offer, Is.Not.Null);
+            if (expire)
+            {
+                offers.Update(4, 10);
+                Assert.That(offers.TryAccept(offer, 4, 10), Is.False);
+            }
+            else offers.Decline(offer, 3);
+            Assert.That(offers.Pending, Is.Null);
+            Assert.That(gps.ActiveRoute, Is.SameAs(initial));
+            Assert.That(offers.Provenance, Does.Contain(expire ? "Expired" : "Declined"));
+
+            AdvanceOfferSample(traffic, gps, 0, 75, 0);
+            double available = expire ? 7 : 6;
+            offers.Update(available - .1, 10);
+            Assert.That(offers.Pending, Is.Null);
+            offers.Update(available, 10);
+            Assert.That(offers.Pending, Is.Null, "Progress on the shared approach must not change the offer identity");
+        }
+
+        [TestCase("report")]
+        [TestCase("lead")]
+        [TestCase("missed")]
+        [TestCase("placement")]
+        [TestCase("preference")]
+        public void RouteOfferRejectsStaleAcceptance(string change)
+        {
+            var graph = NavigationFixture();
+            var traffic = new Traffic(graph, 671, 0);
+            var report = new OfferReport();
+            var gps = new Navigation(graph, report);
+            gps.Update(traffic, 0, 80, 0);
+            var offers = new RouteOffers(gps);
+            var offer = ShowRouteOffer(offers, gps, traffic, report, 0);
+            Assert.That(offer, Is.Not.Null);
+            switch (change)
+            {
+                case "report":
+                    report.Penalty = 0;
+                    AdvanceOfferSample(traffic, gps, 0, 80, 0);
+                    break;
+                case "lead":
+                    gps.Update(traffic, 0, 30, 0);
+                    Assert.That(gps.FindFastestRoute().Legs[1].EntryLane, Is.EqualTo(2));
+                    break;
+                case "missed":
+                    gps.Update(traffic, 2, graph.Lanes[2].Length - 10, 0);
+                    Assert.That(gps.Status, Is.EqualTo(NavigationStatus.EnRoute));
+                    Assert.That(gps.ActiveRoute.Legs[0].EntryLane, Is.EqualTo(2));
+                    break;
+                case "placement":
+                    gps.InvalidateMatch();
+                    gps.Update(traffic, 0, 75, 0);
+                    break;
+                case "preference":
+                    gps.Update(traffic, 0, 80, (int)RoutePreference.Freeway);
+                    break;
+            }
+            var current = gps.ActiveRoute;
+            Assert.That(offers.TryAccept(offer, 3, 10), Is.False);
+            Assert.That(gps.ActiveRoute, Is.SameAs(current));
+            Assert.That(offers.Pending, Is.Null);
+            Assert.That(offers.Provenance, Does.Contain("Rejected").And.Contain($"{gps.ReportedTraffic.SourceTick} latest"));
+        }
+
+        [Test]
+        public void RouteOfferRequiresTimeToRespondBeforeTheLeadLimit()
+        {
+            var graph = NavigationFixture();
+            var traffic = new Traffic(graph, 671, 0);
+            var report = new OfferReport();
+            var gps = new Navigation(graph, report);
+            gps.Update(traffic, 0, 65, 0);
+            report.Penalty = 60;
+            AdvanceOfferSample(traffic, gps, 0, 65, 0);
+            var offers = new RouteOffers(gps);
+            offers.Update(2, 10);
+            Assert.That(offers.Pending, Is.Null, "A new offer needs a response window before the five-second lead limit");
+        }
+
+        [Test]
+        public void RouteOfferIsWithdrawnWhenTheDecisionWindowCloses()
+        {
+            var graph = NavigationFixture();
+            var traffic = new Traffic(graph, 671, 0);
+            var report = new OfferReport();
+            var gps = new Navigation(graph, report);
+            gps.Update(traffic, 0, 80, 0);
+            var offers = new RouteOffers(gps);
+            Assert.That(ShowRouteOffer(offers, gps, traffic, report, 0), Is.Not.Null);
+            var active = gps.ActiveRoute;
+            offers.Update(3, 20);
+            Assert.That(offers.Pending, Is.Null, "At this speed the divergence is less than five seconds away");
+            Assert.That(gps.ActiveRoute, Is.SameAs(active));
+        }
+
+        private static RouteOffer ShowRouteOffer(RouteOffers offers, Navigation gps, Traffic traffic,
+            OfferReport report, int choice)
+        {
+            offers.Update(0, 10);
+            Assert.That(offers.Pending, Is.Null, "The initial fastest corridor is already active");
+            report.Penalty = 60;
+            AdvanceOfferSample(traffic, gps, 0, 80, choice);
+            offers.Update(2, 10);
+            return offers.Pending;
+        }
+
+        private static void AdvanceOfferSample(Traffic traffic, Navigation gps, int lane, float remaining, int choice)
+        {
+            for (int i = 0; i < 40; i++) traffic.Step(Array.Empty<Obstacle>());
+            gps.Update(traffic, lane, remaining, choice);
+        }
+
+        private sealed class OfferReport : ITrafficReportingProvider
+        {
+            public float Penalty { get; set; }
+            public int PenaltyLane { get; set; } = 1;
+            public string Name => "Offer fixture";
+            public TrafficSample Report(TrafficSample sample) =>
+                sample.WithCosts((id, lane) => lane.CostSeconds + (id == PenaltyLane ? Penalty : 0));
+        }
+
+        private static RoadNetwork NavigationFixture(Control workControl = Control.Priority)
+        {
+            var nodes = new[]
+            {
+                new System.Numerics.Vector3(0, 0, 0), new System.Numerics.Vector3(100, 0, 0),
+                new System.Numerics.Vector3(200, 0, 0), new System.Numerics.Vector3(150, 0, 80)
+            };
+            Lane MakeLane(int id, int from, int to)
+            {
+                var direction = System.Numerics.Vector3.Normalize(nodes[to] - nodes[from]);
+                return new Lane(id, from, to, id, -1, 0, new[] { nodes[from] + direction * 5, nodes[to] - direction * 5 },
+                    4, 10, false, RoadClass.Arterial);
+            }
+            return new RoadNetwork(nodes, new[] { MakeLane(0, 0, 1), MakeLane(1, 1, 2), MakeLane(2, 1, 3), MakeLane(3, 3, 2) },
+                new[] { Control.Priority, Control.Signal, workControl, Control.Priority }, 0, 2);
+        }
+
+        private sealed class DelayedPenaltyReport : ITrafficReportingProvider
+        {
+            private TrafficSample previous;
+            public int Calls { get; private set; }
+            public string Name => "Test delay and penalty";
+
+            public TrafficSample Report(TrafficSample observation)
+            {
+                Calls++;
+                var source = previous;
+                previous = observation;
+                return source?.WithCosts((id, lane) => lane.CostSeconds + (id == 1 ? 60 : 0)) ?? observation;
+            }
         }
 
         [Test]
@@ -220,6 +1031,44 @@ namespace Commute.Tests
             Assert.That(first.Active, Is.GreaterThan(80));
             CollectionAssert.AreEqual(first.Drivers.Select(x => (x.Id, x.Lane, x.Along, x.Speed)),
                 second.Drivers.Select(x => (x.Id, x.Lane, x.Along, x.Speed)));
+        }
+
+        [Test]
+        public void CloseFollowingPlayerDoesNotBrakeTheCarAhead()
+        {
+            var graph = City.FirstCommute().Bake();
+            var lane = graph.Lanes[0];
+            var traffic = new Traffic(graph, 13, 0);
+            var car = new Driver { Id = 1, Lane = lane.Id, Destination = lane.To,
+                Along = 60, Speed = 12, Desired = 1, Headway = 1.3f, Route = Array.Empty<int>() };
+            traffic.Drivers.Add(car);
+
+            const float playerCenter = 55.4f;
+            traffic.Step(new[] { new Obstacle(lane.Id, playerCenter - 2.2f, playerCenter + 5.2f, 20, playerCenter) });
+            Assert.That(car.Speed, Is.GreaterThanOrEqualTo(12));
+            Assert.That(car.Along, Is.GreaterThan(60.5f));
+
+            float ahead = car.Along + 14;
+            float before = car.Speed;
+            traffic.Step(new[] { new Obstacle(lane.Id, ahead - 2.2f, ahead + 2.2f, 4, ahead) });
+            Assert.That(car.Speed, Is.LessThan(before));
+            Assert.That(car.Speed, Is.GreaterThanOrEqualTo(before - .41f));
+        }
+
+        [Test]
+        public void PlayerCutInMakesDriverBrakeAtABoundedRate()
+        {
+            var graph = City.FirstCommute().Bake();
+            var lane = graph.Lanes[0];
+            var traffic = new Traffic(graph, 13, 0);
+            var car = new Driver { Id = 1, Lane = lane.Id, Destination = lane.To,
+                Along = 60, Speed = 12, Desired = 1, Headway = 1.3f, Route = Array.Empty<int>() };
+            traffic.Drivers.Add(car);
+
+            var player = new Obstacle(lane.Id, 62.1f, 66.5f, 2, 64.3f, isPlayer: true);
+            traffic.Step(new[] { player });
+            Assert.That(car.Speed, Is.EqualTo(12 - 8 * Traffic.Dt).Within(.001f));
+            Assert.That(car.Along, Is.EqualTo(60 + car.Speed * Traffic.Dt).Within(.001f));
         }
 
         [Test]
@@ -469,8 +1318,8 @@ namespace Commute.Tests
             Assert.That(graph.Lanes[driver.Route[^1]].To, Is.EqualTo(turn.To));
         }
 
-        [TestCase(756, 598, 76)]
-        [TestCase(46, 599, 23)]
+        [TestCase(756, 605, 76)]
+        [TestCase(46, 606, 23)]
         public void DriverWhoMissesFinalOffRampContinuesToGateway(int id, int lane, int destination)
         {
             var graph = City.FreewayRevolution(197).Bake();
@@ -479,8 +1328,8 @@ namespace Commute.Tests
             var traffic = new Traffic(graph, 197, 0);
             var driver = new Driver { Id = id, Lane = approach.Id, Along = approach.Length,
                 Speed = approach.Speed, Desired = 1, Headway = 1.2f, Destination = destination,
-                Route = lane == 598 ? new[] { 380, 379, 336, 342, 126, 38, 307 } :
-                    new[] { 380, 379, 337, 344, 127 } };
+                Route = lane == 605 ? new[] { 381, 380, 336, 342, 126, 38, 307 } :
+                    new[] { 381, 380, 337, 344, 127 } };
             traffic.Drivers.Add(driver);
 
             traffic.BlockedJunctions.Add(approach.To);
@@ -493,6 +1342,70 @@ namespace Commute.Tests
             for (int tick = 0; tick < 3000 && traffic.Active > 0; tick++)
                 traffic.Step(Array.Empty<Obstacle>());
             Assert.That(traffic.CompletedJourneys, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void DriverOnCollectorRampCanRecoverToReachableGateway()
+        {
+            var graph = City.FreewayRevolution(197).Bake();
+            var approach = graph.Lanes[537];
+            var planned = graph.Lanes[538];
+            const int unreachableDestination = 235;
+            Assert.That(graph.AllowsMovement(approach.Id, planned.Id), Is.False);
+            Assert.That(graph.LegalMovements[approach.Id], Is.EqualTo(new[] { 324 }));
+            Assert.That(graph.Route(113, unreachableDestination, lane => lane.Length / lane.Speed,
+                includePlayerReturns: false), Is.Empty);
+
+            var traffic = new Traffic(graph, 197, 0);
+            var driver = new Driver { Id = 1687, Lane = approach.Id, Along = approach.Length,
+                Desired = 1, Headway = 1.2f, Destination = unreachableDestination,
+                Route = new[] { planned.Id } };
+            traffic.Drivers.Add(driver);
+
+            for (int tick = 0; tick < 200 && driver.Lane == approach.Id; tick++)
+                traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(driver.Lane, Is.EqualTo(324));
+            Assert.That(graph.IsExternalDestination(driver.Destination), Is.True);
+            Assert.That(driver.Route.All(id => !graph.PlayerOnly(graph.Lanes[id])), Is.True);
+
+            for (int tick = 0; tick < 5000 && traffic.Active > 0; tick++)
+                traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(traffic.CompletedJourneys, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void CloverleafZipperAlternatesBetweenMovingFeeders()
+        {
+            var graph = City.FreewayRevolution(197).Bake();
+            var receiving = graph.Lanes[547];
+            var feeders = graph.FeederLanes[receiving.Id];
+            Assert.That(feeders, Is.EqualTo(new[] { 545, 546 }));
+            var traffic = new Traffic(graph, 197, 0);
+            foreach (int feeder in feeders)
+            {
+                var approach = graph.Lanes[feeder];
+                for (int i = 0; i < 5; i++)
+                    traffic.Drivers.Add(new Driver { Id = (feeder - feeders[0]) * 10 + i, Lane = feeder,
+                        Along = approach.Length - 25 - i * 12, Speed = 9, Desired = 1, Headway = 1.4f,
+                        Destination = receiving.To, Route = new[] { receiving.Id }, ChangeTick = int.MaxValue / 2 });
+            }
+
+            var admitted = new System.Collections.Generic.List<Driver>();
+            var order = new System.Collections.Generic.List<int>();
+            const int dischargeTicks = 300;
+            for (int tick = 0; tick < dischargeTicks && order.Count < 10; tick++)
+            {
+                traffic.Step(Array.Empty<Obstacle>());
+                foreach (var driver in traffic.Drivers.Where(driver => feeders.Contains(driver.Lane)))
+                {
+                    if (!driver.InJunction)
+                        Assert.That(driver.StoppedTicks, Is.Zero, $"Feeder {driver.Lane}, car {driver.Id}, tick {tick}");
+                    if (!driver.InJunction || admitted.Contains(driver)) continue;
+                    admitted.Add(driver);
+                    order.Add(driver.Lane);
+                }
+            }
+            Assert.That(order, Is.EqualTo(Enumerable.Range(0, 10).Select(i => feeders[i % 2])));
         }
 
         [Test]
@@ -531,6 +1444,107 @@ namespace Commute.Tests
             Assert.That(exits, Has.Count.EqualTo(count));
             Assert.That(exits.Skip(1).Zip(exits, (one, previous) => (one - previous) * Traffic.Dt).Max(),
                 Is.LessThan(5.5f), "A queue held with clear downstream storage");
+        }
+
+        [Test]
+        public void StackArrivalsPreserveThreeThroughLanesAndMergeFromAFourth()
+        {
+            var graph = City.FreewayRevolution(197).Bake();
+            foreach (string name in new[] { "Stack B south to A northeast", "Stack B east to A northeast" })
+            {
+                var ramp = graph.Lanes.Single(lane => lane.Name == name);
+                var accelerationLane = graph.Lanes[graph.LegalMovements[ramp.Id].Single()];
+                Assert.That(accelerationLane.Side, Is.EqualTo(3));
+                Assert.That(accelerationLane.Length, Is.InRange(80, 130));
+                foreach (int id in graph.Incoming[ramp.To].Where(id => graph.Lanes[id].Freeway))
+                {
+                    var through = graph.Lanes[graph.LegalMovements[id].Single()];
+                    Assert.That(through.Side, Is.EqualTo(graph.Lanes[id].Side));
+                }
+                var receiver = graph.Lanes[graph.LegalMovements[accelerationLane.Id].Single()];
+                Assert.That(receiver.Side, Is.EqualTo(2));
+                Assert.That(graph.FeederLanes[receiver.Id].Select(id => graph.Lanes[id].Side),
+                    Is.EqualTo(new[] { 2, 3 }));
+            }
+        }
+
+        [Test]
+        public void D4NortheastExitHasTwoLanesFromFreewayToSignal()
+        {
+            var graph = City.FreewayRevolution(197).Bake();
+            var ramp = graph.Lanes.Where(lane => lane.Name == "D4 A northeast off-ramp").ToArray();
+            Assert.That(ramp, Has.Length.EqualTo(2));
+            var approach = graph.Incoming[ramp[0].From].Select(id => graph.Lanes[id]).OrderBy(lane => lane.Side).ToArray();
+            Assert.That(approach, Has.Length.EqualTo(4));
+            for (int i = 0; i < 2; i++)
+            {
+                Assert.That(graph.Lanes[graph.LegalMovements[approach[i].Id].Single()].Side, Is.EqualTo(i));
+                Assert.That(graph.LegalMovements[approach[i + 2].Id], Is.EqualTo(new[] { ramp[i].Id }));
+                Assert.That(graph.LegalMovements[ramp[i].Id], Is.Not.Empty);
+            }
+            Assert.That(graph.LegalMovements[ramp[0].Id].Intersect(graph.LegalMovements[ramp[1].Id]), Is.Empty);
+
+            var near = graph.LegalMovements[ramp[1].Id].Select(id => graph.Lanes[id])
+                .Single(exit => graph.IsDualRampRightTurn(ramp[1], exit));
+            int far = graph.DualRampReceivingLane(ramp[0], near);
+            Assert.That(graph.Lanes[far].Side, Is.Zero);
+            Assert.That(near.Id, Is.EqualTo(graph.OutsideLane[near.Id]));
+            Assert.That(graph.MovementsConflict(ramp[0].Id, far, ramp[1].Id, near.Id), Is.False);
+
+            // Route both drivers to the same arterial, starting at the pocket entrance.
+            var traffic = new Traffic(graph, 197, 0);
+            var pocket = graph.Incoming[approach[2].From].Select(id => graph.Lanes[id])
+                .Single(lane => lane.Side == 2);
+            for (int i = 0; i < 2; i++)
+                traffic.Drivers.Add(new Driver { Id = i, Lane = pocket.Id, Along = pocket.Length - 1 - i * 9,
+                    Speed = 8, Desired = 1, Headway = 1.2f, Destination = near.To,
+                    Route = new[] { approach[2].Id, ramp[0].Id, far } });
+            var used = new HashSet<(int, int)>();
+            for (int tick = 0; tick < 1600 && traffic.Active > 0; tick++)
+            {
+                traffic.Step(Array.Empty<Obstacle>());
+                foreach (var driver in traffic.Drivers)
+                    if (driver.InJunction && ramp.Any(lane => lane.Id == driver.Lane))
+                        used.Add((driver.Lane, driver.Next));
+            }
+            Assert.That(used, Is.EquivalentTo(new[] { (ramp[0].Id, far), (ramp[1].Id, near.Id) }));
+            Assert.That(traffic.CompletedJourneys, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void RightOnRedRequiresAFullStopAndYieldsToGreenTraffic()
+        {
+            var graph = City.FreewayRevolution(197).Bake();
+            var traffic = new Traffic(graph, 197, 0);
+            var ramp = graph.Lanes.Single(lane => lane.Name == "D4 A northeast off-ramp" && lane.Side == 1);
+            int turn = graph.LegalMovements[ramp.Id]
+                .Single(id => graph.IsDualRampRightTurn(ramp, graph.Lanes[id]));
+            var crossing = graph.Incoming[ramp.To].Select(id => graph.Lanes[id])
+                .First(lane => lane.Class == RoadClass.Arterial && graph.LegalMovements[lane.Id]
+                    .Any(id => graph.MovementsConflict(ramp.Id, turn, lane.Id, id)));
+            var empty = Array.Empty<Obstacle>();
+            while (traffic.Green(crossing)) traffic.Step(empty);
+            while (traffic.Tick < 960 &&
+                (traffic.SignalFor(ramp) != SignalAspect.Red || !traffic.Green(crossing)))
+                traffic.Step(empty);
+            Assert.That(traffic.Tick, Is.LessThan(960));
+
+            var driver = new Driver { Id = 1, Lane = ramp.Id, Along = ramp.Length - Traffic.RegionalStopSetback - 1,
+                Speed = 2, Desired = 1, Headway = 1.2f, Destination = graph.Lanes[turn].To, Route = new[] { turn } };
+            traffic.Drivers.Add(driver);
+            for (int tick = 0; tick < 22; tick++) traffic.Step(empty);
+            Assert.That(driver.Speed, Is.Zero.Within(.05f));
+            Assert.That(driver.StopReason, Is.EqualTo("Stopping before right on red"));
+
+            var approaching = new[] { new Obstacle(crossing.Id, crossing.Length - 12, crossing.Length - 8, 8) };
+            for (int tick = 0; tick < 20; tick++) traffic.Step(approaching);
+            Assert.That(driver.Speed, Is.Zero.Within(.05f));
+            Assert.That(driver.StopReason, Is.EqualTo("Yielding before right on red"));
+            Assert.That(driver.InJunction, Is.False);
+
+            for (int tick = 0; tick < 80 && !driver.InJunction; tick++) traffic.Step(empty);
+            Assert.That(traffic.SignalFor(ramp), Is.EqualTo(SignalAspect.Red));
+            Assert.That(driver.InJunction, Is.True);
         }
 
         [Test]

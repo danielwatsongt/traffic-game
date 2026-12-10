@@ -29,6 +29,7 @@ namespace Commute.Simulation
         private float SurfaceRank(Driver car)
         {
             var lane = Network.Lanes[car.Lane];
+            if (CanTurnRightOnRed(car, lane)) return float.NegativeInfinity;
             int age = RequiresStop(lane) ? car.SurfaceStopTicks : car.WaitTicks;
             float rank = age - (lane.Length - car.Along - StopSetback(lane)) * 2;
             if (HasRightOfWay(lane)) rank += 65;
@@ -55,7 +56,7 @@ namespace Commute.Simulation
                 if (SurfaceEligibility(car, lane) != "" || ConflictingClaim(car, lane)) continue;
                 // A long-waiting movement may drain conflicting streams. Its claim
                 // is rebuilt each tick and depends on an open receiving lane.
-                if (car.WaitTicks < DrainWaitTicks && CrossingConflict(car, lane)) continue;
+                if ((car.WaitTicks < DrainWaitTicks || CanTurnRightOnRed(car, lane)) && CrossingConflict(car, lane)) continue;
                 surfaceClaims[lane.To].Add(car);
             }
         }
@@ -87,14 +88,57 @@ namespace Commute.Simulation
         {
             if (!Network.AllowsMovement(lane.Id, car.Next)) return "Turn prohibited from this lane";
             if (BlockedJunctions.Contains(lane.To)) return "Junction blocked";
+            bool rightOnRed = CanTurnRightOnRed(car, lane);
             if (Network.Controls[lane.To] == Control.Signal && !SignalAllows(lane, Network.Lanes[car.Next]))
-                return SignalFor(lane) == SignalAspect.LeftArrow ? "Left arrow only" : "Red signal";
+            {
+                if (!rightOnRed) return SignalFor(lane) == SignalAspect.LeftArrow ? "Left arrow only" : "Red signal";
+                if (car.SurfaceStopTicks < StopDwellTicks) return "Stopping before right on red";
+                if (YieldsToSignalTraffic(car, lane)) return "Yielding before right on red";
+            }
             if (RequiresStop(lane) && car.SurfaceStopTicks < StopDwellTicks) return "Stop sign";
             if (!SurfaceStorageAvailable(car, lane.To)) return "Downstream occupied";
             if (PhysicalClearance(Network.Movement(lane.Id, car.Next), 0) < 6)
                 return "Physical obstacle in connector";
             if (YieldsToPriorityTraffic(car, lane)) return "Approach priority";
             return "";
+        }
+
+        private bool CanTurnRightOnRed(Driver car, Lane lane)
+        {
+            if (car.Next < 0 || Network.Controls[lane.To] != Control.Signal ||
+                SignalFor(lane) != SignalAspect.Red) return false;
+            var exit = Network.Lanes[car.Next];
+            if (exit.To == lane.From) return false;
+            lane.At(lane.Length, out var entryHeading);
+            exit.At(0, out var exitHeading);
+            return entryHeading.Z * exitHeading.X - entryHeading.X * exitHeading.Z > .2f;
+        }
+
+        private bool YieldsToSignalTraffic(Driver car, Lane lane)
+        {
+            foreach (int id in Network.Incoming[lane.To])
+            {
+                if (id == lane.Id) continue;
+                var approach = Network.Lanes[id];
+                if (SignalFor(approach) == SignalAspect.Red) continue;
+                var queue = occupancy[id];
+                if (queue.Count > 0)
+                {
+                    var lead = queue[queue.Count - 1];
+                    if (lead.Lane == id && lead.Next >= 0 && !lead.InJunction &&
+                        SignalAllows(approach, Network.Lanes[lead.Next]) &&
+                        approach.Length - lead.ObservedAlong <= StopSetback(approach) + Math.Max(2, lead.ObservedSpeed * 2) &&
+                        SurfaceConflict(car, lead)) return true;
+                }
+                foreach (var body in obstructions[id])
+                {
+                    if (approach.Length - body.End > StopSetback(approach) + Math.Max(2, body.Speed * 2)) continue;
+                    foreach (int exit in Network.LegalMovements[id])
+                        if (SignalAllows(approach, Network.Lanes[exit]) &&
+                            Network.MovementsConflict(lane.Id, car.Next, id, exit)) return true;
+                }
+            }
+            return false;
         }
 
         private bool YieldsToPriorityTraffic(Driver car, Lane lane)
@@ -151,11 +195,13 @@ namespace Commute.Simulation
         {
             float remaining = movement.Length - car.ConnectorT;
             Leader(car, car.Next, out float gap, out float speed, out int blocker, -remaining);
+            float crossingGap = float.PositiveInfinity;
             foreach (var other in crossings[lane.To])
             {
                 if (other.Lane != car.Lane || other.Next != car.Next || other.ConnectorT <= car.ConnectorT)
                     continue;
                 float distance = other.ConnectorT - car.ConnectorT - CarLength - .65f;
+                crossingGap = Math.Min(crossingGap, distance);
                 if (distance >= gap) continue;
                 gap = distance;
                 speed = other.Speed;
@@ -168,13 +214,20 @@ namespace Commute.Simulation
                 speed = 0;
                 blocker = -1;
             }
-            if (BlockedJunctions.Contains(lane.To)) gap = 0;
+            if (BlockedJunctions.Contains(lane.To)) gap = crossingGap = 0;
             float desired = SurfaceConnectorSpeed(lane, Network.Lanes[car.Next]) * car.Desired;
             car.TargetSpeed = desired;
             float acceleration = Follow(car, desired, gap, speed);
             car.BrakeReason = acceleration < -.3f ?
                 (float.IsPositiveInfinity(gap) ? "Surface connector speed" : "Connector clearance") : "";
-            float progress = Math.Min(Math.Max(0, car.Speed + acceleration * Dt) * Dt, Math.Max(0, gap));
+            float progress = Math.Max(0, car.Speed + acceleration * Dt) * Dt;
+            if (progress > gap)
+            {
+                Leader(car, car.Next, out float receivingGap, out _, out _, -remaining, includePlayer: false);
+                float hardGap = Math.Min(crossingGap, Math.Min(receivingGap,
+                    PhysicalClearance(movement, car.ConnectorT, includePlayer: false)));
+                progress = Math.Min(progress, Math.Max(0, hardGap));
+            }
             car.Speed = progress / Dt;
             car.ConnectorT += progress;
             car.StoppedTicks = progress < .25f * Dt ? car.StoppedTicks + 1 : 0;

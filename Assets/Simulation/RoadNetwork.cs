@@ -14,13 +14,14 @@ namespace Commute.Simulation
         public readonly float Width, Speed;
         public readonly bool Freeway;
         public readonly RoadClass Class;
+        public readonly string Name;
         public readonly float ChicaneCenter;
         public readonly bool LeftPocket, Distributor, Auxiliary;
         public const float ChicaneClearance = 35;
         public float Length => Distances[Distances.Length - 1];
 
         public Lane(int id, int from, int to, int road, int adjacent, int side,
-            Vector3[] points, float width, float speed, bool freeway, RoadClass roadClass = RoadClass.Unclassified, int chicanePoint = -1, bool leftPocket = false, bool distributor = false, bool auxiliary = false)
+            Vector3[] points, float width, float speed, bool freeway, RoadClass roadClass = RoadClass.Unclassified, int chicanePoint = -1, bool leftPocket = false, bool distributor = false, bool auxiliary = false, string name = null)
         {
             Id = id; From = from; To = to; Road = road; Adjacent = adjacent; Side = side;
             Points = points; Width = width; Speed = speed; Freeway = freeway; Class = roadClass;
@@ -31,6 +32,7 @@ namespace Commute.Simulation
             LeftPocket = leftPocket;
             Distributor = distributor;
             Auxiliary = auxiliary;
+            Name = name;
         }
 
         public Vector3 At(float distance, out Vector3 forward)
@@ -93,7 +95,11 @@ namespace Commute.Simulation
         private bool LegalMovement(Lane from, Lane to)
         {
             if (IsRampTurnLane(from))
+            {
+                if (IsDualRampRightTurn(from, to))
+                    return to.Side == (from.Side == 0 ? 0 : Lanes[OutsideLane[to.Id]].Side);
                 return from.Side == (SignalLeftTurn(from, to) ? 0 : 1);
+            }
             if (!IsFreewayPort(from.To))
             {
                 var through = SignalThroughLane(from, to);
@@ -104,15 +110,19 @@ namespace Commute.Simulation
             int outside = OutsideLane[to.Id];
             if (Carriageway(from) && from.Freeway == to.Freeway && from.Distributor == to.Distributor)
             {
-                if (Trips.ExitOnlyPorts.Contains(from.To) && from.Id == OutsideLane[from.Id] && from.Auxiliary)
+                if (IsExitOnlyLane(from))
                     return false;
                 int continuous = Math.Min(from.Side, Lanes[outside].Side);
                 return to.Side == continuous || Trips.ExitPocketStarts.Contains(from.To) &&
                     from.Id == OutsideLane[from.Id] && to.Id == outside && to.Side == from.Side + 1;
             }
             if (Carriageway(from) && !(from.Distributor && to.Freeway))
+            {
+                if (from.To == Trips.TwoLaneExitPort && IsRampTurnLane(to))
+                    return IsExitOnlyLane(from) && to.Side == from.Side - (Lanes[OutsideLane[from.Id]].Side - 1);
                 return from.Auxiliary && from.Id == OutsideLane[from.Id] &&
                     (!Carriageway(to) || to.Side == 0);
+            }
             return !Carriageway(to) || to.Id == outside;
         }
 
@@ -348,6 +358,8 @@ namespace Commute.Simulation
                 if (IsRampTurnLane(current))
                 {
                     route[i] = LaneForPocket(current, Lanes[next]).Id;
+                    if (IsDualRampRightTurn(current, Lanes[next]))
+                        route[i + 1] = DualRampReceivingLane(current, Lanes[next]);
                     continue;
                 }
                 if (!Carriageway(current)) continue;
@@ -415,7 +427,19 @@ namespace Commute.Simulation
         }
 
         public bool IsRampTurnLane(Lane lane) =>
-            lane.Class == RoadClass.Ramp && lane.To == Trips?.RampTurnTerminal;
+            lane.Class == RoadClass.Ramp && Trips?.RampTurnTerminals?.Contains(lane.To) == true &&
+            Lanes[OutsideLane[lane.Id]].Side == 1;
+
+        public bool IsDualRampRightTurn(Lane ramp, Lane exit) =>
+            ramp.From == Trips?.TwoLaneExitPort && IsRampTurnLane(ramp) && exit.Class == RoadClass.Arterial &&
+            Lanes[OutsideLane[exit.Id]].Side > 0 && !SignalLeftTurn(ramp, exit);
+
+        public int DualRampReceivingLane(Lane ramp, Lane exit) =>
+            LegalMovements[ramp.Id].First(id => Lanes[id].Road == exit.Road && Lanes[id].To == exit.To);
+
+        public bool IsExitOnlyLane(Lane lane) =>
+            lane.Auxiliary && Trips?.ExitOnlyPorts.Contains(lane.To) == true &&
+            Lanes[OutsideLane[lane.Id]].Side - lane.Side < (lane.To == Trips.TwoLaneExitPort ? 2 : 1);
 
         public bool HasArterialTurnLanes(Lane lane) =>
             Trips != null && lane.Class == RoadClass.Arterial && Controls[lane.To] == Control.Signal &&
@@ -452,6 +476,7 @@ namespace Commute.Simulation
         {
             if (IsRampTurnLane(lane))
             {
+                if (IsDualRampRightTurn(lane, exit)) return lane;
                 var right = Lanes[OutsideLane[lane.Id]];
                 return SignalLeftTurn(lane, exit) ? Lanes[right.Adjacent] : right;
             }

@@ -10,6 +10,7 @@ namespace Commute.Presentation
     public sealed partial class CommuteGame
     {
         private bool diagnostics, diagnosticsHeld;
+        private Vector2 diagnosticsScroll;
         private int simulationStartTick, inspectedNpc = -1;
         private string debugWorldSeed;
         private int[] debugJunctions;
@@ -17,13 +18,12 @@ namespace Commute.Presentation
         private bool junctionJumpBlocked;
         private static readonly float[] JunctionApproachDistances = { 32, 44, 22, 56, 14, 70, 86, 105, 130 };
 
-        private bool ReproduceStartup()
+        private bool ReproduceStartup(string[] args)
         {
-            var args = Environment.GetCommandLineArgs();
-            string[] pose = Argument("-commute-teleport")?.Split(',');
+            string[] pose = Argument(args, "-commute-teleport")?.Split(',');
             var values = new float[4];
             double tickDuration = Math.Round((double)Traffic.Dt, 6);
-            if (!double.TryParse(Argument("-commute-repro-at"), NumberStyles.Float,
+            if (!double.TryParse(Argument(args, "-commute-repro-at"), NumberStyles.Float,
                     CultureInfo.InvariantCulture, out double seconds) || !double.IsFinite(seconds) ||
                 seconds < 0 || seconds / tickDuration >= int.MaxValue - simulationStartTick ||
                 (args.Contains("-commute-teleport") && (pose == null || pose.Length != values.Length ||
@@ -60,11 +60,12 @@ namespace Commute.Presentation
                 player.Teleport(new Vector3(values[0], values[1], values[2]),
                     Quaternion.Euler(0, values[3], 0));
                 bridge.RefreshAfterTeleport();
+                RefreshNavigationAfterPlacement();
             }
+            else RefreshNavigation();
             var position = player.Body.position;
-            gps.Match(CityGeometry.Numeric(position), CityGeometry.Numeric(player.Body.rotation * Vector3.forward));
             PositionCamera(true);
-            if (int.TryParse(Argument("-commute-inspect-npc"), out int id)) inspectedNpc = id;
+            if (int.TryParse(Argument(args, "-commute-inspect-npc"), out int id)) inspectedNpc = id;
             diagnostics = true;
             if (args.Contains("-commute-repro-hold")) ToggleDiagnosticsHold();
             Debug.Log(FormattableString.Invariant(
@@ -106,8 +107,7 @@ namespace Commute.Presentation
 
             inspectedNpc = -1;
             bridge.RefreshAfterTeleport();
-            gps.Match(CityGeometry.Numeric(player.Body.position), CityGeometry.Numeric(player.Body.rotation * Vector3.forward));
-            gps.Update(traffic, gps.MatchedLane, gps.Remaining, routeChoice, sampleTraffic: false);
+            RefreshNavigationAfterPlacement();
             PositionCamera(true);
         }
 
@@ -137,12 +137,14 @@ namespace Commute.Presentation
 
             GUI.Box(bounds, "");
             GUILayout.BeginArea(new Rect(bounds.x + 10, bounds.y + 6, bounds.width - 20, bounds.height - 12));
+            diagnosticsScroll = GUILayout.BeginScrollView(diagnosticsScroll);
             GUILayout.Label(diagnosticsHeld ? "SIMULATION HELD   F5 resume" : "DEBUG OVERLAY   F5 hold simulation");
             GUILayout.Label(FormattableString.Invariant($"X {p.x:F3}   Y {p.y:F3}   Z {p.z:F3}   Heading {player.Body.rotation.eulerAngles.y:F2}°"));
             GUILayout.Label(FormattableString.Invariant(
                 $"World seed {debugWorldSeed}   Traffic seed {seed}   Sim {(traffic.Tick - simulationStartTick) * (double)Traffic.Dt:F2}s"));
             GUILayout.Label($"Density {traffic.Target} target / {traffic.Active} active   Tick {traffic.Tick}");
             GUILayout.Label($"Road {Id(road)}   Lane {Id(lane)}   Nearest junction {Id(junction)}");
+            GUILayout.Label($"Offer provenance   {routeOffers.Provenance}");
             GUILayout.Space(6);
 
             var npc = inspectedNpc < 0 ? bridge.DebugNearest() : traffic.Drivers.Find(car => car.Id == inspectedNpc);
@@ -169,6 +171,7 @@ namespace Commute.Presentation
                 if (GUILayout.Button("Next junction")) JumpToJunction(1);
                 GUILayout.EndHorizontal();
             }
+            GUILayout.EndScrollView();
             GUILayout.EndArea();
         }
 

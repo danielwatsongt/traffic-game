@@ -6,6 +6,8 @@ using Commute.Simulation;
 using Commute.Presentation;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 
@@ -13,6 +15,96 @@ namespace Commute.Tests
 {
     public sealed class PlayerTests
     {
+        [UnityTest]
+        public IEnumerator RegionalHudKeyboardControlsReachTheLiveGame()
+        {
+            yield return SceneManager.LoadSceneAsync(0);
+            yield return new WaitUntil(() => Object.FindAnyObjectByType<CommuteGame>() is { Ready: true });
+            var game = Object.FindAnyObjectByType<CommuteGame>();
+            var car = Object.FindAnyObjectByType<PlayerCar>();
+            const System.Reflection.BindingFlags members = System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic;
+            var type = typeof(CommuteGame);
+            var gps = (Navigation)type.GetField("gps", members).GetValue(game);
+            var traffic = (Traffic)type.GetField("traffic", members).GetValue(game);
+            var map = type.GetField("mapLarge", members);
+            var diagnostics = type.GetField("diagnostics", members);
+            using var input = new TestKeyboard();
+            try
+            {
+                Key[] selections = { Key.Digit1, Key.Digit2, Key.Digit3 };
+                for (int i = 0; i < selections.Length; i++)
+                {
+                    yield return input.Press(selections[i]);
+                    Assert.That(gps.Preference, Is.EqualTo((RoutePreference)i));
+                    Assert.That(gps.ActiveRoute, Is.Not.Null);
+                    Assert.That(gps.UpcomingManeuver, Is.Not.Null);
+                }
+
+                yield return input.Press(Key.M);
+                Assert.That(map.GetValue(game), Is.True);
+                yield return input.Press(Key.Escape);
+                Assert.That(map.GetValue(game), Is.False);
+                yield return input.Press(Key.F2);
+                Assert.That(car.Tuning, Is.True);
+                yield return input.Press(Key.F2);
+                Assert.That(car.Tuning, Is.False);
+                yield return input.Press(Key.F3);
+                Assert.That(type.GetField("debug", members).GetValue(game), Is.True);
+                yield return input.Press(Key.F4);
+                Assert.That(diagnostics.GetValue(game), Is.True);
+                Assert.That(type.GetField("debug", members).GetValue(game), Is.False);
+                yield return input.Press(Key.F5);
+                Assert.That(Time.timeScale, Is.Zero);
+                int tick = traffic.Tick;
+                var inspected = type.GetField("inspectedNpc", members);
+                inspected.SetValue(game, int.MaxValue);
+                yield return input.Press(Key.F6);
+                Assert.That(inspected.GetValue(game), Is.Not.EqualTo(int.MaxValue));
+                Assert.That(traffic.Tick, Is.EqualTo(tick));
+                yield return input.Press(Key.F5);
+                Assert.That(Time.timeScale, Is.EqualTo(1));
+            }
+            finally
+            {
+                Time.timeScale = 1;
+            }
+        }
+
+        private sealed class TestKeyboard : System.IDisposable
+        {
+            private readonly InputSettings settings = InputSystem.settings;
+            private readonly InputSettings.BackgroundBehavior previousBackground;
+            private readonly InputSettings.EditorInputBehaviorInPlayMode previousEditorInput;
+            private readonly Keyboard keyboard;
+
+            public TestKeyboard()
+            {
+                previousBackground = settings.backgroundBehavior;
+                previousEditorInput = settings.editorInputBehaviorInPlayMode;
+                settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+                settings.editorInputBehaviorInPlayMode =
+                    InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+                keyboard = InputSystem.AddDevice<Keyboard>();
+            }
+
+            public IEnumerator Press(Key key)
+            {
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(key));
+                yield return null;
+                Assert.That(keyboard[key].isPressed, Is.True, $"Input System did not process {key}");
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return null;
+            }
+
+            public void Dispose()
+            {
+                InputSystem.RemoveDevice(keyboard);
+                settings.editorInputBehaviorInPlayMode = previousEditorInput;
+                settings.backgroundBehavior = previousBackground;
+            }
+        }
+
         [UnityTest]
         public IEnumerator JunctionTourVisitsEveryJunctionWhileTrafficIsHeld()
         {
@@ -25,19 +117,30 @@ namespace Commute.Tests
             var type = typeof(CommuteGame);
             var graph = (RoadNetwork)type.GetField("graph", members).GetValue(game);
             var traffic = (Traffic)type.GetField("traffic", members).GetValue(game);
+            var gps = (Navigation)type.GetField("gps", members).GetValue(game);
             var nodes = (int[])type.GetField("debugJunctions", members).GetValue(game);
             var cursor = type.GetField("junctionCursor", members);
             var blocked = type.GetField("junctionJumpBlocked", members);
             var jump = type.GetMethod("JumpToJunction", members);
             var hold = type.GetMethod("ToggleDiagnosticsHold", members);
-            int start = (int)type.GetMethod("NearestDebugJunction", members).Invoke(game, null);
             Assert.That(nodes.Length, Is.EqualTo(graph.JunctionCount));
             Assert.That(nodes.Length, Is.GreaterThan(0));
+            Assert.That(gps.Status, Is.EqualTo(NavigationStatus.EnRoute));
+            type.GetMethod("SelectRoute", members).Invoke(game, new object[] { 2 });
             int tick = traffic.Tick;
             int population = traffic.Active;
-            hold.Invoke(game, null);
+            var repro = type.GetMethod("ReproduceStartup", members);
+            var reproArgs = new[] { "-commute-repro-at", "0", "-commute-teleport", "0,500,0,90", "-commute-repro-hold" };
+            Assert.That(repro.Invoke(game, new object[] { reproArgs }), Is.EqualTo(true));
             try
             {
+                Assert.That(Time.timeScale, Is.Zero);
+                Assert.That(gps.Status, Is.EqualTo(NavigationStatus.NoRoadMatch));
+                Assert.That(gps.ActiveRoute, Is.Null);
+                Assert.That(gps.RemainingTripMeters, Is.Null);
+                Assert.That(gps.UpcomingManeuver, Is.Null);
+                int start = (int)type.GetMethod("NearestDebugJunction", members).Invoke(game, null);
+                int routed = 0;
                 for (int offset = 1; offset <= nodes.Length; offset++)
                 {
                     jump.Invoke(game, new object[] { 1 });
@@ -47,7 +150,25 @@ namespace Commute.Tests
                     Assert.That(Vector3.Distance(player.Body.position, CityGeometry.Unity(graph.Nodes[nodes[expected]])),
                         Is.LessThan(255), $"Junction {nodes[expected]}");
                     Assert.That(player.Speed, Is.Zero);
+                    Assert.That(gps.Preference, Is.EqualTo(RoutePreference.Backroads));
+                    Assert.That(gps.MatchedLane, Is.GreaterThanOrEqualTo(0));
+                    if (gps.ActiveRoute is { } route)
+                    {
+                        routed++;
+                        Assert.That(gps.Status, Is.EqualTo(NavigationStatus.EnRoute));
+                        Assert.That(route.Legs[0].EntryLane, Is.EqualTo(gps.MatchedLane));
+                        Assert.That(gps.UpcomingManeuver, Is.Not.Null);
+                    }
+                    else
+                    {
+                        Assert.That(gps.Status, Is.EqualTo(NavigationStatus.FindingRoute));
+                        Assert.That(gps.HasEta, Is.False);
+                        Assert.That(gps.UpcomingManeuver, Is.Null);
+                        Assert.That(gps.FollowingManeuver, Is.Null);
+                        Assert.That(gps.RemainingTripMeters, Is.Null);
+                    }
                 }
+                Assert.That(routed, Is.GreaterThan(0));
                 jump.Invoke(game, new object[] { -1 });
                 Assert.That(cursor.GetValue(game), Is.EqualTo((start + nodes.Length - 1) % nodes.Length));
                 Assert.That(traffic.Tick, Is.EqualTo(tick));
@@ -252,6 +373,7 @@ namespace Commute.Tests
             var recovery = typeof(CommuteGame).GetMethod("Recover", members);
             var run = (CommuteRun)typeof(CommuteGame).GetField("run", members).GetValue(game);
             var graph = (RoadNetwork)typeof(CommuteGame).GetField("graph", members).GetValue(game);
+            var gps = (Navigation)typeof(CommuteGame).GetField("gps", members).GetValue(game);
             var geometry = typeof(CommuteGame).GetField("world", members).GetValue(game);
             var city = (City)typeof(CityGeometry).GetField("city", members).GetValue(geometry);
             var car = Object.FindAnyObjectByType<PlayerCar>();
@@ -315,6 +437,9 @@ namespace Commute.Tests
                 float elapsed = run.Elapsed;
                 Assert.That(recovery.Invoke(game, null), Is.EqualTo(true), label);
                 Assert.That(run.Elapsed, Is.EqualTo(elapsed + 15), label);
+                Assert.That(gps.MatchedLane, Is.GreaterThanOrEqualTo(0), label);
+                Assert.That(gps.ActiveRoute.Legs[0].EntryLane, Is.EqualTo(gps.MatchedLane), label);
+                Assert.That(gps.RemainingTripMeters, Is.GreaterThan(0), label);
                 Vector3 placed = car.Body.position;
                 Assert.That(Mathf.Abs(placed.y - before.y), Is.LessThan(3.5f), label);
                 Assert.That(Vector3.Distance(before, placed), Is.LessThan(35), label);
@@ -470,6 +595,83 @@ namespace Commute.Tests
         }
 
         [UnityTest]
+        public IEnumerator RouteOfferResponseKeepsDrivingActive()
+        {
+            yield return SceneManager.LoadSceneAsync(0);
+            yield return new WaitUntil(() => Object.FindAnyObjectByType<CommuteGame>() is { Ready: true });
+            var game = Object.FindAnyObjectByType<CommuteGame>();
+            var car = Object.FindAnyObjectByType<PlayerCar>();
+            var offers = DrivingOfferFixture();
+            const System.Reflection.BindingFlags fields = System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic;
+            var offerField = typeof(CommuteGame).GetField("routeOffers", fields);
+            var original = offerField.GetValue(game);
+            using var input = new TestKeyboard();
+            try
+            {
+                offerField.SetValue(game, offers);
+                car.Scripted = true;
+                car.DriveForSmokeTest(.7f, 0, 0);
+                Vector3 initial = car.Body.position;
+                for (int i = 0; i < 75; i++) yield return new WaitForFixedUpdate();
+                Assert.That(offers.Pending, Is.Not.Null);
+                Assert.That(Vector3.Distance(initial, car.Body.position), Is.GreaterThan(.5f));
+
+                var beforeDecline = car.Body.position;
+                yield return input.Press(Key.F8);
+                Assert.That(offers.Pending, Is.Null);
+                Assert.That(offers.Provenance, Does.Contain("Declined"));
+                for (int i = 0; i < 35; i++) yield return new WaitForFixedUpdate();
+                Assert.That(Vector3.Distance(beforeDecline, car.Body.position), Is.GreaterThan(1));
+
+                offers = DrivingOfferFixture();
+                offerField.SetValue(game, offers);
+                yield return input.Press(Key.F7);
+                Assert.That(offers.Pending, Is.Null);
+                Assert.That(offers.Provenance, Does.Contain("Accepted"));
+            }
+            finally
+            {
+                offerField.SetValue(game, original);
+                car.Scripted = false;
+            }
+        }
+
+        private static RouteOffers DrivingOfferFixture()
+        {
+            var nodes = new[]
+            {
+                new System.Numerics.Vector3(0, 0, 0), new System.Numerics.Vector3(120, 0, 0),
+                new System.Numerics.Vector3(240, 0, 0), new System.Numerics.Vector3(180, 0, 70)
+            };
+            Lane Connect(int id, int from, int to)
+            {
+                var direction = System.Numerics.Vector3.Normalize(nodes[to] - nodes[from]);
+                return new Lane(id, from, to, id, -1, 0,
+                    new[] { nodes[from] + direction * 5, nodes[to] - direction * 5 }, 4, 10, false);
+            }
+            var graph = new RoadNetwork(nodes,
+                new[] { Connect(0, 0, 1), Connect(1, 1, 2), Connect(2, 1, 3), Connect(3, 3, 2) },
+                Enumerable.Repeat(Control.Priority, nodes.Length).ToArray(), 0, 2);
+            var traffic = new Traffic(graph, 671, 0);
+            var gps = new Navigation(graph, new DrivingOfferReport());
+            gps.Update(traffic, 0, 100, 0);
+            for (int i = 0; i < 40; i++) traffic.Step(System.Array.Empty<Obstacle>());
+            gps.Update(traffic, 0, 100, 0);
+            var offers = new RouteOffers(gps, expiry: 60);
+            offers.Update(Time.unscaledTimeAsDouble, 0);
+            Assert.That(offers.Pending, Is.Not.Null);
+            return offers;
+        }
+
+        private sealed class DrivingOfferReport : ITrafficReportingProvider
+        {
+            public string Name => "Driving offer fixture";
+            public TrafficSample Report(TrafficSample sample) => sample.SourceTick == 0 ? sample :
+                sample.WithCosts((id, lane) => lane.CostSeconds + (id == 1 ? 60 : 0));
+        }
+
+        [UnityTest]
         public IEnumerator SceneRestartsAndPlayerRespondsToThrottle()
         {
             yield return SceneManager.LoadSceneAsync(0);
@@ -491,9 +693,24 @@ namespace Commute.Tests
             var world = typeof(CommuteGame).GetField("world", fields);
             var initialGraph = graph.GetValue(game);
             var initialWorld = world.GetValue(game);
+            var navigation = typeof(CommuteGame).GetField("gps", fields);
+            var routeOffers = typeof(CommuteGame).GetField("routeOffers", fields);
+            typeof(CommuteGame).GetMethod("SelectRoute", fields).Invoke(game, new object[] { 1 });
+            routeOffers.SetValue(game, DrivingOfferFixture());
             for (int i = 0; i < 3; i++)
             {
+                var oldGps = (Navigation)navigation.GetValue(game);
+                var oldOffers = (RouteOffers)routeOffers.GetValue(game);
                 typeof(CommuteGame).GetMethod("Restart", fields).Invoke(game, new object[] { false, 300 });
+                var gps = (Navigation)navigation.GetValue(game);
+                var offers = (RouteOffers)routeOffers.GetValue(game);
+                Assert.That(gps, Is.Not.SameAs(oldGps));
+                Assert.That(offers, Is.Not.SameAs(oldOffers));
+                Assert.That(offers.Pending, Is.Null);
+                Assert.That(offers.Provenance, Is.EqualTo("None"));
+                Assert.That(gps.Preference, Is.EqualTo(RoutePreference.Freeway));
+                Assert.That(gps.Status, Is.EqualTo(NavigationStatus.EnRoute));
+                Assert.That(gps.UpcomingManeuver, Is.Not.Null);
                 yield return null;
                 Assert.That(graph.GetValue(game), Is.SameAs(initialGraph));
                 Assert.That(world.GetValue(game), Is.SameAs(initialWorld));
@@ -503,6 +720,25 @@ namespace Commute.Tests
             Assert.That(restarted, Is.Not.Null);
             Assert.That(restarted.Scripted, Is.False);
             Assert.That(Vector3.Distance(initial, restarted.Body.position), Is.LessThan(2));
+
+            var finalGps = (Navigation)navigation.GetValue(game);
+            var run = (CommuteRun)typeof(CommuteGame).GetField("run", fields).GetValue(game);
+            var work = (Vector3)typeof(CommuteGame).GetField("destination",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).GetValue(null);
+            var step = typeof(CommuteGame).GetField("step", fields);
+            var simulate = typeof(CommuteGame).GetMethod("StepSimulation", fields);
+            restarted.Teleport(work + Vector3.up, Quaternion.identity);
+            restarted.Body.linearVelocity = Vector3.forward * 10;
+            step.SetValue(game, true);
+            simulate.Invoke(game, new object[] { 0f });
+            Assert.That(run.Arrival, Is.LessThan(0));
+            restarted.Body.linearVelocity = Vector3.zero;
+            step.SetValue(game, true);
+            simulate.Invoke(game, new object[] { 0f });
+            Assert.That(run.Arrival, Is.GreaterThanOrEqualTo(0));
+            Assert.That(finalGps.Status, Is.EqualTo(NavigationStatus.Arrived));
+            Assert.That(finalGps.ActiveRoute, Is.Null);
+            Assert.That(finalGps.RemainingTripMeters, Is.Zero);
         }
     }
 }

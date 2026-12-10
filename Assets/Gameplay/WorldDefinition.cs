@@ -21,6 +21,7 @@ namespace Commute.Gameplay
             public int From, To, Lanes;
             public float Speed, Bend;
             public bool Freeway, OneWay;
+            public string Name;
         }
 
         public int Version = 1;
@@ -41,7 +42,8 @@ namespace Commute.Gameplay
             {
                 var street = city.Streets[i];
                 data.Streets[i] = new Street { From = street.From, To = street.To, Lanes = street.Lanes,
-                    Speed = street.Speed, Bend = street.Bend, Freeway = street.Freeway, OneWay = street.OneWay };
+                    Speed = street.Speed, Bend = street.Bend, Freeway = street.Freeway, OneWay = street.OneWay,
+                    Name = street.Name };
             }
             return data;
         }
@@ -65,7 +67,7 @@ namespace Commute.Gameplay
                     street.Speed <= 0 || street.Lanes > 5)
                     throw new ArgumentException("Invalid street from " + street.From + " to " + street.To);
                 city.Road(street.From, street.To, street.Speed, street.Lanes, street.Bend,
-                    street.Freeway, street.OneWay);
+                    street.Freeway, street.OneWay, name: street.Name);
             }
             return city;
         }

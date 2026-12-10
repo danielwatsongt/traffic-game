@@ -1,0 +1,289 @@
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+
+namespace Commute.Simulation
+{
+    public enum RoutePreference { Arterial, Freeway, Backroads }
+
+    public readonly struct PlayerLaneChange
+    {
+        public int FromLane { get; }
+        public int ToLane { get; }
+        public float StartAlong { get; }
+        public float EndAlong { get; }
+        public float TargetAlong { get; }
+
+        internal PlayerLaneChange(int from, int to, float start, float end, float target)
+        {
+            FromLane = from;
+            ToLane = to;
+            StartAlong = start;
+            EndAlong = end;
+            TargetAlong = target;
+        }
+
+        public float FractionAt(float along) => Math.Clamp((along - StartAlong) / (EndAlong - StartAlong), 0, 1);
+
+        internal float MetersFrom(RoadNetwork graph, float along)
+        {
+            float forward = EndAlong - StartAlong;
+            float lateral = Vector3.Distance(graph.Lanes[FromLane].At(EndAlong, out _),
+                graph.Lanes[ToLane].At(TargetAlong, out _));
+            return MathF.Sqrt(forward * forward + lateral * lateral) * (1 - FractionAt(along));
+        }
+    }
+
+    public sealed class PlayerRouteLeg
+    {
+        internal static readonly PlayerLaneChange[] NoChanges = Array.Empty<PlayerLaneChange>();
+
+        public int EntryLane { get; }
+        public int DepartureLane { get; }
+        public IReadOnlyList<PlayerLaneChange> LaneChanges { get; }
+
+        internal PlayerRouteLeg(int entry, int departure, PlayerLaneChange[] changes)
+        {
+            EntryLane = entry;
+            DepartureLane = departure;
+            LaneChanges = changes.Length == 0 ? changes : Array.AsReadOnly(changes);
+        }
+    }
+
+    public sealed class PlayerRoute
+    {
+        internal RoadNetwork Network { get; }
+        public IReadOnlyList<PlayerRouteLeg> Legs { get; }
+        // Station on the first entry lane, including while the first lane change is in progress.
+        public float StartAlong { get; }
+        // Nonnegative when the first leg's lane and approach delay have already been passed.
+        public float FirstConnectorRemaining { get; }
+
+        internal PlayerRoute(RoadNetwork network, IReadOnlyList<PlayerRouteLeg> legs, float along, float connectorRemaining)
+        {
+            Network = network;
+            Legs = legs;
+            StartAlong = along;
+            FirstConnectorRemaining = connectorRemaining;
+        }
+    }
+
+    // Searches lane entries. Each edge drives one road, with zero or more adjacent changes,
+    // followed by a single legal connector. NPCs continue to use RoadNetwork.Route.
+    internal sealed class PlayerRouting
+    {
+        private const float ChangeSeconds = 1.8f;
+        private const float JunctionClearance = 12;
+        private const float QueueHeadwaySeconds = 2;
+        private readonly RoadNetwork graph;
+        private readonly PlayerRouteLeg[][] departures;
+
+        public PlayerRouting(RoadNetwork graph)
+        {
+            this.graph = graph;
+            departures = new PlayerRouteLeg[graph.Lanes.Length][];
+        }
+
+        public PlayerRouteLeg[] Departures(int entry, float along)
+        {
+            if (along == 0 && departures[entry] != null) return departures[entry];
+            var options = new List<PlayerRouteLeg> { new(entry, entry, PlayerRouteLeg.NoChanges) };
+            // Changes proceed outward or inward without reversing direction on a road.
+            for (int direction = -1; direction <= 1; direction += 2)
+            {
+                var changes = new List<PlayerLaneChange>();
+                int current = entry;
+                float station = along;
+                while (true)
+                {
+                    int index = Array.FindIndex(graph.LaneChanges[current], id =>
+                        graph.Lanes[id].Side - graph.Lanes[current].Side == direction);
+
+                    if (index < 0) break;
+                    int next = graph.LaneChanges[current][index];
+                    if (!TryLaneChange(current, next, station, out var change)) break;
+                    changes.Add(change);
+                    options.Add(new PlayerRouteLeg(entry, next, changes.ToArray()));
+                    current = next;
+                    station = change.TargetAlong;
+                }
+            }
+            var result = options.ToArray();
+            if (along == 0) departures[entry] = result;
+            return result;
+        }
+
+        private bool TryLaneChange(int from, int to, float along, out PlayerLaneChange change)
+        {
+            var source = graph.Lanes[from];
+            var target = graph.Lanes[to];
+            float distance = Math.Max(24, Math.Max(source.Speed, target.Speed) * ChangeSeconds);
+            float lastStart = source.Length - distance - JunctionClearance;
+            for (float start = along; start <= lastStart; start = Math.Min(start + 6, lastStart))
+            {
+                if (ParallelAt(source, target, start, out float targetStart) &&
+                    ParallelAt(source, target, start + distance / 2, out float targetMiddle) &&
+                    ParallelAt(source, target, start + distance, out float targetEnd) &&
+                    targetMiddle > targetStart && targetEnd > targetMiddle &&
+                    target.Length - targetEnd >= JunctionClearance)
+                {
+                    change = new PlayerLaneChange(from, to, start, start + distance, targetEnd);
+                    return true;
+                }
+                if (start == lastStart) break;
+            }
+            change = default;
+            return false;
+        }
+
+        private static bool ParallelAt(Lane source, Lane target, float along, out float targetAlong)
+        {
+            var point = source.At(along, out var heading);
+            targetAlong = target.Project(point, out var parallel);
+            target.At(targetAlong, out var targetHeading);
+            return Vector3.DistanceSquared(point, parallel) <= source.Width * source.Width * 1.21f &&
+                Vector3.Dot(heading, targetHeading) >= .98f;
+        }
+
+        public float LaneSeconds(TrafficSample sample, int id, float distance, bool crossing)
+        {
+            var lane = graph.Lanes[id];
+            if (sample == null) return distance / lane.Speed;
+            var observed = sample[id];
+            float moving = lane.Length / Math.Max(lane.Speed * .15f, observed.AverageSpeed);
+            float freeFlow = lane.Length / lane.Speed;
+            float wait = observed.SignalDelaySeconds + QueueHeadwaySeconds * observed.QueuedVehicles;
+            // The smoothed lane speed includes stopped cars. Attribute its overlapping excess
+            // to the stop line before applying partial running time or charging a junction wait.
+            float running = Math.Max(freeFlow, moving - wait);
+            float reportDelta = observed.CostSeconds - observed.ObservedCostSeconds;
+            float partial = Math.Clamp(distance / lane.Length, 0, 1);
+            return Math.Max(0, (running + reportDelta) * partial + (crossing ? wait : 0));
+        }
+
+        public float ConnectorSeconds(int from, int to, float distance)
+        {
+            var approach = graph.Lanes[from];
+            var exit = graph.Lanes[to];
+            approach.At(approach.Length, out var heading);
+            exit.At(0, out var departure);
+            float speed = Math.Min(approach.Speed, exit.Speed);
+            if (graph.Controls[approach.To] != Control.Merge && !graph.IsFreewayPort(approach.To) &&
+                Vector3.Dot(heading, departure) < .95f)
+                speed = Math.Min(8, speed);
+            return distance / speed;
+        }
+
+        private float LegSeconds(TrafficSample sample, PlayerRouteLeg leg, float along, int next)
+        {
+            float seconds = 0;
+            foreach (var change in leg.LaneChanges)
+            {
+                seconds += LaneSeconds(sample, change.FromLane, change.EndAlong - along, false);
+                along = change.TargetAlong;
+            }
+            int departure = leg.DepartureLane;
+            seconds += LaneSeconds(sample, departure, graph.Lanes[departure].Length - along, next >= 0);
+            if (next >= 0) seconds += ConnectorSeconds(departure, next, graph.Movement(departure, next).Length);
+            return seconds;
+        }
+
+        public float Estimate(TrafficSample sample, PlayerRoute route)
+        {
+            float seconds = 0;
+            for (int i = 0; i < route.Legs.Count; i++)
+            {
+                var leg = route.Legs[i];
+                int next = i + 1 < route.Legs.Count ? route.Legs[i + 1].EntryLane : -1;
+                if (i == 0 && route.FirstConnectorRemaining >= 0)
+                    seconds += ConnectorSeconds(leg.DepartureLane, next, route.FirstConnectorRemaining);
+                else
+                    seconds += LegSeconds(sample, leg, i == 0 ? route.StartAlong : 0, next);
+            }
+            return seconds;
+        }
+
+        private static float Weight(Lane lane, RoutePreference? preference)
+        {
+            bool freeway = lane.Freeway || lane.Distributor;
+            bool arterial = lane.Class == RoadClass.Arterial ||
+                lane.Class == RoadClass.Unclassified && lane.Speed >= 17 && !freeway;
+            return preference switch
+            {
+                RoutePreference.Arterial => arterial ? 1 : freeway ? 12 : 3,
+                RoutePreference.Freeway => freeway || lane.Class == RoadClass.Ramp ? 1 : 5,
+                RoutePreference.Backroads => freeway ? 20 : arterial || lane.Class == RoadClass.Ramp ? 7 : 1,
+                _ => 1
+            };
+        }
+
+        public PlayerRoute Search(TrafficSample sample, int lane, float along, int connectorTarget,
+            float connectorRemaining, RoutePreference? preference, (PlayerLaneChange change, float along)? laneChange)
+        {
+            int root = graph.Lanes.Length;
+            int goal = root + 1;
+            int entry = connectorTarget >= 0 ? connectorTarget : laneChange?.change.FromLane ?? lane;
+            float start = connectorTarget >= 0 ? 0 : laneChange?.along ?? along;
+            var distance = new float[goal + 1];
+            Array.Fill(distance, float.PositiveInfinity);
+            var previous = new (int state, PlayerRouteLeg leg)[goal + 1];
+            var open = new SortedSet<(float cost, int state)> { (0, root) };
+            distance[root] = 0;
+            while (open.Count > 0)
+            {
+                var current = open.Min;
+                open.Remove(current);
+                if (current.cost != distance[current.state]) continue;
+                if (current.state == goal)
+                {
+                    var legs = new List<PlayerRouteLeg>();
+                    for (int state = goal; state != root; state = previous[state].state)
+                        legs.Add(previous[state].leg);
+                    if (connectorTarget >= 0) legs.Add(new PlayerRouteLeg(lane, lane, PlayerRouteLeg.NoChanges));
+                    legs.Reverse();
+                    return new PlayerRoute(graph, legs.AsReadOnly(), connectorTarget >= 0 ? along : start, connectorRemaining);
+                }
+                bool first = current.state == root;
+                int id = first ? entry : current.state;
+                float station = first ? start : 0;
+                var options = first && laneChange is { } progress
+                    ? ContinueLaneChange(progress.change) : Departures(id, station);
+                if (graph.Lanes[id].To == graph.Work)
+                {
+                    Relax(goal, options[0], -1);
+                    continue;
+                }
+                foreach (var leg in options)
+                    foreach (int next in graph.LegalMovements[leg.DepartureLane])
+                        Relax(next, leg, next);
+
+                void Relax(int state, PlayerRouteLeg leg, int next)
+                {
+                    float cost = current.cost + LegSeconds(sample, leg, station, next) *
+                        Weight(graph.Lanes[id], preference);
+                    if (cost >= distance[state]) return;
+                    distance[state] = cost;
+                    previous[state] = (current.state, leg);
+                    open.Add((cost, state));
+                }
+            }
+            return null;
+        }
+
+        private PlayerRouteLeg[] ContinueLaneChange(PlayerLaneChange change)
+        {
+            int fromSide = graph.Lanes[change.FromLane].Side;
+            int direction = Math.Sign(graph.Lanes[change.ToLane].Side - fromSide);
+            var options = new List<PlayerRouteLeg>();
+            foreach (var tail in Departures(change.ToLane, change.TargetAlong))
+            {
+                if ((graph.Lanes[tail.DepartureLane].Side - fromSide) * direction <= 0) continue;
+                var changes = new PlayerLaneChange[tail.LaneChanges.Count + 1];
+                changes[0] = change;
+                for (int i = 0; i < tail.LaneChanges.Count; i++) changes[i + 1] = tail.LaneChanges[i];
+                options.Add(new PlayerRouteLeg(change.FromLane, tail.DepartureLane, changes));
+            }
+            return options.ToArray();
+        }
+    }
+}

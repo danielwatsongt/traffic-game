@@ -1,0 +1,218 @@
+using Commute.Gameplay;
+using Commute.Presentation;
+using Commute.Simulation;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace Commute.Tests
+{
+    public sealed class NavigationHudTests
+    {
+        [TestCase(2564, 990)]
+        [TestCase(1920, 1080)]
+        [TestCase(1280, 720)]
+        [TestCase(1024, 576)]
+        [TestCase(800, 600)]
+        public void HudAndToolsFitWithRoomForOffers(int width, int height)
+        {
+            var normal = new NavigationHudLayout(width, height, 1, false);
+            Assert.That(normal.Panel.width * normal.UiScale / width, Is.InRange(.25f, .30f));
+            var small = new NavigationHudLayout(width, height, NavigationHud.MinSize, false);
+            var large = new NavigationHudLayout(width, height, NavigationHud.MaxSize, false);
+            Assert.That(small.Panel.width, Is.LessThan(normal.Panel.width));
+            Assert.That(large.Panel.width, Is.GreaterThan(normal.Panel.width));
+            var expandedSmall = new NavigationHudLayout(width, height, NavigationHud.MinSize, true);
+            var expandedLarge = new NavigationHudLayout(width, height, NavigationHud.MaxSize, true);
+            Assert.That(expandedLarge.Panel.width, Is.GreaterThan(expandedSmall.Panel.width));
+
+            foreach (float size in new[] { NavigationHud.MinSize, 1, NavigationHud.MaxSize })
+            foreach (bool expanded in new[] { false, true })
+            {
+                var layout = new NavigationHudLayout(width, height, size, expanded, tuning: true, diagnostics: true);
+                var viewport = new Rect(0, 0, width / layout.UiScale, height / layout.UiScale);
+                Rect[] panels = { layout.Status, layout.Tuning, layout.Diagnostics, layout.Panel, layout.Offer };
+                for (int i = 0; i < panels.Length; i++)
+                {
+                    AssertInside(viewport, panels[i]);
+                    for (int j = 0; j < i; j++)
+                        Assert.That(panels[i].Overlaps(panels[j]), Is.False, $"Panels {j} and {i}");
+                }
+
+                Rect[] hud = { layout.Map, layout.Guidance, layout.Preferences, layout.Sizing };
+                for (int i = 0; i < hud.Length; i++)
+                {
+                    AssertInside(layout.Panel, hud[i]);
+                    for (int j = 0; j < i; j++)
+                        Assert.That(hud[i].Overlaps(hud[j]), Is.False, $"GPS regions {j} and {i}");
+                }
+
+                var map = layout.MapPixels();
+                Assert.That(map.width, Is.EqualTo(map.height));
+                Assert.That(map.xMin, Is.GreaterThan(0));
+                Assert.That(map.xMax, Is.LessThan(width));
+                Assert.That(map.yMin, Is.GreaterThan(0));
+                Assert.That(map.yMax, Is.LessThan(height));
+                if (!expanded)
+                    Assert.That(layout.Panel.xMin, Is.GreaterThan(viewport.center.x));
+            }
+        }
+
+        [Test]
+        public void MapOverlaysFitInBothModesAtCompactHudSizes()
+        {
+            foreach (var (width, height) in new[] { (800, 600), (1280, 720), (2564, 990) })
+            foreach (bool fullCity in new[] { false, true })
+            {
+                float size = width == 2564 ? 1 : NavigationHud.MinSize;
+                var hud = new NavigationHudLayout(width, height, size, fullCity);
+                var map = new Rect(0, 0, hud.Map.width, hud.Map.height);
+                var overlay = new NavigationMap.OverlayLayout(map, fullCity);
+                foreach (bool hasReport in new[] { false, true })
+                {
+                    var items = new System.Collections.Generic.List<(string name, Rect rect)>
+                    {
+                        ("Mode", overlay.Mode), ("Traffic", overlay.Traffic),
+                        ("North", overlay.NorthLabel), ("Compass", overlay.Compass)
+                    };
+                    if (!fullCity)
+                    {
+                        items.AddRange(new[] { ("Zoom out", overlay.ZoomOut), ("Zoom in", overlay.ZoomIn),
+                            ("Auto", overlay.Auto), ("Orientation", overlay.Orientation) });
+                    }
+                    if (hasReport)
+                    {
+                        items.AddRange(new[] { ("Slow swatch", overlay.SlowSwatch), ("Slow", overlay.SlowLabel),
+                            ("Heavy swatch", overlay.HeavySwatch), ("Heavy", overlay.HeavyLabel) });
+                    }
+                    else items.Add(("Awaiting report", overlay.AwaitingReport));
+
+                    for (int i = 0; i < items.Count; i++)
+                    {
+                        AssertInside(map, items[i].rect);
+                        for (int j = 0; j < i; j++)
+                            Assert.That(items[i].rect.Overlaps(items[j].rect), Is.False,
+                                $"{width}x{height}, city={fullCity}: {items[i].name} and {items[j].name}");
+                    }
+
+                    foreach (var marker in new[] { overlay.Mode.center, map.center,
+                        new Vector2(map.width, 0), new Vector2(map.width, map.height) })
+                    {
+                        var work = overlay.WorkLabel(marker);
+                        AssertInside(map, work);
+                        foreach (var (name, rect) in items)
+                            Assert.That(work.Overlaps(rect), Is.False, $"Work and {name} at {marker}");
+                    }
+                }
+            }
+        }
+
+        [Test]
+        public void NewHudRestoresSavedSizeAndBoundsIt()
+        {
+            const string key = NavigationHud.SizeKey;
+            bool existed = PlayerPrefs.HasKey(key);
+            float original = PlayerPrefs.GetFloat(key);
+            try
+            {
+                PlayerPrefs.DeleteKey(key);
+                Assert.That(new NavigationHud().Size, Is.EqualTo(1));
+                new NavigationHud().SetSize(1.2f);
+                Assert.That(new NavigationHud().Size, Is.EqualTo(1.2f));
+                new NavigationHud().SetSize(5);
+                Assert.That(new NavigationHud().Size, Is.EqualTo(NavigationHud.MaxSize));
+            }
+            finally
+            {
+                if (existed) PlayerPrefs.SetFloat(key, original);
+                else PlayerPrefs.DeleteKey(key);
+                PlayerPrefs.Save();
+            }
+        }
+
+        [Test]
+        public void FullCityCompositeShowsReportedTrafficAndKeepsTheLowerRouteUnderTheBridge()
+        {
+            var city = new City();
+            city.Home = city.Junction(-1200, 0, Control.Priority);
+            int bend = city.Junction(700, 0, Control.Priority);
+            city.Work = city.Junction(700, 1200, Control.Priority);
+            int south = city.Junction(0, -1200, Control.Priority, 12);
+            int north = city.Junction(0, 1200, Control.Priority, 12);
+            city.Road(city.Home, bend, 16, oneWay: true, roadClass: RoadClass.Arterial);
+            city.Road(bend, city.Work, 16, oneWay: true);
+            city.Road(south, north, 30, oneWay: true, freeway: true);
+            var graph = city.Bake();
+            var geometry = new NavigationMapGeometry(city);
+            Assert.That(geometry.Bridges, Is.Not.Empty);
+            foreach (var bridge in geometry.Bridges) Assert.That(bridge.Road, Is.EqualTo(2));
+            Assert.That(graph.Movement(0, 1), Is.Not.Null);
+            Assert.That(graph.AllowsMovement(0, 2), Is.False);
+
+            var map = new NavigationMap(city, graph);
+            try
+            {
+                var traffic = new Traffic(graph, 37, 0);
+                var gps = new Navigation(graph, new BridgePenalty());
+                var frame = new Color32[600 * 560];
+                var viewport = new RectInt(52, 19, 512, 512);
+                var start = graph.Lanes[0].At(360, out _);
+                for (int choice = 0; choice < 3; choice++)
+                {
+                    gps.Update(traffic, 0, graph.Lanes[0].Length - 360, choice);
+                    Assert.That(gps.ActiveRoute.Legs.Count, Is.EqualTo(2));
+                    map.Composite(frame, 600, 560, viewport, gps, true, CityGeometry.Unity(start),
+                        Vector3.right, CityGeometry.Unity(graph.Nodes[city.Work]));
+                    var route = At(-350, 0);
+                    Assert.That(route.g, Is.GreaterThan(route.r));
+                    Assert.That(route.g, Is.GreaterThan(230));
+                    Assert.That(At(-1060, 0).g, Is.LessThan(200), "The completed part of the lane is unhighlighted");
+                    var cross = At(0, 0);
+                    Assert.That(cross.r, Is.GreaterThan(225), "The upper road shows the reported slowdown");
+                    Assert.That(cross.g, Is.LessThan(120), "The lower route passes beneath the freeway");
+                }
+                Assert.That(frame[0].a, Is.Zero, "Composite remains within the top-left viewport");
+
+                gps.Update(traffic, -1, 0, 0);
+                map.Composite(frame, 600, 560, viewport, gps, true, Vector3.zero, Vector3.right,
+                    CityGeometry.Unity(graph.Nodes[city.Work]));
+                Assert.That(At(-350, 0).g, Is.LessThan(200), "An unreliable match clears the route");
+
+                Color32 At(float x, float z)
+                {
+                    float scale = 511 / (city.WorldHalfSize * 2 * 1.08f);
+                    int px = viewport.x + Mathf.RoundToInt(255.5f + x * scale);
+                    int py = 560 - viewport.yMax + Mathf.RoundToInt(255.5f + z * scale);
+                    return frame[py * 600 + px];
+                }
+            }
+            finally
+            {
+                map.Dispose();
+            }
+        }
+
+        [Test]
+        public void AutoZoomWidensWithSpeedAndHasAnUpperLimit()
+        {
+            Assert.That(NavigationMap.AutoSpan(0), Is.EqualTo(750));
+            Assert.That(NavigationMap.AutoSpan(18), Is.GreaterThan(NavigationMap.AutoSpan(0)));
+            Assert.That(NavigationMap.AutoSpan(37), Is.GreaterThan(NavigationMap.AutoSpan(18)));
+            Assert.That(NavigationMap.AutoSpan(90), Is.EqualTo(NavigationMap.AutoSpan(37)));
+        }
+
+        private sealed class BridgePenalty : ITrafficReportingProvider
+        {
+            public string Name => "Bridge slowdown";
+            public TrafficSample Report(TrafficSample sample) =>
+                sample.WithCosts((lane, observation) => observation.CostSeconds + (lane == 2 ? 120 : 0));
+        }
+
+        private static void AssertInside(Rect outer, Rect inner)
+        {
+            Assert.That(inner.xMin, Is.GreaterThanOrEqualTo(outer.xMin));
+            Assert.That(inner.yMin, Is.GreaterThanOrEqualTo(outer.yMin));
+            Assert.That(inner.xMax, Is.LessThanOrEqualTo(outer.xMax + .01f));
+            Assert.That(inner.yMax, Is.LessThanOrEqualTo(outer.yMax + .01f));
+        }
+    }
+}
