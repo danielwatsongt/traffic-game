@@ -31,6 +31,7 @@ namespace Commute.Simulation
         public float Along, Speed, Desired, Headway, Courtesy, ConnectorT, LastAcceleration;
         internal float PreviousAlong, ObservedPreviousAlong;
         internal int JunctionTick;
+        internal int LastZipperExitTick = -1;
         internal int SurfaceStopTicks;
         internal bool SurfaceCommitted;
         internal float ObservedAlong, ObservedSpeed;
@@ -566,10 +567,10 @@ namespace Commute.Simulation
         private float Acceleration(Driver car, int lane, float desired)
         {
             Leader(car, lane, out float gap, out float speed);
-            return Follow(car, desired, gap, speed);
+            return Follow(car, desired, gap, speed, MergeFollowingBlend(car, Network.Lanes[lane]));
         }
 
-        private float Follow(Driver car, float desired, float gap, float leaderSpeed)
+        private float Follow(Driver car, float desired, float gap, float leaderSpeed, float mergeBlend = 0)
         {
             float closing = car.Speed - leaderSpeed;
             var road = Network.Lanes[car.Lane].Class;
@@ -581,6 +582,8 @@ namespace Commute.Simulation
             if (surface) headway *= .9f;
             float standstillGap = surface ? .95f + .45f * car.FollowingGapVariation :
                 2 + 1.25f * car.FollowingGapVariation;
+            headway += (.65f - headway) * mergeBlend;
+            standstillGap += (1.25f - standstillGap) * mergeBlend;
             float targetGap = standstillGap +
                 Math.Max(0, car.Speed * headway + car.Speed * closing / 5.5f);
             float ratio = car.Speed / Math.Max(1, desired);
@@ -995,6 +998,7 @@ namespace Commute.Simulation
         {
             crossings[lane.To].Remove(car);
             car.InJunction = false;
+            if (IsZipperMerge(lane.To, car.Next)) car.LastZipperExitTick = Tick;
             car.Lane = car.Next;
             car.RouteIndex++;
             car.Next = -1;
@@ -1110,6 +1114,7 @@ namespace Commute.Simulation
         private void CompleteRecovery(Driver car)
         {
             car.Displaced = false;
+            car.LastZipperExitTick = -1;
             car.WaitTicks = car.StoppedTicks = 0;
             car.SurfaceStopTicks = 0;
             car.SurfaceCommitted = false;

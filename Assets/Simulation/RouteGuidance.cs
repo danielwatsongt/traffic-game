@@ -5,7 +5,7 @@ namespace Commute.Simulation
 {
     public enum NavigationStatus { NoRoadMatch, FindingRoute, EnRoute, Arrived }
 
-    public enum ManeuverKind { Continue, Turn, UTurn, LaneChange, EnterRamp, Exit, Merge, Fork, Arrival }
+    public enum ManeuverKind { Continue, Turn, UTurn, EnterRamp, Exit, Merge, Fork, Arrival }
 
     public enum ManeuverArrow { Straight, Left, Right, SlightLeft, SlightRight, UTurn, Destination }
 
@@ -49,12 +49,7 @@ namespace Commute.Simulation
                     float along = i == 0 ? route.StartAlong : 0;
                     foreach (var change in leg.LaneChanges)
                     {
-                        var source = graph.Lanes[change.FromLane];
-                        var target = graph.Lanes[change.ToLane];
                         distance += Math.Max(0, change.StartAlong - along);
-                        Add(new RouteManeuver(ManeuverKind.LaneChange,
-                            target.Side < source.Side ? ManeuverArrow.Left : ManeuverArrow.Right,
-                            Label(target), distance, source.Id, target.Id, along > change.StartAlong));
                         distance += change.MetersFrom(graph, along);
                         along = change.TargetAlong;
                     }
@@ -118,7 +113,9 @@ namespace Commute.Simulation
             else if (FindBranch(graph, from, to, heading) is { } other)
             {
                 kind = ManeuverKind.Fork;
-                arrow = SlightArrow(Side(heading, HorizontalOffset(LookAhead(to) - LookAhead(other))));
+                arrow = alignment >= .95f && Label(from) == Label(to) && Label(to) != Label(other)
+                    ? ManeuverArrow.Straight
+                    : SlightArrow(Side(heading, HorizontalOffset(LookAhead(to) - LookAhead(other))));
             }
             else if (alignment < .82f && control != Control.Merge)
             {

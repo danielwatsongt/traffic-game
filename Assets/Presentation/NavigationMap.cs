@@ -419,23 +419,26 @@ namespace Commute.Presentation
             float enter = 0, exit = 1;
             Clip(anchor, destination - anchor, bounds, ref enter, ref exit);
             workMarker = Vector2.Lerp(anchor, destination, exit);
-            Mark(workMarker, 9, Casing);
-            Mark(workMarker, 6, Destination);
+            var bearing = (destination - at).normalized;
+            Arrow(workMarker, bearing == Vector2.zero ? Vector2.up : bearing, .8f, Destination);
+            Arrow(at, renderedView.Direction(heading), 1, Color.white);
 
-            var direction = renderedView.Direction(heading);
-            var cross = new Vector2(direction.y, -direction.x);
-            for (int i = -8; i <= 13; i++)
+            void Arrow(Vector2 center, Vector2 direction, float scale, Color32 color)
             {
-                int half = Mathf.RoundToInt(Mathf.Lerp(8, 0, (i + 8) / 21f));
-                for (int j = -half; j <= half; j++) Mark(at + direction * i + cross * j, 3, Casing);
-            }
-            for (int i = -8; i <= 13; i++)
-            {
-                int half = Mathf.RoundToInt(Mathf.Lerp(8, 0, (i + 8) / 21f));
-                for (int j = -half; j <= half; j++) Mark(at + direction * i + cross * j, 1, Color.white);
-            }
+                var cross = new Vector2(direction.y, -direction.x);
+                Fill(3, Casing);
+                Fill(1, color);
 
-            void Mark(Vector2 p, int radius, Color32 color) => Dot(p, radius, color, pixels);
+                void Fill(int radius, Color32 ink)
+                {
+                    for (int i = -8; i <= 13; i++)
+                    {
+                        int half = Mathf.RoundToInt(Mathf.Lerp(8, 0, (i + 8) / 21f));
+                        for (int j = -half; j <= half; j++)
+                            Dot(center + (direction * i + cross * j) * scale, radius, ink, pixels);
+                    }
+                }
+            }
         }
 
         private void Line(N3 from, N3 to, int radius, Color32 color, Color32[] target,

@@ -53,6 +53,19 @@ namespace Commute.Simulation
                         return ReplanMissedExit(car, id, continuation, gate.Outbound);
                 }
             }
+
+            // A collector ramp can also commit a driver to a different corridor.
+            foreach (int id in legal)
+            {
+                var departure = Network.Lanes[id];
+                if (departure.Freeway || Network.PlayerOnly(departure)) continue;
+                foreach (var gate in Network.Trips.Gateways)
+                {
+                    var continuation = TrafficRoute(departure.To, gate.Outbound, Cost, approach.To);
+                    if (continuation.Length != 0 || departure.To == gate.Outbound)
+                        return ReplanMissedExit(car, id, continuation, gate.Outbound);
+                }
+            }
             return -1;
         }
 
@@ -131,9 +144,22 @@ namespace Commute.Simulation
             return Math.Max(-4, braking);
         }
 
+        private bool IsZipperMerge(int node, int receivingLane) =>
+            receivingLane >= 0 && Network.Trips != null && Network.Trips.MergeNames.ContainsKey(node) &&
+            Network.FeederLanes[receivingLane].Length > 1;
+
+        private float MergeFollowingBlend(Driver car, Lane lane)
+        {
+            float approach = IsZipperMerge(lane.To, car.Next)
+                ? Math.Clamp(1 - (lane.Length - car.Along) / 65, 0, 1) : 0;
+            float departure = car.LastZipperExitTick >= 0
+                ? Math.Clamp(1 - (Tick - car.LastZipperExitTick) * Dt / 6, 0, 1) : 0;
+            return Math.Max(approach, departure);
+        }
+
         private Driver CompetingFeeder(Driver car, Lane approach, float distance)
         {
-            if (!Network.Trips.MergeNames.ContainsKey(approach.To)) return null;
+            if (!IsZipperMerge(approach.To, car.Next)) return null;
             float eta = distance / Math.Max(5, car.Speed);
             if (eta > 3.5f) return null;
             foreach (int id in Network.FeederLanes[car.Next])
@@ -199,15 +225,17 @@ namespace Commute.Simulation
         {
             var movement = Network.Movement(lane.Id, car.Next);
             var lead = FreewayLead(car, lane, movement, -distance);
-            float following = Follow(car, desired, lead.Gap, lead.Speed);
+            float following = Follow(car, desired, lead.Gap, lead.Speed, MergeFollowingBlend(car, lane));
             if (following < acceleration - .05f && following < -.3f) car.BrakeReason = lead.Reason;
             acceleration = Math.Min(acceleration, following);
 
             if (CompetingFeeder(car, lane, distance) != null)
             {
-                // Open a moving slot for the other feeder. Braking increases only
-                // as the remaining distance becomes too short to yield gradually.
-                float yield = Math.Max(-1.7f, (MathF.Sqrt(3.4f * distance) - car.Speed) / Dt);
+                // Roll toward the entry while the other feeder takes its turn.
+                // The admission check still holds the car if the slot is occupied.
+                const float crawlSpeed = 2.5f;
+                float yieldSpeed = MathF.Sqrt(crawlSpeed * crawlSpeed + 3.4f * distance);
+                float yield = Math.Max(-1.7f, (yieldSpeed - car.Speed) / Dt);
                 if (yield < acceleration)
                 {
                     acceleration = yield;
@@ -246,7 +274,7 @@ namespace Commute.Simulation
             if (car.Id == SlowDriver) desired *= .65f;
             if (car.Id == FastDriver) desired *= 1.12f;
             car.TargetSpeed = desired;
-            float acceleration = Follow(car, desired, lead.Gap, lead.Speed);
+            float acceleration = Follow(car, desired, lead.Gap, lead.Speed, MergeFollowingBlend(car, lane));
             car.BrakeReason = acceleration < -.3f ? (float.IsPositiveInfinity(lead.Gap) ? "Ramp curve speed" : lead.Reason) : "";
             car.Speed = Math.Max(0, car.Speed + acceleration * Dt);
             float progress = Math.Min(car.Speed * Dt, Math.Max(0, lead.Gap));

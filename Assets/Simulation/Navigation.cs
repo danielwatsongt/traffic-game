@@ -157,7 +157,6 @@ namespace Commute.Simulation
             string side = next.Arrow is ManeuverArrow.Left or ManeuverArrow.SlightLeft ? "left" : "right";
             string instruction = next.Kind switch
             {
-                ManeuverKind.LaneChange => $"Move one lane {side}",
                 ManeuverKind.Turn => $"Turn {side} onto {next.RoadName}",
                 ManeuverKind.UTurn => "Make a U-turn",
                 ManeuverKind.EnterRamp => $"Enter {next.RoadName}",

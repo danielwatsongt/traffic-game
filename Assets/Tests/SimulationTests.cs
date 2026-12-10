@@ -238,15 +238,12 @@ namespace Commute.Tests
             Assert.That(earlier.Legs[1].EntryLane, Is.EqualTo(459));
             Assert.That(graph.AllowsMovement(lane.Id, 459), Is.False);
             var change = earlier.Legs[0].LaneChanges[0];
-            Assert.That(gps.UpcomingManeuver.Value.Kind, Is.EqualTo(ManeuverKind.LaneChange));
-            Assert.That(gps.UpcomingManeuver.Value.Arrow, Is.EqualTo(ManeuverArrow.Right));
-            var following = gps.FollowingManeuver.Value;
-            Assert.That(following.Kind, Is.EqualTo(ManeuverKind.LaneChange));
-            Assert.That(earlier.Legs.Skip(1).SelectMany(leg => leg.LaneChanges).Select(item => (item.FromLane, item.ToLane)),
-                Does.Contain((following.FromLane, following.ToLane)));
+            var upcoming = gps.UpcomingManeuver.Value;
+            Assert.That(upcoming.Kind, Is.EqualTo(ManeuverKind.Exit));
+            Assert.That(upcoming.ToLane, Is.EqualTo(376));
             float laneTravel = change.StartAlong - earlier.StartAlong + change.EndAlong - change.StartAlong +
                 graph.Lanes[change.ToLane].Length - change.TargetAlong;
-            Assert.That(following.DistanceMeters, Is.GreaterThan(laneTravel));
+            Assert.That(upcoming.DistanceMeters, Is.GreaterThan(laneTravel));
 
             UpdateAt(lane.Length - 5);
             var recovery = gps.ActiveRoute;
@@ -319,6 +316,7 @@ namespace Commute.Tests
                 target.At(change.TargetAlong, out _));
             float length = change.EndAlong - change.StartAlong;
             float following = gps.FollowingManeuver.Value.DistanceMeters;
+            float exitDistance = gps.UpcomingManeuver.Value.DistanceMeters;
             foreach (float advanced in new[] { 5f, 27f, 44f })
             {
                 Drive(advanced);
@@ -326,9 +324,11 @@ namespace Commute.Tests
                 Assert.That(gps.RouteRevision, Is.EqualTo(revision));
                 Assert.That(gps.ActiveRoute.Legs, Is.SameAs(route.Legs));
                 Assert.That(gps.ActiveRoute.StartAlong, Is.EqualTo(advanced).Within(.05f));
-                Assert.That(gps.UpcomingManeuver.Value.Kind, Is.EqualTo(ManeuverKind.LaneChange));
-                Assert.That(gps.UpcomingManeuver.Value.InProgress, Is.True);
-                Assert.That(gps.UpcomingManeuver.Value.DistanceMeters, Is.Zero);
+                Assert.That(gps.UpcomingManeuver.Value.Kind, Is.EqualTo(ManeuverKind.Exit));
+                Assert.That(gps.UpcomingManeuver.Value.ToLane, Is.EqualTo(376));
+                Assert.That(gps.UpcomingManeuver.Value.InProgress, Is.False);
+                Assert.That(gps.UpcomingManeuver.Value.DistanceMeters, Is.EqualTo(exitDistance -
+                    MathF.Sqrt(length * length + diagonal * diagonal) * advanced / length).Within(.06f));
                 Assert.That(gps.FollowingManeuver.Value.DistanceMeters, Is.LessThanOrEqualTo(following));
                 following = gps.FollowingManeuver.Value.DistanceMeters;
                 Assert.That(gps.RemainingTripMeters, Is.EqualTo(meters -
@@ -1278,6 +1278,69 @@ namespace Commute.Tests
             for (int tick = 0; tick < 3000 && traffic.Active > 0; tick++)
                 traffic.Step(Array.Empty<Obstacle>());
             Assert.That(traffic.CompletedJourneys, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void DriverOnCollectorRampCanRecoverToReachableGateway()
+        {
+            var graph = City.FreewayRevolution(197).Bake();
+            var approach = graph.Lanes[530];
+            var planned = graph.Lanes[531];
+            const int unreachableDestination = 235;
+            Assert.That(graph.AllowsMovement(approach.Id, planned.Id), Is.False);
+            Assert.That(graph.LegalMovements[approach.Id], Is.EqualTo(new[] { 324 }));
+            Assert.That(graph.Route(113, unreachableDestination, lane => lane.Length / lane.Speed,
+                includePlayerReturns: false), Is.Empty);
+
+            var traffic = new Traffic(graph, 197, 0);
+            var driver = new Driver { Id = 1687, Lane = approach.Id, Along = approach.Length,
+                Desired = 1, Headway = 1.2f, Destination = unreachableDestination,
+                Route = new[] { planned.Id } };
+            traffic.Drivers.Add(driver);
+
+            for (int tick = 0; tick < 200 && driver.Lane == approach.Id; tick++)
+                traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(driver.Lane, Is.EqualTo(324));
+            Assert.That(graph.IsExternalDestination(driver.Destination), Is.True);
+            Assert.That(driver.Route.All(id => !graph.PlayerOnly(graph.Lanes[id])), Is.True);
+
+            for (int tick = 0; tick < 5000 && traffic.Active > 0; tick++)
+                traffic.Step(Array.Empty<Obstacle>());
+            Assert.That(traffic.CompletedJourneys, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void CloverleafZipperAlternatesBetweenMovingFeeders()
+        {
+            var graph = City.FreewayRevolution(197).Bake();
+            var receiving = graph.Lanes[540];
+            var feeders = graph.FeederLanes[receiving.Id];
+            Assert.That(feeders, Is.EqualTo(new[] { 538, 539 }));
+            var traffic = new Traffic(graph, 197, 0);
+            foreach (int feeder in feeders)
+            {
+                var approach = graph.Lanes[feeder];
+                for (int i = 0; i < 5; i++)
+                    traffic.Drivers.Add(new Driver { Id = (feeder - 538) * 10 + i, Lane = feeder,
+                        Along = approach.Length - 25 - i * 12, Speed = 9, Desired = 1, Headway = 1.4f,
+                        Destination = receiving.To, Route = new[] { receiving.Id }, ChangeTick = int.MaxValue / 2 });
+            }
+
+            var admitted = new System.Collections.Generic.List<Driver>();
+            var order = new System.Collections.Generic.List<int>();
+            const int dischargeTicks = 440;
+            for (int tick = 0; tick < dischargeTicks && order.Count < 10; tick++)
+            {
+                traffic.Step(Array.Empty<Obstacle>());
+                foreach (var driver in traffic.Drivers.Where(driver => feeders.Contains(driver.Lane)))
+                {
+                    Assert.That(driver.StopReason, Is.Not.EqualTo("Yielding at congested merge"));
+                    if (!driver.InJunction || admitted.Contains(driver)) continue;
+                    admitted.Add(driver);
+                    order.Add(driver.Lane);
+                }
+            }
+            Assert.That(order, Is.EqualTo(Enumerable.Range(0, 10).Select(i => feeders[i % 2])));
         }
 
         [Test]

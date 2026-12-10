@@ -132,7 +132,6 @@ namespace Commute.Presentation
 
         private static string ActionLabel(ManeuverKind kind) => kind switch
         {
-            ManeuverKind.LaneChange => "CHANGE LANES",
             ManeuverKind.EnterRamp => "TAKE RAMP",
             ManeuverKind.Exit => "TAKE EXIT",
             ManeuverKind.Merge => "MERGE",
