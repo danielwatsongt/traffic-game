@@ -47,3 +47,34 @@ Only interrupt the human when:
 - Prefer a 2564 x 990 game window for builds handed to the user when feasible.
 - Keep QA and benchmark launch settings consistent with their comparison runs.
 - Point the user to the latest executable in its build directory. Create a ZIP only when requested.
+
+## Session execution reporting
+
+- Maintain a concise, durable execution report in the repository for every
+  development session, including partial sessions and handoffs. For epic work,
+  append session entries to the existing epic execution record; otherwise use
+  a dedicated report under docs. Update at meaningful checkpoints so an
+  interrupted session does not lose all progress.
+- Record session identifier, date, project/branch, issue references, model
+  identifier, reasoning effort (including persistent mode if applicable),
+  and Codex CLI version when available. Record model or effort changes.
+- Record elapsed wall-clock time and input, cached input, output, reasoning
+  and total tokens where available, with units and source. Record five-hour
+  and weekly usage-limit snapshots and resets when available; distinguish
+  account-wide snapshots from session-specific consumption.
+- Prefer actual runtime metadata or read-only local session-log extraction.
+  Extract only necessary metadata, not conversation transcripts, credentials,
+  or unrelated project data. Do not commit raw session logs or secrets.
+  Mark unavailable metrics as unavailable; never invent or estimate them
+  without clearly labeling the estimate.
+- Avoid double-counting cumulative token counters, cached input (a subset of
+  input), or reasoning tokens included in output. Distinguish cumulative
+  snapshots from incremental usage. For resumed sessions, record only new
+  consumption when it can be determined reliably.
+- Summarize work completed, commits, tests run and results, relevant benchmark
+  measurements, build paths, outstanding issues, blockers, and next steps.
+  Distinguish verified results from pending human QA.
+- At epic completion, aggregate non-overlapping session metrics in the
+  execution report and summarize them in the PR. Keep reporting lightweight
+  and do not delay implementation or fabricate final metrics that are not
+  yet observable.
