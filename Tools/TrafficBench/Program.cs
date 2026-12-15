@@ -12,6 +12,11 @@ var city = args.Contains("--sprint-0") ? City.FirstCommute()
     : args.Contains("--sprint-2") ? City.FreewayRevolution(Option("--seed", City.DefaultWorldSeed))
     : City.BuildingTheCity(Option("--seed", City.DefaultWorldSeed), Option("--blocks", 13));
 var graph = city.Bake();
+if (args.Contains("--director-review"))
+{
+    Environment.ExitCode = DirectorReview.Run(graph, args);
+    return;
+}
 if (args.Contains("--intersection-review"))
 {
     Environment.ExitCode = IntersectionReview.Run(graph);
