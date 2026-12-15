@@ -901,6 +901,7 @@ namespace Commute.Simulation
                 var d4Northeast = movements.Single(test => test.Name == "D4 A northeast off-ramp");
                 AddD5EastTurnLanes(d5East);
                 SignalWideArterialJunctions();
+                city.StreetWorks = new StreetWorks(city, junctions);
                 int[] Stops(params string[] names) => names.Select(name => junctions[name]).ToArray();
                 city.Trips = new RegionalTrips
                 {
