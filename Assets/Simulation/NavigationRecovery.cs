@@ -35,16 +35,23 @@ namespace Commute.Simulation
         {
             velocity.Y = 0;
             forward.Y = 0;
-            var direction = velocity.LengthSquared() > 1.44f ? velocity :
+            bool slow = velocity.LengthSquared() <= 1.44f;
+            var direction = !slow ? velocity :
                 travel.LengthSquared() > .5f ? travel : forward;
             if (direction.LengthSquared() < .001f) direction = Vector3.UnitZ;
             direction = Vector3.Normalize(direction);
-            if (lastPosition is { } last && Vector3.Dot(direction, travel) < -.5f &&
+            if (lastPosition is { } last && (slow || Vector3.Dot(direction, travel) < -.5f) &&
                 MatchedLane >= 0 && Vector3.DistanceSquared(last, position) < 400)
             {
-                // A spin, shunt or moment of braking must not turn the route around.
-                reverseDistance += Math.Max(0, Vector3.Dot(position - last, direction));
+                // Count net travel even at a crawl. Pauses retain progress, while
+                // rocking back and forth or pivoting in place cannot accumulate it.
+                reverseDistance = Math.Max(0, reverseDistance - Vector3.Dot(position - last, travel));
                 if (reverseDistance < 5) direction = travel;
+                else
+                {
+                    if (slow) direction = -travel;
+                    reverseDistance = 0;
+                }
             }
             else reverseDistance = 0;
             lastPosition = position;
@@ -145,6 +152,14 @@ namespace Commute.Simulation
             var p = rail.Point(light, s, 0);
             if (Math.Abs(position.Y - p.Y) > 2.4f ||
                 HorizontalDistance(p, position) > 3.4f + (light ? rail.LoopOffset(s) : 0)) return false;
+
+            // A platform or parapet can separate a nearby pose from the track.
+            // Probe the short access leg to either berth before tracing the line.
+            bool OnTrack(Vector3 center) =>
+                HorizontalDistance(position, center) <= 1 && Math.Abs(position.Y - center.Y) < 1.25f ||
+                CanReach != null && CanReach(position, center);
+            if (!OnTrack(rail.Point(light, s)) &&
+                (!light || rail.LoopOffset(s) == 0 || !OnTrack(rail.Point(true, s, -1)))) return false;
 
             // Traced rail is only a distance estimate to known vehicle openings.
             // The route search starts on the crossing's road, never on a track.

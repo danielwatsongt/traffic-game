@@ -544,6 +544,30 @@ namespace Commute.Tests
         }
 
         [Test]
+        public void SlowReverseCountsNetTravelAcrossPauses()
+        {
+            var graph = City.FreewayRevolution().Bake();
+            var pair = graph.Rail.Crossings.Single(c => c.Id == "H3").Lanes;
+            var lane = graph.Lanes[pair[0].Lane];
+            var gps = new Navigation(graph);
+            var origin = lane.At(lane.Length * .5f, out var heading);
+            gps.Match(origin, heading, heading * 8);
+            for (int i = 0; i < 4; i++)
+            {
+                gps.Match(origin - heading, heading, -heading);
+                gps.Match(origin, heading, heading);
+            }
+            for (int i = 1; i <= 10; i++)
+            {
+                var point = origin - i * heading;
+                gps.Match(point, heading, -heading);
+                gps.Match(point, -heading, System.Numerics.Vector3.Zero);
+                if (i < 5) Assert.That(gps.MatchedLane, Is.EqualTo(lane.Id));
+            }
+            Assert.That(gps.MatchedLane, Is.EqualTo(pair[1].Lane));
+        }
+
+        [Test]
         public void PassingEitherWayOnRavineRoadPreservesGuidanceOnTheFarVerge()
         {
             var graph = City.FreewayRevolution().Bake();
@@ -614,6 +638,29 @@ namespace Commute.Tests
             Assert.That(gps.Recovering, Is.False);
             Assert.That(gps.Status, Is.EqualTo(NavigationStatus.EnRoute));
             Assert.That(gps.MatchedLane, Is.EqualTo(lane.Id));
+        }
+
+        [TestCase(true, 285)]
+        [TestCase(false, 986)]
+        public void RailRecoveryChecksAccessAcrossTheParapet(bool light, float north)
+        {
+            var graph = City.FreewayRevolution().Bake();
+            var traffic = new Traffic(graph, 197, 0);
+            var s = graph.Rail.DistanceAtZ(light, north);
+            var center = graph.Rail.Point(light, s);
+            var outside = center + System.Numerics.Vector3.UnitX * 3;
+            var gps = new Navigation(graph) { CanReach = (_, _) => false };
+            gps.Match(outside, System.Numerics.Vector3.UnitZ);
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, 0);
+            Assert.That(gps.Recovering, Is.True);
+            Assert.That(gps.RecoveryCrossing, Is.Null);
+            Assert.That(gps.RecoveryTarget, Is.Null);
+            gps.InvalidateMatch();
+            gps.CanReach = (_, to) => System.Numerics.Vector3.Distance(to, center) < .01f;
+            gps.Match(outside, System.Numerics.Vector3.UnitZ);
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, 0);
+            Assert.That(gps.RecoveryCrossing, Is.Not.Null);
+            Assert.That(gps.RecoveryCrossing.Light, Is.EqualTo(light));
         }
 
         [Test]
