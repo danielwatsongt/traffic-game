@@ -41,7 +41,12 @@ namespace Commute.Presentation
         private static readonly string[] RouteLabels = { "Arterial", "Freeway", "Backroads" };
         private static float corridorDemand;
         private static int lightDemand, normalDemand, heavyDemand;
-        private Director director;
+        private GodDirector director;
+        private GodPanel godPanel;
+        private bool showGod;
+        private int[] auditRoute;
+        private int auditIndex;
+        private float auditAlong;
         private CommuteRun run;
         private const float RegionalCommuteDeadline = 15 * 60;
         private float deadline;
@@ -238,7 +243,7 @@ namespace Commute.Presentation
             if (validateDrive || audit)
             {
                 routeChoice = Mathf.Clamp(selected, 0, RouteLabels.Length - 1);
-                director.Enabled = !audit && Environment.GetCommandLineArgs().Contains("-commute-director");
+                director.Command("Enable", value: args.Contains("-commute-director") ? 1 : 0);
                 int.TryParse(Argument("-commute-time", "1"), out int multiplier);
                 requestedRate = Mathf.Clamp(multiplier, 1, 100);
                 manualDrive = requestedRate > 1 || Argument("-commute-method") == "manual";
@@ -281,9 +286,14 @@ namespace Commute.Presentation
         {
             traffic = new Traffic(graph, seed, testing ? 0 : demand) { CorridorDemand = corridorDemand };
             traffic.SpawnExclusion = auditTicks > 0 ? null : CityGeometry.Numeric(commuteStart);
-            gps = new Navigation(graph);
+            var suite = new DirectorSuite(seed);
+            director = suite.Director;
+            godPanel = new GodPanel();
+            showGod = false;
+            gps = new Navigation(graph, suite.Reporting);
             routeOffers = new RouteOffers(gps, offerMinimumSavings, offerCooldown, offerExpiry, offerLeadTime);
-            director = new Director(seed);
+            if (int.TryParse(Argument("-commute-intensity"), out int intensity))
+                director.Command("Intensity", value: intensity);
             run = new CommuteRun();
             inspectedNpc = -1;
             junctionCursor = -1;
@@ -300,6 +310,9 @@ namespace Commute.Presentation
         {
             if (!testing) bridge.WarmUp(600, finishWhenFilled: graph.Trips != null && !validation);
             simulationStartTick = traffic.Tick;
+            director.Begin(simulationStartTick);
+            if (auditTicks > 0)
+                auditRoute = graph.Route(graph.Home, graph.Work, lane => lane.Length / lane.Speed);
             traffic.InitialFill = false;
             if (auditTicks == 0 && !player.PlacementClear(player.Body.position, player.Body.rotation) && !PlaceOnRoad())
                 throw new InvalidOperationException("No clear supported position for the commuter");
@@ -359,10 +372,24 @@ namespace Commute.Presentation
                 if (auditTicks > 0) AuditTraffic();
                 else if (debug) bridge.AuditTrajectories();
                 world.UpdateSignals(traffic);
-                RefreshNavigation();
+                bool probe = auditTicks > 0 && director.Enabled && auditRoute.Length > 0;
+                float observedSpeed = player.Speed;
+                if (probe)
+                {
+                    var segment = graph.Lanes[auditRoute[auditIndex]];
+                    observedSpeed = segment.Speed * .8f;
+                    auditAlong += observedSpeed * Traffic.Dt;
+                    if (auditAlong >= segment.Length)
+                    {
+                        auditAlong -= segment.Length;
+                        auditIndex = (auditIndex + 1) % auditRoute.Length;
+                        segment = graph.Lanes[auditRoute[auditIndex]];
+                    }
+                    gps.Update(traffic, segment.Id, segment.Length - auditAlong, routeChoice);
+                }
+                else RefreshNavigation();
                 if (!testing)
                 {
-                    director.Step(traffic, bridge.PlayerLane, deadline - run.Elapsed, arrived: run.Arrival >= 0);
                     if (run.Arrival < 0)
                     {
                         run.Step(Traffic.Dt, (player.Body.position - destination).sqrMagnitude < 21 * 21, player.Speed);
@@ -372,6 +399,11 @@ namespace Commute.Presentation
                             routeOffers.ClearInvalidOffer(Time.unscaledTimeAsDouble);
                         }
                     }
+                    int lane = gps.MatchedLane;
+                    float along = lane < 0 ? 0 : graph.Lanes[lane].Length - gps.Remaining;
+                    director.Step(traffic, lane, along, observedSpeed, deadline - run.Elapsed, gps, routeOffers, run.Arrival >= 0);
+                    if ((driveValidation != null || probe) && director.Enabled)
+                        routeOffers.Update((traffic.Tick - simulationStartTick) * (double)Traffic.Dt, observedSpeed);
                 }
             }
         }
@@ -395,7 +427,7 @@ namespace Commute.Presentation
             var queues = traffic.Drivers.Where(car => car.StoppedTicks > 20).GroupBy(car => car.StopReason)
                 .Select(group => $"{group.Key}={group.Count()}");
             long managed = GC.GetTotalMemory(false) / 1048576;
-            Debug.Log($"AUDIT seconds={(tick - 600) * Traffic.Dt:F1} active={traffic.Active} visible={bridge.Visible} " +
+            Debug.Log($"AUDIT directorStarts={director.Starts} seconds={(tick - 600) * Traffic.Dt:F1} active={traffic.Active} visible={bridge.Visible} " +
                 $"freeway={freeway} surface={traffic.Active - freeway} stopped={stopped} " +
                 $"maxStop={traffic.Drivers.Select(car => car.StoppedTicks).DefaultIfEmpty().Max() * Traffic.Dt:F1} " +
                 $"journeys={traffic.CompletedJourneys} unsupported={bridge.Unsupported} " +
@@ -406,7 +438,8 @@ namespace Commute.Presentation
                 $"queues=[{string.Join(", ", queues)}] extended={traffic.ExtendedTrips} repairs={traffic.RouteRepairs} {bridge.LifecycleSummary}");
             if (tick >= auditTicks)
                 Application.Quit(bridge.Unsupported == 0 && bridge.ElevatedErrors == 0 && bridge.ProxyErrors == 0 &&
-                    bridge.VisibleRemovals == 0 ? 0 : 4);
+                    bridge.VisibleRemovals == 0 && (!director.Enabled || director.Intensity == 0 ||
+                        director.Starts > 0 || tick < 1800) ? 0 : 4);
         }
 
         private static double RealSeconds() => (double)System.Diagnostics.Stopwatch.GetTimestamp() /
@@ -446,13 +479,24 @@ namespace Commute.Presentation
                 return;
             }
             var key = Keyboard.current;
+            if (key?.f9Key.wasPressedThisFrame == true && !testing)
+            {
+                showGod = !showGod;
+                if (showGod)
+                {
+                    debug = diagnostics = false;
+                    godPanel.Open(director);
+                }
+            }
             if (key?.f3Key.wasPressedThisFrame == true)
             {
+                showGod = false;
                 debug = !debug;
                 if (debug) diagnostics = false;
             }
             if (key?.f4Key.wasPressedThisFrame == true)
             {
+                showGod = false;
                 diagnostics = !diagnostics;
                 if (diagnostics) debug = false;
             }
@@ -603,6 +647,7 @@ namespace Commute.Presentation
             var timer = System.Diagnostics.Stopwatch.StartNew();
             player.gameObject.SetActive(false);
             Destroy(player.gameObject);
+            director.Command("Clear");
             bridge.Dispose();
             seed = nextSeed;
             seedEntry = seed.ToString();
@@ -630,7 +675,7 @@ namespace Commute.Presentation
                 return;
             }
             var layout = new NavigationHudLayout(Screen.width, Screen.height, navigationHud.Size, mapLarge,
-                player.Tuning, debug || diagnostics);
+                player.Tuning && !showGod, debug || diagnostics || showGod);
             var matrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(layout.UiScale, layout.UiScale, 1));
             if (!testing && routeOffers.Pending is { } offer)
@@ -642,7 +687,8 @@ namespace Commute.Presentation
             if (navigationMap.Draw(layout.Map, gps, mapLarge, player.Body.position, player.transform.forward, destination))
                 mapLarge = !mapLarge;
             DrawStatus(layout.Status);
-            if (player.Tuning) Tuning(layout.Tuning);
+            if (showGod) godPanel.Draw(director, () => Restart(false, demand));
+            else if (player.Tuning) Tuning(layout.Tuning);
             if (debug) DebugPanel(new Rect(layout.Diagnostics.x, layout.Diagnostics.y,
                 layout.Diagnostics.width, Mathf.Min(layout.Diagnostics.height, 730)));
             if (diagnostics) DrawDiagnostics(new Rect(layout.Diagnostics.x, layout.Diagnostics.y,
@@ -657,7 +703,7 @@ namespace Commute.Presentation
             GUILayout.Label(testing ? "HANDLING PROVING GROUND" : "BE THERE IN FIVE");
             GUILayout.Label(Mathf.RoundToInt(player.Speed * 3.6f) + " km/h   " + Clock(run.Elapsed) +
                 " elapsed   " + (run.Elapsed < deadline ? Clock(deadline - run.Elapsed) + " left" : "LATE"));
-            GUILayout.Label(diagnosticsHeld ? "F5 resume simulation" : "M map   C camera   Backspace recover   F4 debug");
+            GUILayout.Label(diagnosticsHeld ? "F5 resume simulation" : "M map   C camera   Backspace recover   F4 debug   F9 God");
             GUILayout.BeginHorizontal();
             if (GUILayout.Button(testing ? "Commute" : "Test track")) Restart(!testing, demand);
             if (GUILayout.Button("Restart")) Restart(testing, demand);
@@ -767,12 +813,14 @@ namespace Commute.Presentation
             if (gps.ReportedTraffic is { } report)
                 GUILayout.Label($"{gps.ReportingProviderName}   Sample age {(traffic.Tick - report.SourceTick) * Traffic.Dt:F2}s");
             GUILayout.Label($"Offer provenance   {routeOffers.Provenance}");
-            director.Enabled = GUILayout.Toggle(director.Enabled, "Inconvenience director");
-            director.Probability = Slider("Intervention probability", director.Probability, 0, 1);
+            bool enabledNow = GUILayout.Toggle(director.Enabled, "Inconvenience director   F9 powers");
+            if (enabledNow != director.Enabled) director.Command("Enable", value: enabledNow ? 1 : 0);
+            int pressure = Mathf.RoundToInt(Slider("Director intensity", director.Intensity, 0, 100));
+            if (pressure != director.Intensity) director.Command("Intensity", value: pressure);
             if (GUILayout.Button("Trigger eligible event"))
-                director.Step(traffic, bridge.PlayerLane, 300, force: true, arrived: run.Arrival >= 0);
+                director.Command("Trigger", "*");
             foreach (var item in director.Events.Skip(Math.Max(0, director.Events.Count - 3)))
-                GUILayout.Label(item);
+                GUILayout.Label(item.ToString());
             GUILayout.BeginHorizontal();
             GUILayout.Label("Seed", GUILayout.Width(34));
             seedEntry = GUILayout.TextField(seedEntry, 10);
