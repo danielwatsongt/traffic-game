@@ -72,3 +72,7 @@ Same project and model throughout. Session metadata and latest cumulative token_
 | NPC maneuver | 01a27b28-4d77-7813-9c4c-f62cbafe0b1c | 19:22:48 - 19:34:09 | 681 | 10255527 | 10202834 | 11280 | 1472 | 10266807 |
 | NPC review | 01a27b2f-8cb5-7891-8acc-f289a68e4b08 | 19:30:43 - 19:31:41 | 58 | 2687476 | 2660114 | 1194 | 256 | 2688670 |
 | Integration review | 01a27b3c-e5ce-7701-b328-4f7e953b4b3a | 19:45:18 - 19:46:07 | 50 | 2879806 | 2844148 | 1044 | 268 | 2880850 |
+
+## 2026-12-15 · Owner QA follow-up on PR #88
+
+Same epic branch, lead session and model. QA remains open. From b7aa0f6, 9cfebca addresses #77 forward reroutes and South Valley reversals. 136c460 addresses the bent arterial at J9 with split phases and a reproducible TrafficBench measurement. The first Windows parking audit moved both parked bodies (2.23 and 1.48 m), stopped an NPC for 91 ticks and passed reset. Road 195 diagnosis on the review build found 324.54 m of unpriced intermediate connectors. D1, cloverleaf, rock material and guardrail integration, regression testing and an updated review build are in progress. No merge approval.

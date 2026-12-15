@@ -18,7 +18,7 @@ internal static class CloverReview
         var previous = new Dictionary<int, int>();
         var diverted = new HashSet<int>();
         int main = 0, straight = 0, transfer = 0, returned = 0, switched = 0;
-        int stopped = 0, peak = 0;
+        int stopped = 0, loopStopped = 0, outerStopped = 0, peak = 0;
         int ticks = checked(seconds * 20);
         Console.WriteLine($"{name} seed={seed} density={density} seconds={seconds} fillTicks={fillTicks}");
         for (int tick = 1; tick <= ticks; tick++)
@@ -29,7 +29,14 @@ internal static class CloverReview
             foreach (var car in sim.Drivers)
             {
                 var lane = graph.Lanes[car.Lane];
-                if (lane.Distributor && lane.Name == name && car.Speed < 1) queue++;
+                if (lane.Distributor && lane.Name == name && car.Speed < 1)
+                {
+                    queue++;
+                    // Separate the reported loop merge and its next exit from
+                    // traffic entering A via the outer ramp farther downstream.
+                    if (lane.Road >= 195 && lane.Road <= 198) loopStopped++;
+                    if (lane.Road >= 200 && lane.Road <= 201) outerStopped++;
+                }
                 int before = previous.GetValueOrDefault(car.Id, -1);
                 if (before == lane.Road) continue;
                 previous[car.Id] = lane.Road;
@@ -53,7 +60,8 @@ internal static class CloverReview
             if (tick == 5107 || tick == ticks)
                 Console.WriteLine($"tick={tick} main={main} plannedReturn={straight} plannedTransfer={transfer} " +
                     $"returned={returned} switched={switched} pending={diverted.Count} peak={peak} " +
-                    $"stoppedCarSec={stopped * Traffic.Dt:F1} stoppedNow={queue}");
+                    $"stoppedCarSec={stopped * Traffic.Dt:F1} loopCarSec={loopStopped * Traffic.Dt:F1} " +
+                    $"outerCarSec={outerStopped * Traffic.Dt:F1} stoppedNow={queue}");
         }
     }
 }
