@@ -12,6 +12,17 @@ var city = args.Contains("--sprint-0") ? City.FirstCommute()
     : args.Contains("--sprint-2") ? City.FreewayRevolution(Option("--seed", City.DefaultWorldSeed))
     : City.BuildingTheCity(Option("--seed", City.DefaultWorldSeed), Option("--blocks", 13));
 var graph = city.Bake();
+if (args.Contains("--rail-service-checks"))
+{
+    Environment.ExitCode = RailServiceChecks.Run(graph.Rail) | RailTrafficChecks.Run(graph);
+    return;
+}
+if (args.Contains("--infrastructure"))
+{
+    Environment.ExitCode = InfrastructureReview.Run(graph, Option("--traffic-seed", 197),
+        Option("--density", 1000), Option("--seconds", 1800), args.Contains("--pressure"));
+    return;
+}
 if (args.Contains("--director-review"))
 {
     Environment.ExitCode = DirectorReview.Run(graph, args);

@@ -59,14 +59,14 @@ namespace Commute.Simulation
     public sealed class RailService
     {
         private const int PassingStation = 1, NorthEnd = 3;
-        private const float OffMap = 1800, LightLength = 32;
+        private const float OffMap = 1800, LightLength = 32, FollowingGap = 700;
         private const float Dt = Traffic.Dt, LightBrake = 1.45f, FreightBrake = 1.05f;
         private const float Warning = 5, Lower = 3, Raise = 2, TailBuffer = 1;
         private readonly RailLayout layout;
         private readonly Random random;
         private int freightDue, northDue, southDue;
         private int manualFreight;
-        private int lastFreightDirection;
+        private int lastFreightDirection, consecutiveFreights;
         public RailLayout Layout => layout;
         public RailSettings Settings { get; }
         public RailTrain[] Trains { get; }
@@ -152,6 +152,11 @@ namespace Commute.Simulation
         {
             RailTrain free = null;
             int direction = manualFreight != 0 ? manualFreight : -lastFreightDirection;
+            // At short requested headways, route two trains through in the
+            // same direction before reversing the line. Leave enough time for
+            // queues to discharge between trains even at maximum line speed.
+            if (manualFreight == 0 && Settings.FreightHeadway < 300 && consecutiveFreights == 1)
+                direction = lastFreightDirection;
             for (int i = 2; i < Trains.Length; i++)
             {
                 var t = Trains[i];
@@ -162,7 +167,7 @@ namespace Commute.Simulation
                     // left the far portal. Followers reserve a moving block.
                     if (t.Direction != direction) return;
                     float travel = direction > 0 ? t.Tail : layout.FreightLength - t.Tail;
-                    if (travel < -OffMap + 900) return;
+                    if (travel < -OffMap + FollowingGap + 500) return;
                 }
             }
             if (free == null) return;
@@ -172,18 +177,19 @@ namespace Commute.Simulation
 
         private void Dispatch(RailTrain t, int direction, bool initial)
         {
-            float min = Math.Clamp(Settings.FreightMinLength, 40, 900);
+            float min = Math.Clamp(Settings.FreightMinLength, 100, 900);
             float max = Math.Clamp(Settings.FreightMaxLength, min, 900);
             t.Length = min + (float)random.NextDouble() * (max - min);
             t.Cruise = 16 + 5 * (float)random.NextDouble();
-            t.Speed = t.Cruise;
+            t.Speed = initial ? t.Cruise : 30;
+            consecutiveFreights = lastFreightDirection == direction ? consecutiveFreights + 1 : 1;
             t.Direction = lastFreightDirection = direction;
             t.Block = 2;
             t.Active = true;
             float margin = initial ? random.Next(100, 500) : OffMap;
             t.Position = t.Center = (direction > 0 ? 0 : layout.FreightLength)
                 - direction * (margin + t.Length * .5f);
-            float interval = Math.Clamp(Settings.FreightHeadway, 60, 3600);
+            float interval = Math.Clamp(Settings.FreightHeadway, 60, 900);
             freightDue = Tick + Ticks(interval * (.9f + .2f * (float)random.NextDouble()));
         }
 
@@ -195,7 +201,7 @@ namespace Commute.Simulation
                 bool north = t.Station == 0;
                 if (Tick < (north ? northDue : southDue)) return;
                 t.Direction = north ? 1 : -1;
-                int next = Tick + Ticks(Math.Clamp(Settings.LightHeadway, 30, 3600));
+                int next = Tick + Ticks(Math.Clamp(Settings.LightHeadway, 90, 600));
                 if (north) northDue = next;
                 else southDue = next;
             }
@@ -226,7 +232,7 @@ namespace Commute.Simulation
             t.Position = t.Center = layout.Stations[t.Destination];
             t.Speed = 0;
             t.Station = t.Destination;
-            t.ReadyTick = Tick + Ticks(Math.Clamp(Settings.LightDwell, 3, 180));
+            t.ReadyTick = Tick + Ticks(Math.Clamp(Settings.LightDwell, 4, 45));
             if (t.Station != PassingStation) return;
             // The entire consist fits on the parallel portion before the
             // interlocking transfers the token for either single-track block.
@@ -306,6 +312,7 @@ namespace Commute.Simulation
             float brake = t.Light ? LightBrake : FreightBrake;
             float station = t.Light ? (layout.Stations[t.Destination] - t.Center) * t.Direction : float.PositiveInfinity;
             float stop = station;
+            float limit = t.Cruise;
             for (int i = 0; i < Gates.Length; i++)
             {
                 var x = layout.Crossings[i];
@@ -321,23 +328,30 @@ namespace Commute.Simulation
             }
             if (!t.Light)
             {
+                // Faster running on the approaches. Reach line speed before
+                // the boundary and accelerate again only after tail clearance.
+                float approach = t.Direction > 0 ? -t.Nose : t.Nose - layout.FreightLength;
+                float departed = t.Direction > 0 ? t.Tail - layout.FreightLength : -t.Tail;
+                if (approach > 0)
+                    limit = Math.Min(30, MathF.Sqrt(t.Cruise * t.Cruise + 1.6f * approach));
+                if (departed > 0) limit = 30;
                 var other = Trains[t.Id == 2 ? 3 : 2];
                 if (other.Active && (other.Center - t.Center) * t.Direction > 0)
-                    stop = Math.Min(stop, Math.Max(0, (other.Tail - t.Nose) * t.Direction - 120));
+                    stop = Math.Min(stop, Math.Max(0, (other.Tail - t.Nose) * t.Direction - FollowingGap));
             }
 
             // Trapezoidal integration. Solve for the largest next speed that
             // still leaves a full service-braking stop after this tick.
             float half = .5f * brake * Dt;
             float safe = MathF.Sqrt(Math.Max(0, half * half + 2 * brake * (stop - .5f * t.Speed * Dt))) - half;
-            float speed = Math.Max(0, Math.Min(safe, Math.Min(t.Cruise, t.Speed + Acceleration(t) * Dt)));
+            float speed = Math.Max(0, Math.Min(safe, Math.Min(limit, t.Speed + Acceleration(t) * Dt)));
             float travel = Math.Min(stop, (speed + t.Speed) * .5f * Dt);
             t.Speed = speed;
             t.Position += t.Direction * travel;
             t.Center = (float)t.Position;
             if (t.Light)
             {
-                if (station <= travel + .001f) Arrive(t);
+                if (station <= travel + .001f && speed <= .005f) Arrive(t);
             }
             else if (t.Direction > 0 ? t.Tail > layout.FreightLength + OffMap : t.Tail < -OffMap)
             {
