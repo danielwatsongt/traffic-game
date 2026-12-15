@@ -208,3 +208,52 @@ dotnet $dll --sprint-2 --director-review --probe-choice 1 --density 5000 --inten
 ```
 
 For a Windows physical test use -batchmode -nographics -screen-width 2564 -screen-height 990 -commute-drive 1 -commute-density 1000 -commute-time 50 -commute-director -commute-intensity 100. Substitute 0 for intensity in the control. Use -commute-audit 1800 instead of -commute-drive 1 for the observer-only audit. Preserve separate log paths. The automated freeway control stalled after 2907 m, while Freeway 100 and Arterial 75 arrived at 627.3 s and 728.1 s. Previous build comparison pending.
+
+### G5 final evidence and handoff | 2026-12-15 | epic/52-god-hates-you
+
+Validated code b6e62a6. Follow-up edits are documentation and end-of-file whitespace. No child is waiting on an implementation worker. All 11 release checks returned 0 in Logs/checks.txt, including the second 12/12 Solo sweep and held-out replay. The independent regression review used a small fresh context after an account limit check. It confirmed no specific disabled-mode regression in its inspected diff, and explicitly could not verify the proof fixture within its review scope. The lead ran the proof tests and reviewed results. All workers have finished.
+
+#### Windows QA
+
+Use Builds/Sprint3-Review/BeThereInFive.exe. Do not replace Builds/Sprint3-Early or prior sprint fixtures. No ZIP produced. Automated builds used Unity 6000.6.12f1. Human visual, input and balance approval are outstanding.
+
+| Automated physical drive | Intensity | Result |
+|---|---|---|
+| Freeway, 1,000 | 0 | Stalled after 2,907 m at 452.6 s, three incidents and one recovery. The preserved Sprint25-Cut-In-QA build failed at the same distance, time and physics step count. Crossings differed by six. |
+| Freeway, 1,000 | 100 | Arrived at 627.3 s before the 900 s deadline, two incidents and two recoveries. |
+| Arterial, 1,000 | 75 | Arrived at 728.1 s, one incident and one recovery. |
+| Backroads, 1,000 | 50 | Timed out at 1,100 s after 6,775.5 m, still moving at the last progress sample. No incidents or recoveries. |
+| Backroads, 1,000 | 0 | Failed at 341.3 s after 1,580.9 m and 16 reversing maneuvers. No incidents or recoveries. |
+
+These are scripted driver outcomes. They establish that an on-time win remains possible. They do not establish a human win rate or attribute collisions to an individual power. Both zero-intensity failures and the Backroads timeout remain visible QA limitations.
+
+- Windows 30-minute observer audit at 3,000 NPCs passed at 0 and 100. At 100, 75 interventions began, 6,249 trips finished, 754 vehicles were stopped at the end and managed memory was 40 MiB. At 0, 6,127 trips finished with 801 stopped. Both recorded zero unsupported vehicles, elevation errors, visible removals, proxy errors and incidents. Both reached a maximum stop of 1,783.7 seconds, increasing continuously at each checkpoint. This is unresolved and reproducible without interventions. The audit cannot establish that every queue recovers.
+- At 1,000 NPCs the 60-second 1x versus accelerated audit matched 9 starts, 226 trips, 78 stopped, maximum stop 31.4 s, 77 visible and 397 freeway vehicles. Wall times 61.0 s and 5.6 s. Batch mode does not measure representative rendered frame performance. Debug-open versus closed frame cost and real driving feel remain for interactive QA.
+- Compare Logs/Sprint3-Review-QA.txt, Logs/Sprint25-baseline.log, Logs/Sprint3-Review-drive-*.log, Logs/Sprint3-Review-backcontrol.log, Logs/Sprint3-Review-audit*.log and Logs/Sprint3-Review-control.log locally. No raw logs or executables are committed.
+
+#### Owner QA checklist
+
+1. Launch the review executable, drive with F9 closed and check GPS and F2–F8. Open F9 while driving. Confirm that the overlay leaves steering, offers and map controls usable.
+2. Keep population fixed, compare 0 and 100. Use Clear and Solo for each row. Trigger Now queues until a suitable opportunity. A constrained merge or signal may require a different road or a complete signal cycle. Check the blocker field and draining effects.
+3. Test Ignore relief when late, separately from Unlimited points and Ignore cooldown. Disable and clear. Check that ordinary traffic recovers without abrupt movement or unsafe signal changes.
+4. Compare true and reported ETA. Accept and decline separate offers. Close and reopen F9, inspect the scrollable feed and export. Restart and verify that overrides and old effects are gone.
+5. Report any severe braking, disappearing traffic, long stops, controls obscured or unusable, or reproducible unfair route decisions with seed, density, intensity and simulation tick. Merge requires human QA and explicit approval.
+
+#### Final cumulative usage checkpoint
+
+Read-only local metadata, same units as the earlier table. Replace earlier snapshots with these rows for accounting. The lead cumulative row alone is the non-overlapping session subtotal. Worker counters may already contribute to inherited context and are shown separately, never added to the lead. Parallel wall times are not summed. Rate snapshots describe the account. At this checkpoint 91% of the five-hour allowance was used (reset December 15 21:21:48 UTC) and 14% weekly (reset December 22 16:21:48 UTC). This excludes the final documentation commit, PR creation and response. No future resume or merge scheduled.
+
+| Role | Session | Model, effort, CLI | UTC start, snapshot, elapsed s | Input, cached subset, output, reasoning subset, total tokens |
+|---|---|---|---|---|
+| lead | 01a27a8b-3acf-79e3-a3f8-678e7800180e | gpt-6.3-astra medium 0.177.4 | 16:31:14 17:26:02 3288 | 12414751 12275967 43864 2218 12458615 |
+| architecture | 01a27a96-74be-73b0-ab65-faef153f0989 | gpt-6.3-astra medium 0.177.4 | 16:43:30 16:44:17 47 | 484376 456907 1106 24 485482 |
+| sensing | 01a27a99-fc34-7d11-a910-1738e9fc46b0 | gpt-6.3-astra medium 0.177.4 | 16:47:21 16:48:57 96 | 861780 835160 3360 265 865140 |
+| panel | 01a27a9a-17d8-7cc0-b453-38d73a8d8c80 | gpt-6.3-astra medium 0.177.4 | 16:47:28 16:49:34 125 | 980062 949683 4914 312 984976 |
+| fixtures | 01a27a9a-3261-7452-8cbf-929cdcc42ef7 | gpt-6.3-astra medium 0.177.4 | 16:47:35 16:49:34 119 | 987239 956604 4195 278 991434 |
+| demand | 01a27a9c-0413-7503-9d50-3e606463c4af | gpt-6.3-astra medium 0.177.4 | 16:49:34 16:52:06 152 | 1669453 1642698 4774 840 1674227 |
+| behavior | 01a27a9c-1dad-7a50-be50-0b8c82fdd7a3 | gpt-6.3-astra medium 0.177.4 | 16:49:41 16:51:25 104 | 928060 904286 3895 184 931955 |
+| deception | 01a27a9c-4133-7a12-91d8-647810e8ad82 | gpt-6.3-astra medium 0.177.4 | 16:49:50 16:51:51 121 | 1313455 1281565 4025 560 1317480 |
+| signals | 01a27a9e-1014-7ff2-aa44-0ef25d6372c3 | gpt-6.3-astra medium 0.177.4 | 16:51:48 16:53:15 86 | 1057085 1035139 3151 136 1060236 |
+| incidents | 01a27a9e-4328-7272-83c3-57b01a7abb0d | gpt-6.3-astra medium 0.177.4 | 16:52:01 16:53:25 83 | 949620 927437 3181 80 952801 |
+| correctness | 01a27a9e-9f6d-7513-8c4e-1bff535cf238 | gpt-6.3-astra medium 0.177.4 | 16:52:25 16:53:09 44 | 989753 962679 1011 104 990764 |
+| regression | 01a27aa3-170f-75c1-ae94-534c0fbf44b7 | gpt-6.3-astra medium 0.177.4 | 16:57:18 16:57:34 16 | 44612 28090 317 8 44929 |
