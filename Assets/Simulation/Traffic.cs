@@ -1147,6 +1147,9 @@ namespace Commute.Simulation
             forward = Vector3.Normalize(direction);
         }
 
+        public Vector3 RejoinPose(Driver car, Lane lane, float along, out Vector3 forward) =>
+            LanePose(lane, along, car.LaneOffset, out forward);
+
         private static Vector3 LanePose(Lane lane, float along, float offset, out Vector3 forward)
         {
             var position = lane.At(along, out forward);
@@ -1182,6 +1185,17 @@ namespace Commute.Simulation
             crossings[node].Add(car);
             CompleteRecovery(car);
             return true;
+        }
+
+        // Seek the closest legal stationary handoff on the same side of a crossing.
+        // The incident controller must actually drive there before Rejoin can succeed.
+        public float RecoveryStation(int laneId, float along)
+        {
+            along = Math.Min(along, Math.Max(0, Network.Lanes[laneId].Length - 1f));
+            if (!RailExclusion(laneId, along, .05f)) return along;
+            var approach = railApproach[laneId];
+            var b = approach.Binding;
+            return along < (b.Start + b.End) * .5f ? b.Stop - 3.4f : approach.Clear + 8.4f;
         }
 
         public bool Rejoin(Driver car, int laneId, float along, float speed, IReadOnlyList<Obstacle> currentObstacles)

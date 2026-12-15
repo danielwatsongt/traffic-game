@@ -124,6 +124,12 @@ namespace Commute.Presentation
         {
             navigationHud = new NavigationHud();
             var args = Environment.GetCommandLineArgs();
+            if (args.Contains("-commute-incident-audit"))
+            {
+                enabled = false;
+                IncidentAudit.Run(MaterialTemplate);
+                yield break;
+            }
             bool reproduction = args.Contains("-commute-repro-at");
             seed = reproduction && int.TryParse(Argument("-commute-traffic-seed"), out int trafficSeed)
                 ? trafficSeed : nextSeed;
