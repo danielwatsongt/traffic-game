@@ -123,7 +123,7 @@ namespace Commute.Simulation
 
         internal RailLayout(City city, RoadNetwork network)
         {
-            Stations = new[] { -1930f, -950, -65, 1080 }.Select(light.AtZ).ToArray();
+            Stations = new[] { -1930f, -1050, -65, 1080 }.Select(light.AtZ).ToArray();
             var crossings = new List<RailCrossing>();
             foreach (bool electric in new[] { false, true })
             {
