@@ -68,6 +68,30 @@ namespace Commute.Simulation
             return (count + .5f) * lane.Width + 4;
         }
 
+        // A two-way street shares one paved surface. Probe from the player
+        // to its nearest lane, even when the routing anchor is across the road.
+        // Divided highways have distinct road IDs and cannot use this shortcut.
+        private bool CorridorAccessible(Vector3 position, Lane anchor, Vector3 point)
+        {
+            if (CanReach == null || HorizontalDistance(position, point) <= anchor.Width * .5f) return true;
+            if (anchor.Freeway || anchor.Distributor || anchor.Class == RoadClass.Ramp)
+                return CanReach(position, point);
+            float best = HorizontalDistance(position, point);
+            foreach (int id in nearby)
+            {
+                var candidate = graph.Lanes[id];
+                if (candidate.Road != anchor.Road || id == anchor.Id) continue;
+                candidate.Project(position, out var parallel);
+                if (Math.Abs(parallel.Y - position.Y) > 2.4f) continue;
+                float distance = HorizontalDistance(position, parallel);
+                if (distance >= best) continue;
+                if (distance <= candidate.Width * .5f) return true;
+                best = distance;
+                point = parallel;
+            }
+            return CanReach(position, point);
+        }
+
         private bool Accessible(Vector3 from, Vector3 to, float width) =>
             HorizontalDistance(from, to) <= width * .5f || CanReach == null || CanReach(from, to);
 

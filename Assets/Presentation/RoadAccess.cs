@@ -1,4 +1,4 @@
-﻿using Commute.Simulation;
+using Commute.Simulation;
 using UnityEngine;
 using N3 = System.Numerics.Vector3;
 
@@ -30,9 +30,12 @@ namespace Commute.Presentation
                 if (!Physics.Raycast(p + Vector3.up * 1.55f, Vector3.down, out var hit, 3.1f,
                     ground, QueryTriggerInteraction.Ignore) || hit.normal.y < .86f ||
                     Mathf.Abs(hit.point.y - last.y) > .48f + .32f * length / steps) return false;
+                var segment = hit.point - last;
+                float distance = segment.magnitude;
+                if (distance < .001f) return false;
                 int count = Physics.BoxCastNonAlloc(last + Vector3.up * .93f,
-                    new Vector3(.87f, .62f, .05f), hit.point - last, Hits, orientation,
-                    (hit.point - last).magnitude, ~ground, QueryTriggerInteraction.Ignore);
+                    new Vector3(.87f, .62f, .05f), segment / distance, Hits, orientation,
+                    distance, ~ground, QueryTriggerInteraction.Ignore);
                 if (count == Hits.Length) return false;
                 for (int k = 0; k < count; k++)
                     if (!Hits[k].rigidbody) return false;

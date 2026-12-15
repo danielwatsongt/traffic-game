@@ -25,6 +25,32 @@ namespace Commute.Presentation
             {
                 if (++problems <= 24) Debug.LogError("RAIL " + message);
             }
+            // Probe through the real Unity static-clearance provider. The
+            // approaches and the crossing remain reachable in both directions.
+            var pair = layout.Crossings.Single(c => c.Id == "H3").Lanes;
+            foreach (var binding in pair)
+            {
+                var route = new Navigation(graph) { CanReach = RoadAccess.Clear };
+                var lane = graph.Lanes[binding.Lane];
+                var other = graph.Lanes[pair.Single(b => b.Lane != lane.Id).Lane];
+                float station = binding.Stop - 42;
+                int revision = -1;
+                foreach (float offset in new[] { 0, 3.5f, 5.2f, 5.6f, 3.5f, 0 })
+                {
+                    var position = lane.At(station, out var heading);
+                    other.Project(position, out var parallel);
+                    var across = System.Numerics.Vector3.Normalize(parallel - position);
+                    position += offset * across + System.Numerics.Vector3.UnitY * .64f;
+                    route.Match(position, heading, heading * 10);
+                    route.Update(traffic, route.MatchedLane, route.Remaining, 0);
+                    if (revision < 0) revision = route.RouteRevision;
+                    if (!route.HasEta || route.MatchedLane != lane.Id || route.RouteRevision != revision ||
+                        route.UpcomingManeuver?.Kind == ManeuverKind.UTurn)
+                        Fail($"passing lane={lane.Id} lateral={offset} anchor={route.MatchedLane}");
+                    station += 3;
+                }
+            }
+            Debug.Log("RAIL GPS completed two-way H3 passing and shoulder probes");
             var physical = new Railway.Audit(railway, graph, Fail);
             var overlaps = new Collider[32];
             foreach (bool light in new[] { false, true })

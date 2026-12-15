@@ -83,7 +83,7 @@ namespace Commute.Simulation
                 float lateral = offset.Length();
                 float value = lateral + (1 - alignment) * 8 - (id == MatchedLane ? .6f : 0);
                 if (value > score || value == score && id > best) continue;
-                if (!Accessible(position, point, lane.Width)) continue;
+                if (!CorridorAccessible(position, lane, point)) continue;
                 best = id;
                 score = value;
                 remaining = lane.Length - along;
