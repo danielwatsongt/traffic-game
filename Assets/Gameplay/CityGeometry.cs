@@ -35,7 +35,7 @@ namespace Commute.Gameplay
         private readonly Dictionary<(int x, int z, Material material), (List<Vector3> vertices, List<int> indices)>
             surfaceBatches = new();
         public int ObjectCount => root.childCount;
-        public float GroundAt(float x, float z) => city.GroundAt(x, z);
+        public float GroundAt(float x, float z) => EarthHeight(x, z);
         public readonly Material Road, Stripe, Grass, Paint, Dark, Concrete;
         private readonly Material[] buildings;
         private readonly Material green, red, signBlue, white, roof;
@@ -286,6 +286,8 @@ namespace Commute.Gameplay
             driveways.Clear();
             currentSignals = new SignalAspect[signs.Count];
             if (!generatedCity) Populate(city, network);
+            if (city.StreetWorks != null && System.Environment.GetCommandLineArgs().Contains("-commute-street-audit"))
+                AuditStreetWorks();
             Debug.Log($"COMMUTE scenery and rendering build {stageTimer.ElapsedMilliseconds} ms");
         }
 
