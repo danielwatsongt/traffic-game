@@ -17,7 +17,7 @@ namespace Commute.Tests
             var graph = city.Bake();
             var works = city.StreetWorks;
             Assert.That(city.Streets.Count, Is.EqualTo(307));
-            Assert.That(graph.Lanes.Length, Is.EqualTo(782));
+            Assert.That(graph.Lanes.Length, Is.EqualTo(788));
             Assert.That(city.Streets.Count(r => works[r] == StreetTreatment.Parking), Is.EqualTo(12));
             Assert.That(city.Streets.Count(r => works[r] == StreetTreatment.Downtown), Is.EqualTo(10));
             foreach (var road in city.Streets.Where(r => works[r] != StreetTreatment.None))
@@ -58,6 +58,61 @@ namespace Commute.Tests
                 Assert.That(Sample(.5f, width), Is.Zero);
                 Assert.That(Sample(.32f, -width), Is.Zero);
                 Assert.That(Math.Abs(Sample(.32f, width + .5f) - Sample(.32f, width)), Is.LessThan(.16f));
+            }
+        }
+
+        [Test]
+        public void OutsideLanesConnectD1AndTheCloverleafWithoutPinchingTheRoad()
+        {
+            var city = City.FreewayRevolution(197);
+            var graph = city.Bake();
+            Assert.That(graph.Trips.WeavingRoads, Is.EquivalentTo(new[] { 170, 224, 197, 235, 267, 301 }));
+            foreach (int road in graph.Trips.WeavingRoads)
+            {
+                var link = graph.Lanes.Single(l => l.Road == road && l.Auxiliary);
+                var entry = graph.Incoming[link.From].Select(id => graph.Lanes[id]).Single(l => l.Auxiliary);
+                var exit = graph.Outgoing[link.To].Select(id => graph.Lanes[id]).Single(l => l.Auxiliary);
+                Assert.That(graph.AllowsMovement(entry.Id, link.Adjacent), Is.True);
+                Assert.That(graph.AllowsMovement(link.Adjacent, exit.Id), Is.True);
+                Assert.That(graph.AllowsMovement(entry.Adjacent, link.Id), Is.False);
+                Assert.That(graph.AllowsMovement(link.Id, exit.Adjacent), Is.False);
+                foreach (var lane in graph.Lanes.Where(l => l.Road == road))
+                {
+                    Assert.That(graph.FeederLanes[lane.Id].Any(id => graph.Lanes[id].Side == lane.Side), Is.True);
+                    Assert.That(graph.LegalMovements[lane.Id].Any(id => graph.Lanes[id].Side == lane.Side), Is.True);
+                }
+
+                // Check the actual pavement and junction outlines used to place barriers.
+                foreach (var r in new[] { city.Streets[entry.Road], city.Streets[road], city.Streets[exit.Road] })
+                    Assert.That(r.Lanes, Is.EqualTo(link.Distributor ? 2 : 3));
+                if (!link.Distributor)
+                {
+                    var forward = exit.Points[^1] - entry.Points[0];
+                    var right = Vector3.Normalize(new Vector3(forward.Z, 0, -forward.X));
+                    float Offset(Vector3 p) => Vector3.Dot(p - entry.Points[0], right);
+                    foreach (int node in new[] { link.From, link.To })
+                        Assert.That(city.JunctionEdges[node].Count(p => Math.Abs(Offset(p) - 3) < .02f), Is.EqualTo(2));
+                }
+
+                // A ramp arrival can transfer directly or merge to continue on the freeway.
+                foreach (bool transfer in new[] { false, true })
+                {
+                    int destinationLane = graph.LegalMovements[transfer ? exit.Id : exit.Adjacent].Single();
+                    var traffic = new Traffic(graph, 197, 0);
+                    var driver = new Driver { Id = 1, Lane = entry.Id, Along = 24, Speed = 15,
+                        Desired = 1, Headway = 1.2f, Destination = graph.Lanes[destinationLane].To,
+                        Route = new[] { link.Adjacent, exit.Adjacent, destinationLane } };
+                    traffic.Drivers.Add(driver);
+                    bool usedOutside = false;
+                    for (int i = 0; i < 550 && driver.Lane != destinationLane; i++)
+                    {
+                        traffic.Step(Array.Empty<Obstacle>());
+                        usedOutside |= driver.Lane == link.Id;
+                    }
+                    Assert.That(driver.Lane, Is.EqualTo(destinationLane));
+                    Assert.That(usedOutside, Is.EqualTo(transfer));
+                    Assert.That(traffic.RouteRepairs, Is.Zero);
+                }
             }
         }
 

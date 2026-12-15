@@ -112,6 +112,11 @@ namespace Commute.Simulation
             {
                 if (IsExitOnlyLane(from))
                     return false;
+                // The auxiliary continues beside the original merge and diverge.
+                // Keep each diagonal on its own side of the short linking road.
+                if (from.Auxiliary && Trips.WeavingRoads.Contains(to.Road) && to.Side == from.Side - 1 ||
+                    to.Auxiliary && Trips.WeavingRoads.Contains(from.Road) && to.Side == from.Side + 1)
+                    return true;
                 int continuous = Math.Min(from.Side, Lanes[outside].Side);
                 return to.Side == continuous || Trips.ExitPocketStarts.Contains(from.To) &&
                     from.Id == OutsideLane[from.Id] && to.Id == outside && to.Side == from.Side + 1;

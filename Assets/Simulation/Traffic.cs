@@ -74,6 +74,7 @@ namespace Commute.Simulation
         private readonly List<Driver> surfaceCandidates = new();
         private readonly int[] lastMergeFeeder;
         private readonly float[] speeds;
+        private readonly float[] carriagewayLinkSeconds;
         private readonly object observationSource = new();
         private readonly Dictionary<(int, int), int[]> routes = new();
         private const int LaneChangeTicks = 36;
@@ -104,6 +105,16 @@ namespace Commute.Simulation
         public Traffic(RoadNetwork network, int seed, int target)
         {
             Network = network; Target = target;
+            // NPC search goes node to node. The lane meshes stop short of the
+            // merge/diverge connectors, so a segmented distributor would otherwise
+            // skip hundreds of metres compared with its parallel mainline.
+            carriagewayLinkSeconds = new float[network.Lanes.Length];
+            foreach (var lane in network.Lanes)
+                if (network.Trips != null && (lane.Freeway || lane.Distributor))
+                {
+                    float span = Vector3.Distance(network.Nodes[lane.From], network.Nodes[lane.To]);
+                    carriagewayLinkSeconds[lane.Id] = Math.Max(0, span - lane.Length) / lane.Speed;
+                }
             InitializeRail(seed);
             denseCity = network.Lanes.Any(lane => lane.Class != RoadClass.Unclassified);
             random = new Random(seed);
@@ -153,7 +164,7 @@ namespace Commute.Simulation
         private float EstimatedSignalDelay(Lane lane) => Network.Controls[lane.To] == Control.Signal ? 9 : 0;
 
         public float Cost(Lane lane) => lane.Length / Math.Max(lane.Speed * .15f, speeds[lane.Id])
-            + EstimatedSignalDelay(lane);
+            + carriagewayLinkSeconds[lane.Id] + EstimatedSignalDelay(lane);
 
         public TrafficSample Observe()
         {
@@ -1326,7 +1337,8 @@ namespace Commute.Simulation
             {
                 var alternative = Network.Lanes[exits[(i + offset) % exits.Length]];
                 if (alternative.To != lane.To || alternative.Road != lane.Road) continue;
-                if (alternative.Auxiliary && (index + 1 >= route.Length || Network.Lanes[route[index + 1]].Freeway))
+                if (alternative.Auxiliary && (index + 1 >= route.Length ||
+                    Network.Lanes[route[index + 1]].Freeway || Network.Trips.WeavingRoads.Contains(alternative.Road)))
                     continue;
                 lane = alternative;
                 break;
