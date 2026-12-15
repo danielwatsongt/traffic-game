@@ -30,6 +30,9 @@ namespace Commute.Presentation
         private RouteOffers routeOffers;
         private NavigationMap navigationMap;
         private NavigationHud navigationHud;
+        private RecalculationNotice recalculation;
+        private bool Recalculating => !testing && gps.Status != NavigationStatus.Arrived &&
+            recalculation.Visible(Time.unscaledTimeAsDouble);
         private Vector2 tuningScroll, trafficDebugScroll;
         [SerializeField] private float recoveryPenalty = 15;
         [SerializeField, Min(0)] private float offerMinimumSavings = 15;
@@ -321,6 +324,7 @@ namespace Commute.Presentation
             railMessage = "";
             showGod = false;
             gps = new Navigation(graph, suite.Reporting) { CanReach = RoadAccess.Clear };
+            recalculation = new RecalculationNotice();
             routeOffers = new RouteOffers(gps, offerMinimumSavings, offerCooldown, offerExpiry, offerLeadTime);
             if (int.TryParse(Argument("-commute-intensity"), out int intensity))
                 director.Command("Intensity", value: intensity);
@@ -556,7 +560,7 @@ namespace Commute.Presentation
             if (key?.rKey.wasPressedThisFrame == true && !debug && !player.Tuning) Restart(testing, demand);
             if (!testing)
             {
-                if (routeOffers.Pending is { } offer)
+                if (!Recalculating && routeOffers.Pending is { } offer)
                 {
                     if (key?.f8Key.wasPressedThisFrame == true) RespondToOffer(offer, false);
                     else if (key?.f7Key.wasPressedThisFrame == true) RespondToOffer(offer, true);
@@ -593,7 +597,7 @@ namespace Commute.Presentation
             var pixels = frame.GetPixels32();
             var layout = new NavigationHudLayout(frame.width, frame.height, navigationHud.Size, capture.expanded);
             navigationMap.Composite(pixels, frame.width, frame.height, layout.MapPixels(), gps,
-                capture.expanded, player.Body.position, player.transform.forward, destination);
+                capture.expanded, player.Body.position, player.transform.forward, destination, Recalculating);
             frame.SetPixels32(pixels);
             File.WriteAllBytes(capture.path, frame.EncodeToPNG());
             Destroy(frame);
@@ -723,13 +727,15 @@ namespace Commute.Presentation
                 player.Tuning && !showGod && !showRail, debug || diagnostics || showGod || showRail);
             var matrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(layout.UiScale, layout.UiScale, 1));
-            if (!testing && routeOffers.Pending is { } offer)
+            bool recalculating = Recalculating;
+            if (!testing && !recalculating && routeOffers.Pending is { } offer)
             {
                 var response = navigationHud.DrawOffer(layout.Offer, offer);
                 if (response.HasValue) RespondToOffer(offer, response.Value);
             }
-            navigationHud.Draw(layout, gps, testing, RouteLabels, routeChoice, SelectRoute);
-            if (navigationMap.Draw(layout.Map, gps, mapLarge, player.Body.position, player.transform.forward, destination))
+            navigationHud.Draw(layout, gps, testing, RouteLabels, routeChoice, SelectRoute, recalculating);
+            if (navigationMap.Draw(layout.Map, gps, mapLarge, player.Body.position, player.transform.forward,
+                destination, recalculating))
                 mapLarge = !mapLarge;
             DrawStatus(layout.Status);
             if (showRail) DrawRailPanel(layout.Diagnostics);
@@ -774,6 +780,7 @@ namespace Commute.Presentation
                 gps.Match(CityGeometry.Numeric(player.Body.position), CityGeometry.Numeric(player.Body.rotation * Vector3.forward),
                     CityGeometry.Numeric(player.Body.linearVelocity));
             gps.Update(traffic, gps.MatchedLane, gps.Remaining, routeChoice, sampleTraffic);
+            recalculation.Observe(gps, Time.unscaledTimeAsDouble);
             routeOffers.ClearInvalidOffer(Time.unscaledTimeAsDouble);
         }
 
@@ -783,7 +790,8 @@ namespace Commute.Presentation
             if (accept)
             {
                 RefreshNavigation();
-                routeOffers.TryAccept(offer, now, player.Speed);
+                if (routeOffers.TryAccept(offer, now, player.Speed))
+                    recalculation.Observe(gps, now, manual: true);
             }
             else routeOffers.Decline(offer, now);
         }
@@ -791,6 +799,7 @@ namespace Commute.Presentation
         private void RefreshNavigationAfterPlacement()
         {
             gps.InvalidateMatch();
+            recalculation.Observe(gps, Time.unscaledTimeAsDouble, manual: true);
             navigationMap.InvalidateRoute();
             RefreshNavigation(sampleTraffic: gps.ReportedTraffic == null);
         }

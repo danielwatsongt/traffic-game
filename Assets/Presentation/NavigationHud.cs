@@ -4,6 +4,33 @@ using UnityEngine;
 
 namespace Commute.Presentation
 {
+    // The navigator and Director can use a new route immediately. Only the
+    // driver-facing guidance waits, using the same real-time clock as offers.
+    internal sealed class RecalculationNotice
+    {
+        private int revision;
+        private RoutePreference preference;
+        private bool hadRoute, recovering;
+        private double until;
+
+        public bool Visible(double now) => now < until;
+
+        public void Observe(Navigation gps, double now, bool manual = false)
+        {
+            if (manual || gps.Preference != preference || gps.Status == NavigationStatus.Arrived)
+                until = 0;
+            else if (hadRoute && gps.RouteRevision != revision && !(recovering && gps.Recovering) && !Visible(now))
+                until = now + 1.5;
+
+            // Traffic refreshes and progress along the route leave the revision
+            // unchanged. Periodic off-road exit probes never prolong the notice.
+            revision = gps.RouteRevision;
+            preference = gps.Preference;
+            hadRoute = gps.ActiveRoute != null;
+            recovering = gps.Recovering;
+        }
+    }
+
     internal sealed class NavigationHud
     {
         internal const string SizeKey = "Commute.NavigationHud.Scale";
@@ -50,11 +77,16 @@ namespace Commute.Presentation
         }
 
         public void Draw(NavigationHudLayout layout, Navigation navigation, bool testing,
-            string[] routeLabels, int choice, Action<int> select)
+            string[] routeLabels, int choice, Action<int> select, bool recalculating)
         {
             EnsureStyles();
             Fill(layout.Panel, Shell, 12);
-            DrawGuidance(layout.Guidance, navigation, testing);
+            if (recalculating)
+            {
+                Fill(layout.Guidance, Surface, 8);
+                GUI.Label(layout.Guidance, "RECALCULATING", button);
+            }
+            else DrawGuidance(layout.Guidance, navigation, testing);
             var row = layout.Preferences;
             float buttonWidth = (row.width - 12) / routeLabels.Length;
             for (int i = 0; i < routeLabels.Length; i++)

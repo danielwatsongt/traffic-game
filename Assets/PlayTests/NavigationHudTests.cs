@@ -130,6 +130,45 @@ namespace Commute.Tests
         }
 
         [Test]
+        public void AutomaticReplanHidesGuidanceForOneAndAHalfSecondsWithoutStallingGps()
+        {
+            var city = new City();
+            city.Home = city.Junction(-400, 0, Control.Priority);
+            city.Work = city.Junction(0, 0, Control.Priority);
+            int south = city.Junction(0, -400, Control.Priority);
+            city.Road(city.Home, city.Work, 16, oneWay: true);
+            city.Road(south, city.Work, 16, oneWay: true);
+            var graph = city.Bake();
+            var traffic = new Traffic(graph, 37, 0);
+            var gps = new Navigation(graph);
+            var notice = new RecalculationNotice();
+
+            void Move(int lane, double time, int choice = 0)
+            {
+                gps.Update(traffic, lane, 150, choice);
+                notice.Observe(gps, time);
+            }
+
+            Move(0, 1);
+            Assert.That(notice.Visible(1), Is.False);
+            Move(0, 3);
+            Assert.That(notice.Visible(3), Is.False);
+            Move(1, 4);
+            Assert.That(gps.ActiveRoute.Legs[0].EntryLane, Is.EqualTo(1));
+            Assert.That(notice.Visible(4), Is.True);
+            Move(1, 5);
+            Assert.That(notice.Visible(5.499), Is.True);
+            Assert.That(notice.Visible(5.5), Is.False);
+            Move(0, 6);
+            Assert.That(notice.Visible(6), Is.True);
+            Move(0, 6.1, 1);
+            Assert.That(notice.Visible(6.1), Is.False, "An explicit route choice is immediate");
+            Move(1, 7, 1);
+            notice.Observe(gps, 7, manual: true);
+            Assert.That(notice.Visible(7), Is.False);
+        }
+
+        [Test]
         public void FullCityCompositeShowsReportedTrafficAndKeepsTheLowerRouteUnderTheBridge()
         {
             var city = new City();
@@ -169,6 +208,13 @@ namespace Commute.Tests
                     var cross = At(0, 0);
                     Assert.That(cross.r, Is.GreaterThan(225), "The upper road shows the reported slowdown");
                     Assert.That(cross.g, Is.LessThan(120), "The lower route passes beneath the freeway");
+                    map.Composite(frame, 600, 560, viewport, gps, true, CityGeometry.Unity(start),
+                        Vector3.right, CityGeometry.Unity(graph.Nodes[city.Work]), recalculating: true);
+                    Assert.That(At(-350, 0).g, Is.LessThan(200), "Recalculating hides the route");
+                    Assert.That(At(0, 0).r, Is.GreaterThan(225), "Traffic remains visible");
+                    map.Composite(frame, 600, 560, viewport, gps, true, CityGeometry.Unity(start),
+                        Vector3.right, CityGeometry.Unity(graph.Nodes[city.Work]));
+                    Assert.That(At(-350, 0).g, Is.GreaterThan(230), "The route returns at rest");
                 }
                 Assert.That(frame[0].a, Is.Zero, "Composite remains within the top-left viewport");
 

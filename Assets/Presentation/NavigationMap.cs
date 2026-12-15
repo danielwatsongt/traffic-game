@@ -41,6 +41,7 @@ namespace Commute.Presentation
         private TrafficSample report;
         private PlayerRoute renderedRoute;
         private int renderedRouteRevision;
+        private bool renderedRecalculation;
         private MapView renderedView;
         private Vector2 renderedPlayer, renderedHeading, renderedWork, workMarker;
         private bool baseReady, frameReady, renderedFullCity, upload, headingUp = true;
@@ -138,14 +139,14 @@ namespace Commute.Presentation
             autoSpan = Mathf.Lerp(autoSpan, AutoSpan(speed), 1 - Mathf.Exp(-3 * deltaTime));
 
         public bool Draw(Rect map, Navigation navigation, bool fullCity, Vector3 position,
-            Vector3 forward, Vector3 destination)
+            Vector3 forward, Vector3 destination, bool recalculating)
         {
             GUI.BeginGroup(map);
             var local = new Rect(0, 0, map.width, map.height);
             var overlay = new OverlayLayout(local, fullCity);
             if (Event.current.type == EventType.Repaint)
             {
-                Prepare(navigation, fullCity, position, forward, destination, capture: false);
+                Prepare(navigation, fullCity, position, forward, destination, recalculating, capture: false);
                 if (upload)
                 {
                     texture.SetPixels32(pixels);
@@ -236,10 +237,10 @@ namespace Commute.Presentation
         }
 
         public void Composite(Color32[] frame, int width, int height, RectInt map, Navigation navigation,
-            bool fullCity, Vector3 position, Vector3 heading, Vector3 destination)
+            bool fullCity, Vector3 position, Vector3 heading, Vector3 destination, bool recalculating = false)
         {
             if (map.width < 20 || map.height < 20) return;
-            Prepare(navigation, fullCity, position, heading, destination, capture: true);
+            Prepare(navigation, fullCity, position, heading, destination, recalculating, capture: true);
             int bottom = height - map.yMax;
             for (int y = Mathf.Max(0, bottom); y < Mathf.Min(height, bottom + map.height); y++)
             {
@@ -261,7 +262,7 @@ namespace Commute.Presentation
         }
 
         private void Prepare(Navigation navigation, bool fullCity, Vector3 position, Vector3 forward,
-            Vector3 destination, bool capture)
+            Vector3 destination, bool recalculating, bool capture)
         {
             var player = new Vector2(position.x, position.z);
             var heading = new Vector2(forward.x, forward.z).normalized;
@@ -271,7 +272,9 @@ namespace Commute.Presentation
             float span = fullCity ? citySpan : manualZoom < 0 ? autoSpan : ManualSpans[manualZoom];
             var center = fullCity ? cityCenter : player + (headingUp ? up * (span * .12f) : Vector2.zero);
             var view = new MapView(center, up, span);
-            var route = navigation.ActiveRoute;
+            if (renderedRecalculation != recalculating) frameReady = false;
+            renderedRecalculation = recalculating;
+            var route = recalculating ? null : navigation.ActiveRoute;
             bool newReport = report != navigation.ReportedTraffic;
             bool newSelection = renderedRouteRevision != navigation.RouteRevision || (renderedRoute == null) != (route == null);
             float now = Time.unscaledTime;
@@ -291,7 +294,7 @@ namespace Commute.Presentation
                 Array.Copy(basePixels, pixels, pixels.Length);
                 DrawRoute(route, casing: true);
                 DrawRoute(route, casing: false);
-                DrawRecovery(navigation, position);
+                if (!recalculating) DrawRecovery(navigation, position);
                 DrawMarkers(player, heading, work);
                 upload = frameReady = true;
                 renderedRoute = route;
