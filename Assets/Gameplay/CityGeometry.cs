@@ -128,7 +128,10 @@ namespace Commute.Gameplay
                     mouths.Add((City.DeckPoint(street, i, -half), City.DeckPoint(street, i, half)));
                 }
                 Strip(deck, -half, half, City.RoadHeight, Road, true,
-                    grade: street.CrossGrade, bridge: street.Elevated);
+                    grade: street.CrossGrade, bridge: street.Elevated, leftInset: StackShoulder(street),
+                    solidShell: city.StreetWorks?[street] is StreetTreatment.CreekBridge or
+                        StreetTreatment.Narrows or StreetTreatment.CreeksideCut or StreetTreatment.RidgeLedge or
+                        StreetTreatment.RidgeCut || RailOverpass(street));
                 if (!street.OneWay && !street.HasParkingChicane && !street.Shared)
                 {
                     Strip(deck, -.21f, -.08f, City.RoadHeight + .018f, Stripe, false, grade: street.CrossGrade);
@@ -361,8 +364,44 @@ namespace Commute.Gameplay
             Debug.Log($"COMMUTE terrain build {timer.ElapsedMilliseconds} ms");
         }
 
+        // Existing interchange decks overlap at ramp noses. Fit new solid
+        // undersides only to the treated spans and the two overpasses above freight.
+        private bool RailOverpass(City.Street street)
+        {
+            if (city.Rail == null || !street.Elevated) return false;
+            foreach (var point in street.Pavement)
+            {
+                if (point.Z < -310 || point.Z > 80 || Mathf.Abs(point.X) > 100) continue;
+                var track = city.Rail.Point(false, city.Rail.DistanceAtZ(false, point.Z));
+                if (Mathf.Abs(point.X - track.X) < 5 && point.Y > track.Y + 6) return true;
+            }
+            return false;
+        }
+
+        private const string SouthwestArrival = "Stack B south to A southwest";
+
+        // The descending ramp runs alongside A's outer lane before their grades
+        // match. Taper just its spare inside shoulder, then restore it on the
+        // common landing. Distances are measured back from the baked ramp mouth.
+        private static float[] StackShoulder(City.Street street)
+        {
+            if (street.Name != SouthwestArrival) return null;
+            var deck = street.Pavement;
+            var inset = new float[deck.Length];
+            float remaining = 0;
+            for (int i = deck.Length - 2; i >= 0; i--)
+            {
+                remaining += N3.Distance(deck[i], deck[i + 1]);
+                if (remaining >= 205) break;
+                float blend = Mathf.Min((remaining - 45) / 52, (205 - remaining) / 60);
+                inset[i] = Mathf.SmoothStep(0, street.Shoulder - .18f, blend);
+            }
+            return inset;
+        }
+
         private void Strip(N3[] points, float left, float right, float height,
-            Material material, bool collision, bool dashed = false, float[] grade = null, bool bridge = false)
+            Material material, bool collision, bool dashed = false, float[] grade = null, bool bridge = false,
+            bool solidShell = false, float[] leftInset = null)
         {
             var vertices = new Vector3[points.Length * 2];
             var indices = new List<int>();
@@ -371,7 +410,8 @@ namespace Commute.Gameplay
                 Vector3 point = Unity(points[i]) + Vector3.up * height;
                 Vector3 lateral = Unity(City.Right(points, i));
                 float tilt = grade == null ? 0 : grade[i];
-                vertices[i * 2] = point + lateral * left + Vector3.up * (tilt * left);
+                float inner = left + (leftInset == null ? 0 : leftInset[i]);
+                vertices[i * 2] = point + lateral * inner + Vector3.up * (tilt * inner);
                 vertices[i * 2 + 1] = point + lateral * right + Vector3.up * (tilt * right);
                 if (i + 1 < points.Length && (!dashed || (i > 1 && i < points.Length - 3 && i % 3 != 2)))
                     Quad(indices, i * 2 + 1, i * 2, i * 2 + 3, i * 2 + 2);
@@ -379,7 +419,7 @@ namespace Commute.Gameplay
             Surface("Road strip", vertices, indices, material, collision);
             if (bridge)
                 DeckShell(vertices, indices, Enumerable.Range(0, points.Length).Select(i => 2 * i)
-                    .Concat(Enumerable.Range(0, points.Length).Reverse().Select(i => 2 * i + 1)).ToArray());
+                    .Concat(Enumerable.Range(0, points.Length).Reverse().Select(i => 2 * i + 1)).ToArray(), solidShell);
         }
 
         private void Junction(Vector3 center, N3[] edges, bool elevated, RoadNetwork network, bool turningHead = false)
@@ -421,7 +461,7 @@ namespace Commute.Gameplay
             if (turningHead) HomeFrontage(center, edges);
         }
 
-        private void DeckShell(Vector3[] top, List<int> triangles, int[] perimeter)
+        private void DeckShell(Vector3[] top, List<int> triangles, int[] perimeter, bool solid = false)
         {
             const float thickness = .85f;
             var vertices = top.Concat(top.Select(p => p - Vector3.up * thickness)).ToArray();
@@ -438,7 +478,7 @@ namespace Commute.Gameplay
                 Quad(faces, b, a, b + top.Length, a + top.Length);
             }
             Surface("Concrete bridge deck", vertices, faces, Concrete, false);
-            if (city.IsFreewayRevolution)
+            if (solid)
                 MakeSurfaceCollider("Bridge fascia and soffit", new List<Vector3>(vertices), faces, 0);
         }
 
@@ -635,6 +675,7 @@ namespace Commute.Gameplay
         private void Guardrail(City.Street street, float side)
         {
             var deck = street.Pavement;
+            var inset = side < 0 ? StackShoulder(street) : null;
             bool mainline = generatedCity && street.Freeway && !city.IsFreewayRevolution;
             int trim = mainline || city.IsFreewayRevolution ? 0 : 3;
             int first = generatedCity && terminalDecks.Contains(street.From) ? 0 : trim;
@@ -649,8 +690,8 @@ namespace Commute.Gameplay
                     deck[i + 1].Y - city.GroundAt(deck[i + 1].X, deck[i + 1].Z) < 2.6f) continue;
                 bool parapet = city.StreetWorks != null &&
                     StreetWorks.Parapet(city.StreetWorks[street], deck[i]);
-                GuardrailSegment(Unity(City.DeckPoint(street, i, side)),
-                    Unity(City.DeckPoint(street, i + 1, side)), parapet);
+                GuardrailSegment(Unity(City.DeckPoint(street, i, side + (inset?[i] ?? 0))),
+                    Unity(City.DeckPoint(street, i + 1, side + (inset?[i + 1] ?? 0))), parapet);
             }
         }
 
@@ -661,16 +702,19 @@ namespace Commute.Gameplay
         {
             var neighbors = new HashSet<int>();
             var deck = street.Pavement;
+            var inset = edge < 0 ? StackShoulder(street) : null;
             var vertices = new Vector3[deck.Length * 2];
             var indices = new List<int>();
             for (int i = 0; i < deck.Length; i++)
             {
-                vertices[i * 2] = Unity(City.DeckPoint(street, i, edge - .075f)) +
+                float offset = edge + (inset?[i] ?? 0);
+                vertices[i * 2] = Unity(City.DeckPoint(street, i, offset - .075f)) +
                     Vector3.up * (City.RoadHeight + .019f);
-                vertices[i * 2 + 1] = Unity(City.DeckPoint(street, i, edge + .075f)) +
+                vertices[i * 2 + 1] = Unity(City.DeckPoint(street, i, offset + .075f)) +
                     Vector3.up * (City.RoadHeight + .019f);
                 if (i == 0) continue;
-                var sample = City.DeckPoint(street, i, edge) * .5f + City.DeckPoint(street, i - 1, edge) * .5f;
+                var sample = City.DeckPoint(street, i, offset) * .5f +
+                    City.DeckPoint(street, i - 1, edge + (inset?[i - 1] ?? 0)) * .5f;
                 network.Nearby(sample, 12, neighbors);
                 bool covered = false;
                 foreach (int id in neighbors)
