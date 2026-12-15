@@ -139,3 +139,26 @@ Local Codex token_count at 2026-12-15T16:38:58.775Z, 464.131 seconds elapsed sin
 ### G0 | 2026-12-15 | epic/52-god-hates-you
 
 Owner approved Revision 2 and the three additions. Same lead session as above. Created sprint-3 from confirmed origin/main 9f80396. Independent read-only architecture agent /root/architecture reviewed G1 against that revision during baseline imports. Accepted findings on warmup-relative timing, truth-only sensing, phase latching, extended trips, observer-only audits and controlled stopping. No worker edits. Usage reconciliation pending. Baseline Release build, world checks, regional movements, layout and routing passed. Unity suites running.
+
+### G1–G4 | 2026-12-15 | epic/52-god-hates-you
+
+- Baseline 9f80396 passed Unity 64/64 Edit Mode and 19/19 Play Mode, no skips. The older documented six hashes predate merged changes including c5270a5. Fresh generated city hashes in Logs/base-bench.txt are 0f666280, 4e1e7f4a, e1487a53, 2f950f41, 6c25dc37, 06dbfd85. Keep both as revision-specific evidence.
+- G1 427a47b passed isolated synthetic crossing proof, reversed registration, rollback, disable, bypass and Clear and Solo. G2 3fab13e and 4f44b12 added truthful sensing, tools and the matched benchmark. A regional paired 15s trial plus 50s release matched traffic and GPS hashes for zero and disabled.
+- G3 d8ae6f8, 32a6af6, 78141c1 and 9b59351 integrated #55, #56 and #58. Solo smoke runs produced 6 demand, 5 pace and 3 deceptive offer starts. Edit Mode 80/81. Merge test placed the only qualifying driver 1,015 m beyond its probe, outside the 260 m search window. Moved that fixture probe into range in 7be0290. Rerun pending. Correctness reviewer flagged delayed telemetry, validation clock and replay coverage for follow-up.
+- G4 7be0290 and f254166 integrated signals, stalls and rolling restrictions. Release benchmark compiled cleanly. First Windows build requested at Builds/Sprint3-Early/BeThereInFive.exe. Solo matrix and cleanup checks underway. Owner QA and explicit merge approval outstanding.
+- Worker ownership at handoff was architecture review #53, sensing #54, panel #60, fixtures #61, demand #55, behavior #56, deception #58, signals #57, incidents #59 and correctness review #53–60. Each completed its isolated assignment. Simulation and presentation workers staged sources in ignored Logs/Proof for lead integration. Only the lead ran Unity. No new agent dispatch planned under current quota pressure. Lead continues integration and validation.
+- Metadata from local Codex session_meta, turn_context and token_count. Each row is cumulative to its own last observed snapshot, UTC on 2026-12-15. No model or effort change observed. Persistent mode unavailable. Counters may overlap so do not sum. Account limits at lead checkpoint were 75% used over five hours (reset 21:21:48 UTC), 12% weekly (reset December 22 16:21:48 UTC).
+
+| Role | Session | Model, effort, CLI | UTC start, snapshot, elapsed s | Input, cached subset, output, reasoning subset, total tokens |
+|---|---|---|---|---|
+| lead | 01a27a8b-3acf-79e3-a3f8-678e7800180e | gpt-6.3-astra medium 0.177.4 | 16:31:14 16:53:58 1364 | 7520271 7406631 31159 857 7551430 |
+| architecture | 01a27a96-74be-73b0-ab65-faef153f0989 | gpt-6.3-astra medium 0.177.4 | 16:43:30 16:44:17 47 | 484376 456907 1106 24 485482 |
+| sensing | 01a27a99-fc34-7d11-a910-1738e9fc46b0 | gpt-6.3-astra medium 0.177.4 | 16:47:21 16:48:57 96 | 861780 835160 3360 265 865140 |
+| panel | 01a27a9a-17d8-7cc0-b453-38d73a8d8c80 | gpt-6.3-astra medium 0.177.4 | 16:47:28 16:49:34 125 | 980062 949683 4914 312 984976 |
+| fixtures | 01a27a9a-3261-7452-8cbf-929cdcc42ef7 | gpt-6.3-astra medium 0.177.4 | 16:47:35 16:49:34 119 | 987239 956604 4195 278 991434 |
+| demand | 01a27a9c-0413-7503-9d50-3e606463c4af | gpt-6.3-astra medium 0.177.4 | 16:49:34 16:52:06 152 | 1669453 1642698 4774 840 1674227 |
+| behavior | 01a27a9c-1dad-7a50-be50-0b8c82fdd7a3 | gpt-6.3-astra medium 0.177.4 | 16:49:41 16:51:25 104 | 928060 904286 3895 184 931955 |
+| deception | 01a27a9c-4133-7a12-91d8-647810e8ad82 | gpt-6.3-astra medium 0.177.4 | 16:49:50 16:51:51 121 | 1313455 1281565 4025 560 1317480 |
+| signals | 01a27a9e-1014-7ff2-aa44-0ef25d6372c3 | gpt-6.3-astra medium 0.177.4 | 16:51:48 16:53:15 86 | 1057085 1035139 3151 136 1060236 |
+| incidents | 01a27a9e-4328-7272-83c3-57b01a7abb0d | gpt-6.3-astra medium 0.177.4 | 16:52:01 16:53:25 83 | 949620 927437 3181 80 952801 |
+| correctness | 01a27a9e-9f6d-7513-8c4e-1bff535cf238 | gpt-6.3-astra medium 0.177.4 | 16:52:25 16:53:09 44 | 989753 962679 1011 104 990764 |
