@@ -1,0 +1,141 @@
+﻿# Sprint 3 | God Hates You
+
+**Revision 2 • Supervisor and subagent execution • Approved 2026-12-15 with additions below • Epic #52 • main 9f80396**
+
+## Approved additions
+
+- A separate debug-only Ignore Relief switch bypasses gameplay relief including hopeless lateness. It defaults off and resets on restart. Safety, eligibility, lifecycle, global disable and concurrency remain mandatory.
+- Clear and Solo is atomic. Discard pending triggers, cancel all existing effects through normal release, isolate the chosen power and retain claims through safe drain.
+- At G4 prioritize a playable Windows build containing all core powers. Hand it to the owner before exhaustive G5 validation and preserve it for concurrent human QA.
+
+## Session record
+
+2026-12-15 | traffic-game | main | #52 and #53–61 | 01a27a8b-3acf-79e3-a3f8-678e7800180e
+Codex CLI 0.177.4, gpt-6.3-astra, medium effort. Persistent effort setting unavailable. No observed model or effort change.
+Verified main against origin HEAD, read AGENTS.md, retrieved all ten open issues plus #8 and #9 and their empty comment threads. GitHub GraphQL shows no further subissues or dependency edges on #52–61. The child relationship is in the issue text. Inspected simulation, Unity loop, GPS, tests and prior validation record. Planning only. No implementation, branch creation, commit, tests, benchmarks or build. Approval pending.
+
+## Baseline and design constraints
+
+- CommuteServices.Director currently rolls periodically, owns one expiry, writes SlowDriver/FastDriver/BoostNode, and couples demand to a pending signal shift. Its force path can bypass disable. Replace that runtime path with one scheduler. Keep the existing seeded legacy fixture as a reference, preserve its assertions and add equivalent coverage for the production path. Never run both paths in a commute.
+- CommuteGame.StepSimulation advances Traffic at 0.05 s through bridge.Tick, updates signals and refreshes navigation before Director.Step. Retain that observation boundary. Check arrival before new starts. Stage effects for the next applicable domain update. Drain releases before the next affected step, including while player lane is invalid. No decisions in rendering, IMGUI or physics substeps. Keep testing and existing audit modes isolated by default. Add explicit hostile audit configuration.
+- Navigation.ActualEta prices the selected route, which can itself depend on reports. Price a separate legal lookahead from actual observations and physical pose for physical targeting and slack. Cache by pose segment, actual sample and explicit player intent. Reuse PlayerRouting with independent scratch space. A displayed suggestion or report revision cannot change that path. Explicit acceptance or a physical turn can. Show selected-route true and reported ETA side by side, label any separate targeting estimate. Preserve source validation, sampling cadence and display smoothing.
+- Preserve traffic tuning, default launch behavior, -commute-director, restart, pause, single-step, time scale, maps, recovery, diagnostics and F2–F8. Keep existing enable, probability tuning, force and recent-event access backed by the new system. No hidden second roll.
+
+## Supervisor and subagent execution plan
+
+The lead engineer supervises delivery. This division of work applies to development only. The game retains one deterministic Director. No implementation agents start before owner approval.
+
+The lead owns architecture, sequencing, shared interfaces, integration, code review, final validation and release decisions. Use at most three concurrent subagents alongside the lead. Assign a fresh, narrowly scoped task for each independent deliverable. Keep design decisions, contract versions, task status, evidence and unresolved risks in this record. Workers return concise summaries and focused diffs. The lead inspects the actual changes and investigates failures directly.
+
+### Integration checkpoints
+
+| Gate | Dependencies and parallel work | Lead acceptance before advancing |
+| --- | --- | --- |
+| G0 — Baseline | After approval verify main, create one clean worktree on epic/52-god-hates-you and carry this record into it. | Record approved revision, baseline commit, regression hashes, suites and performance fixtures. Separate existing failures from new failures. |
+| G1 — Contracts | Lead establishes #53 registry, scheduler, effect ownership, deterministic clock and randomness, #54 observation interfaces and #60 event and command formats. An independent architecture reviewer examines the proposed contracts before they are frozen. | Resolve findings and prove registration, rollback, expiry, zero intensity and deterministic arbitration with a synthetic power. Publish the contract revision, test fixtures and file assignments before dispatching dependent work. |
+| G2 — Observations and tooling | After G1 run #54 sensing, #60 debug presentation and #61 benchmark fixture work in parallel against synthetic inputs. | Integrate truthful sensing first, then connect the debug panel and benchmark harness. Verify provider isolation, stable opportunity IDs, generated controls and baseline parity. Freeze concrete domain adapter contracts. |
+| G3 — First powers | After G2 run #55 demand, #56 behavior and #58 reporting in parallel behind distinct adapters. | Integrate one at a time in issue order. Verify each in Solo, then combined. Check budget contention, recycled targets, truthful physical targeting and equal-input replay. Independent correctness review on the integrated revision. |
+| G4 — Road events | After G3 stabilize occupancy, route and driver hooks. Run #57 signals and #59 temporary events in parallel. A third worker can finish #60 presentation tests against the frozen event format. | Integrate signals before restrictions. Verify coordinated signals, stalled traffic, queues, recovery, clearance and simultaneous notifications. Repeat correctness review for the new interactions. |
+| G5 — Release | After G4 finish #60 replay and the #61 matrix. An independent regression reviewer compares the candidate, baseline and evidence. | Lead verifies fixes, repeats affected gates, runs final suites and Windows checks, reconciles all nine acceptance records and reports remaining human QA. |
+
+These are internal engineering gates. After plan approval continue through them automatically except for escalation conditions in AGENTS.md. If a contract changes, pause only affected assignments, revise the contract and fixtures centrally, then reissue those tasks. A failed gate blocks dependent integration until resolved.
+
+### Worker briefs and acceptance
+
+Each assignment includes its issue, base revision, allowed paths, read-only dependencies, explicit exclusions, test cases and expected evidence. The following are proposed ownership boundaries. The lead records exact file names before dispatch, including test files and Unity metadata. Each worker owns only its listed module and dedicated tests. The domain acceptance table below remains binding.
+
+| Worker | Exclusive scope | Required handoff evidence |
+| --- | --- | --- |
+| #54 sensing | New Director observation and opportunity files | Seeded lane changes, connector jitter, missed routes, relief and actual-only lookahead. No extra rolls for a lingering opportunity. |
+| #60 presentation | New God panel, feed and toast files plus dedicated UI tests | Synthetic power appears automatically. Solo, manual triggers, override resets, event ordering and input focus pass. No game-loop edits. |
+| #61 fixtures | New TrafficBench Director scenarios and comparison helpers | Reproducible fixture IDs, paired seeds, bounded summaries and detectable deliberate divergence. Lead runs benchmarks. |
+| #55 demand | Demand power and route weighting policy | Legal origins, saturation rejection, population cap and release. No direct spawn or movement writes. |
+| #56 behavior | Driver powers and modifier calculations | Safe bounds, legal gap and merge decisions, old/new lane interaction, expiry and trip identity reuse. |
+| #58 GPS | Reporting decorator, deceptive offer policy and dedicated fixtures | Bounded same-source reports, legal offers, preserved preferences and equal physical traces under matched accounting. |
+| #57 signals | Signal power and timing proposal calculations | Phase boundary sweeps, wait caps, cancellation and clearance evidence on ordinary and coordinated junctions. |
+| #59 incidents | Temporary road event module and stall/restriction policies | Reject invalid sites, prove continuous transitions, bypass, spillback abort and clean release. |
+
+### Conflict prevention and review
+
+- The lead alone edits shared integration points including CommuteGame, CommuteServices, Traffic, SurfaceFlow, FreewayFlow, Navigation, RouteOffers, TrafficBridge, benchmark entry points, shared tests, project settings, registration and this report. Workers request missing hooks with a failing example. No overlapping path assignments, unrelated refactors, staging, commits or branch changes by workers.
+- Use one writer per file. Give each worker a separate test file and artifact directory. Stop writers before reviewing a stable integration snapshot. The lead checks the diff against assigned paths, integrates one change set at a time and makes issue-linked commits. Do not discard another worker's changes on conflict.
+- The lead has exclusive control of Unity Editor, imports, batch mode, Edit Mode, Play Mode, builds and player runs. Confirm the previous process has released the project before starting the next operation. Freeze source edits during Unity validation. Serialize shared build outputs and timed benchmarks. Workers may run isolated pure simulation tests only with independent inputs, caches and outputs. Otherwise the lead queues and runs their checks.
+- Use separate read-only agents for architecture, correctness and regression analysis. Reviewers cannot review their own work. Architecture review challenges dependency direction, extensibility and isolation. Correctness review traces budget, arbitration, safety and cleanup across powers. Regression review checks baseline equivalence, performance methodology, diagnostics and missing acceptance evidence. Each returns severity, file or fixture, reproduction, impact and suggested verification. The lead records dispositions, requires regression coverage for fixes and requests re-review of material changes.
+- Each handoff identifies changed files, contract revision, tests run or deferred, results, artifacts, risks and outstanding decisions. The lead updates issue progress, preserves the first playable build and prepares one ready-for-review PR with separate Closes lines for #52 and each completed child. No merge before owner QA and explicit authorization.
+
+### Subagent reporting
+
+Append a row per assignment at dispatch and update at handoff or interruption. Record agent/session ID, role, issue, scope, revision, start/end UTC, elapsed seconds, model, reasoning effort, CLI version where available, status, evidence and review disposition. Record usage source and input, cached input, output, reasoning and total tokens when observable. Mark missing figures unavailable. Keep the lead session and worker records distinct.
+
+Use non-overlapping deltas for resumed tasks. Count parallel elapsed time once for wall-clock reporting. Report worker time separately. Do not add worker tokens to parent totals unless the counters are demonstrably disjoint. Keep cached input and reasoning as subsets and account-wide limits separate. Include reconciled totals and any coverage gaps in the final PR.
+
+## #53 | Extensible simulation core
+
+Keep the engine in Assets/Simulation, shared by Unity and TrafficBench. Unity owns composition, input and rendering. A module registers one or more power definitions by stable versioned ID before a commute. Freeze sorted registrations, validate uniqueness, bounds and capability requirements. Store immutable defaults separately from per-run state. Each definition supplies display metadata, tuning schema, opportunity subscriptions, probability and severity curves, cost, duration, cooldown, target limits and conflict claims. No central power enum or type switch.
+
+A module can register its own read-only sensors, typed opportunity payloads and domain adapter. A sensor emits stable target references and a tick window. A power proposes without mutation, validates against live domain capabilities, then requests a scoped effect handle from the owning system. Handles expose pending, applied, changed, finished and cancellation results. Common events carry IDs, location, values, reason and timing plus optional typed details. The scheduler only understands timing, claims, eligibility results and accounting. The UI and export enumerate definitions and events. No reflection or scene scans in the hot path.
+
+For example, a future crossing module can publish an approaching crossing, claim its segment and request a safe hold from its own crossing controller. Parking, motorcycles, named NPCs, pedestrians, animals and trains can supply different sensors, target types and safety rules through the same contract. No assets, actors, mechanics or placeholder powers for those systems, police breaks or event traffic. Prove extensibility with a test-only module introducing a new target and sensor, including automatic UI, Solo, replay and cleanup.
+
+### Lifecycle and economy
+
+1. At each simulation boundary apply queued commands in recorded order, retire expired or invalid handles and replenish points. Use integer ticks and fixed-point credits with a remainder. Balance grows by regeneration per second times 0.05, capped at capacity. Start with a configured fraction, clamp on preset changes, never refill by moving a slider.
+2. On a discrete opportunity, filter by enable, intensity, validity, safety, relief, repeats, cooldowns, available points and claims. Roll once per power and opportunity, independent of candidate count. Use a specified stable hash/PRNG keyed by run seed, power ID, opportunity identity and purpose. Separate arbitration, target and severity draws. Never consume traffic RNG for Director decisions.
+3. Rank passing proposals by situational fit, novelty and urgency with seeded tie breaks and stable IDs. Reserve claims and quoted cost atomically. Enforce global, category, location and target caps, including pending work. No overlapping contradictory overrides or stacked blockage of escape paths.
+4. Recheck immediately before application. Pending requests time out. Charge once on confirmed application, release reservations on failure, log actual magnitude and start the duration then. Use base cost plus severity, footprint and duration premiums. Cooldown begins at release. A failed attempt consumes its opportunity, never points. Distinguish unsuccessful execution from an ineligible candidate.
+5. On expiry, target reuse, displacement, unsafe queue growth, route invalidation where applicable, clear, disable, arrival or restart, cancel owned changes idempotently. Track driver ID plus trip generation. Remove modifiers without overwriting newer tuning. Drain committed maneuvers and phases safely, retaining claims through release. Natural queues may outlive effects. Restart discards all handles, histories, overrides, commands, RNG state and feed. Verify no stale references.
+
+Independent 0–100 intensity and population controls. Presets are 0 God on vacation, 25 Mild inconvenience, 50 Typical Tuesday, 75 God hates you and 100 Biblical punishment. Interpolate tuned capacity, regeneration, probability and severity ceilings between anchors. Normal chance is the clamped product of per-power curve, context, novelty and relief factors. Higher intensity buys more frequent and stronger plausible effects. Safety limits never scale. Zero blocks all new starts including manual ones and retires existing effects safely. Disabled bypasses sensing and draws after cleanup. Calibrate values in #61.
+
+## #54 | Opportunity detection
+
+Use player lane, road, progress, speed and direction, recent confirmed same-road lane changes, explicit route decisions, actual legal legs, junction and merge approaches, queue deltas, remaining time and actual travel time. Slack equals time remaining less actual seconds to destination. Treat missing ETA as unknown. Suppress deadline-based escalation in that case. Debounce lane jitter and distinguish connectors, recovery and ordinary road transitions from choices. Emit once on entry or threshold crossing with hysteresis and a bounded expiry. Revalidate at execution.
+
+Favor ironic situations such as joining a moving lane just as its leader hesitates. Increase pressure when comfortably ahead. Protect some successful choices with quiet windows and repeat limits. Reduce pressure when late and veto severe effects when recovery is implausible. Never compute a delay to ensure a miss. Use bounded nearby lane queries and cached corridor summaries, no per-power full fleet scans or per-tick graph searches.
+
+## Domain integration and acceptance
+
+Register independently selectable actions separately, especially demand versus signals, stale reports versus bad offers, and stalls versus restrictions. A coordinated lane pace change can own two vehicles as one intervention. Publish the registry inventory with the test results.
+
+| Issue | Application and release | Evidence required |
+| --- | --- | --- |
+| #55 | Weight legal origin/gateway and destination pairs at normal trip creation, or bias legal next routes at existing decision points. Reject visible new placements, saturated receiving lanes, loops and inaccessible destinations. Keep population target, occupancy checks and trip lifecycle authoritative. Remove bias on release, let committed trips finish. | Prove legal connectivity, no relocation, population compliance and real changes in corridor counts, actual GPS samples, queue peaks, discharge and trip completions. Include low demand and no valid origin. |
+| #56 | Apply bounded desired speed, hesitation, gap preference, lane-change incentive and merge yielding modifiers before normal Traffic, SurfaceFlow and FreewayFlow safety checks. Prefer reachable leaders ahead in the new and former lane. Preserve minimum gaps, acceleration, braking, occupancy, connectors and elevation. Ease out modifiers. | Seeded cut-in, lane switch, merge, blocked gap, target retirement and expiry cases. Check continuous trajectories and both frustrated and successful switches. |
+| #57 | Replace the unconditional pending 80-tick shift with owned requests at valid cycle boundaries. Compose with DemandSignalShift under one clamp. Check approach direction, protected lefts, minimum greens, clearance, maximum red and starvation limits. Keep SignalFor, movement permissions, priority, rendered lights and delay observations consistent. Cancel pending requests or finish the committed phase safely. | Exhaust boundary ticks and conflicting movements, include coordinated diamond signals, demand saturation, cancellation and repeated requests. Record requested versus applied ticks, maximum waits, discharge and return to normal. |
+| #58 | Decorate ITrafficReportingProvider with bounded same-commute sample history and finite, plausible report adjustments. WithCosts preserves speed and queue fields, so extend report derivation where those fields must change consistently. Generate misleading legal alternatives through RouteOffers with perceived savings, divergence lead time, preference and revision checks. Never silently accept. Restore honest reporting and invalidate stale deceptive cards safely. | Check stale age, true versus displayed values, offer acceptance, rejection, ignoring, expiry, rerouting, manual preferences, arrival and reset. Compare identical physical inputs across truthful and altered reports with identical non-GPS decisions and accounting. |
+| #59 | Use a reusable temporary road event with approach, gradual slowdown or entry restriction, hold and release. Select an existing eligible car or a clear segment with legal bypass, stopping sight distance and downstream room. Let committed occupants clear. Feed restrictions into real occupancy, routing and observations. Abort early on spillback or lost escape path. Resume through ordinary acceleration and merge rules. | Reject blind, occupied or sole-exit targets. Exercise queues, legal bypass, rerouting, recovery under load, concurrent claims, cancellation and restart. No pop-in, phantom occupants or persistent closures. |
+
+GPS effects participate in shared budgeting, so compare provider-only changes with the same scheduled charges and offers ignored to isolate leaks. Separately measure legitimate divergence from spending or accepted choices. Preserve RouteOffers' existing unscaled response clock. Record the clock inputs and response order for replay instead of changing real response windows during acceleration. Use simulation timestamps for all Director events.
+
+## #60 | Controls, evidence and replay
+
+- Proposed F9 God menu, independent of pause and existing panels. Display seed, tick, enable, intensity, density, points/reservations, regeneration, actual and perceived ETA, slack, opportunities and blockers, active targets, costs, remaining time and cooldowns. Preserve steering and offer controls. Clear cancels pending and active effects. Disable also prevents starts. Reset reproduces a fresh commute.
+- Generate rows for every registered ID showing normal and effective probability, override status, tuning and Trigger Now. Explicit override replaces the final chance. Zero never passes automatically, 100 always passes an eligible check. Neither guarantees arbitration. Solo sets one to 100 and all others to zero. Disable All and Max All set all automatic chances. Restore Defaults removes overrides and bypasses. Distinguish already active effects from new starts.
+- Unlimited budget and ignore cooldown are independent debug switches, initially off. Record nominal and charged costs. Neither bypasses safety, hard relief limits or concurrency. Trigger Now bypasses only automatic chance, queues one bounded request for the next eligible opportunity and displays blockers or timeout. Global disable and intensity zero win. Record command tick, sequence and changes. Restart clears all debug overrides.
+- Keep a bounded chronological scrollable feed even while closed, plus active state and a separate rejection summary. Default-on compact nonmodal toasts only while open. Record start, material change, completion/expiry, cancellation and failed execution distinctly. Include tick and commute time, action, road/lane/junction or coordinates, relative position, affected IDs, reason, cost, duration and true/reported GPS values. Never toast rejections as actions. Feed and export receive events before toast throttling. Mark retention limits, sequence gaps and truncation explicitly.
+- Export version, seed, configuration, registry fingerprint, timed inputs, relevant opportunity context, decisions and lifecycle hashes. Replay with recorded player observations and commands against the same initial fixture. Compare first divergence by tick. Mark partial traces when the start is unavailable. Do not promise bit-identical Unity physics across machines.
+- Automate Solo for every power from a clean state, 0/100, both bypasses separately and together, manual blocked/success cases, restoration, restart, synthetic registration, simultaneous events, close/reopen, accelerated expiry, feed overflow, export and replay. Verify keyboard focus, mouse hit areas and no normal-game spoilers in Play Mode and human QA.
+
+## #61 | Validation and tuning gates
+
+1. Before edits run Release TrafficBench, generated and regional reachability, layout/clearance and movement checks, Edit Mode and Play Mode, and matching Windows smoke fixtures. Preserve the six prior steady/obstruction hashes from docs/sprint-2-5/plan.md. Compare current main, disabled and enabled-zero tick state, RNG, traffic hashes, navigation, offers and diagnostic output. Record any pre-existing mismatch separately.
+2. Unit-test budget conservation, cap, regeneration, probability boundaries, duplicate IDs, order independence, cooldown boundary ticks, conflict resolution, failure rollback, safe release and reset. Exercise missing routes, off-road, paused, single-step, accelerated and arrival ticks. Run domain scenarios above and full suites after integration.
+3. Screen all 15 intensity/population combinations at 1,000, 3,000 and 5,000 with common seed, route, input and deadline fixtures. Repeat matched seeds and alternate route strategies at the extremes and middle, including real physical commutes and honest/hostile GPS. Run 30 simulated minute accelerated audits at zero and maximum for each density plus midpoint stress cases. Include a matched 1x comparison at representative density. Expand anomalous cells and rerun held-out seeds after tuning.
+4. Measure eligible attempts, starts, veto reasons, spending, idle time, repeat concentration, severity, ETA error, slack, arrival and successful choices. Compare matched distributions, not a forced monotonic result on every drive. Require clearly greater pressure at 100 with achievable wins and beneficial choices. Check collisions, braking, trajectories, elevation, occupancy, lifecycle, queue recovery and residual effects after forced drain. Investigate every new invariant failure or unrecovered queue.
+5. Match hardware, build, launch flags, warm-up, density and camera. Compare simulation throughput, tick and frame median/p95/p99, routing time, allocations and memory growth with debug closed and open. Reuse buffers, index active targets, keep histories bounded and format UI text on demand. Repeat regressions outside baseline variation and resolve or report them explicitly. Save compact summaries, hashes and bounded failure traces.
+6. Notify the owner immediately on the first playable Windows executable, preferably 2564 x 990. Preserve it and earlier fixtures, use separate directories for later builds. Verify launch, restart, F2–F9, tuning, offer responses, physical commutes, menu visibility and recovery. Report exact paths, measured results, unresolved failures and pending human QA separately. Only after merge prune superseded builds for this PR and retain the latest verified build.
+
+## Session metrics
+
+Local Codex session metadata and cumulative token_count checkpoint at 2026-12-15T16:35:07.242Z, 232.598 seconds since 2026-12-15T16:31:14.644Z. Input 319500 tokens (includes 299751 cached), output 5160 tokens (includes 16 reasoning), total 324660 tokens. Account-wide five-hour 6.0% used, reset 2026-12-15 21:21:48Z. Weekly 1.0% used, reset 2026-12-22 16:21:48Z. Excludes later work and final response. Replace with a newer cumulative snapshot if available, do not sum. Plan drafted, next step owner approval.
+
+### Revision 2 checkpoint | 2026-12-15 | same session and branch
+
+Amended #52 and #53–61 planning with delegation, file ownership, serial Unity operations, independent reviews, integration gates and worker accounting. No subagents dispatched. No implementation, commits, tests, benchmarks or builds. Awaiting owner approval.
+
+Local Codex token_count at 2026-12-15T16:38:58.775Z, 464.131 seconds elapsed since session start. This cumulative snapshot supersedes the earlier checkpoint for aggregation. Input 463579 tokens (including 435177 cached), output 12240 tokens (including 30 reasoning), total 475819 tokens. Account-wide five-hour 8.0% used, reset 2026-12-15 21:21:48Z. Weekly 1.0% used, reset 2026-12-22 16:21:48Z. Final response excluded.
+
+
+### G0 | 2026-12-15 | epic/52-god-hates-you
+
+Owner approved Revision 2 and the three additions. Same lead session as above. Created sprint-3 from confirmed origin/main 9f80396. Independent read-only architecture agent /root/architecture reviewed G1 against that revision during baseline imports. Accepted findings on warmup-relative timing, truth-only sensing, phase latching, extended trips, observer-only audits and controlled stopping. No worker edits. Usage reconciliation pending. Baseline Release build, world checks, regional movements, layout and routing passed. Unity suites running.
