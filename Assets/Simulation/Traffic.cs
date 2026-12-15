@@ -1195,6 +1195,7 @@ namespace Commute.Simulation
             {
                 (source, destination) = LegacyTrip();
             }
+            ApplyDemand(ref source, ref destination);
             if (denseCity && Network.Controls[destination] == Control.Merge) return;
             SpawnTrip(source, destination);
         }
@@ -1259,6 +1260,7 @@ namespace Commute.Simulation
                 Headway = 1.03f + spacing * .75f, FollowingGapVariation = Network.Trips == null ? 0 : 2 * spacing - 1,
                 Courtesy = courtesy, LaneOffset = Network.Trips == null ? 0 : .22f * (2 * courtesy - 1) };
             Drivers.Add(car);
+            RecordDemandTrip(car, source);
             var cars = occupancy[car.Lane];
             cars.Insert(Ahead(car.Lane, along), car);
         }

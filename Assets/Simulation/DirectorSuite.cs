@@ -1,4 +1,4 @@
-﻿namespace Commute.Simulation
+namespace Commute.Simulation
 {
     public sealed class DirectorSuite
     {
@@ -8,6 +8,7 @@
         public DirectorSuite(int seed)
         {
             Director = new GodDirector(seed, new CommuteSensor());
+            Director.Register(new DemandPower());
             Reporting = new ObservedTrafficReporting();
         }
     }
