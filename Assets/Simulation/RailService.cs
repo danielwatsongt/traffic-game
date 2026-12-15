@@ -48,6 +48,7 @@ namespace Commute.Simulation
         public float Arm { get; internal set; }
         public float RemainingSeconds { get; internal set; }
         public float SecondsToClose { get; internal set; } = float.PositiveInfinity;
+        public float OpenForecastSeconds { get; internal set; }
         public int WarningTick { get; internal set; }
         public bool WaitingForRoad { get; internal set; }
         internal int ClearTick;
@@ -260,6 +261,7 @@ namespace Commute.Simulation
             var x = layout.Crossings[index];
             float warning = x.Light ? 10 : 14;
             float due = float.PositiveInfinity;
+            gate.OpenForecastSeconds = 0;
             float tailTime = 0;
             int train = -1;
             foreach (var t in Trains)
@@ -271,7 +273,14 @@ namespace Commute.Simulation
                 if (clear < 0) continue;
                 float enter = (x.Along - t.Nose) * t.Direction - x.HalfWidth;
                 float eta = ArrivalTime(t, enter);
-                due = Math.Min(due, eta - warning);
+                if (eta - warning < due)
+                {
+                    due = eta - warning;
+                    // Price only an approaching service within a short horizon.
+                    // Longer forecasts depend on intervening crossing holds.
+                    if (due <= 60)
+                        gate.OpenForecastSeconds = ArrivalTime(t, clear) + TailBuffer + Raise;
+                }
                 if (eta > warning && gate.TrainId != t.Id) continue;
                 train = t.Id;
                 tailTime = Math.Max(tailTime, ArrivalTime(t, clear));

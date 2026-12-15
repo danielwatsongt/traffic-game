@@ -12,6 +12,7 @@ namespace Commute.Simulation
             public int Gate;
             public Driver Committed;
             public bool Closed, Hold;
+            public float RunningSpeed, QueueTail = float.PositiveInfinity;
             public float Clear => Binding.End + CarLength * .5f + 1;
             public string Reason => Closed ? "Rail crossing" : "Rail exit blocked";
             public bool MustStop(Driver car) => Hold && Committed != car && car.Along <= Binding.Stop;
@@ -39,7 +40,10 @@ namespace Commute.Simulation
             {
                 if (railApproach[binding.Lane] != null)
                     throw new InvalidOperationException("Multiple crossings require distinct road segments.");
-                var approach = new RailApproach { Binding = binding, Gate = gate };
+                var approach = new RailApproach
+                {
+                    Binding = binding, Gate = gate, RunningSpeed = Network.Lanes[binding.Lane].Speed
+                };
                 railApproach[binding.Lane] = approach;
                 railLanes.Add(approach);
             }
@@ -87,6 +91,24 @@ namespace Commute.Simulation
                 bool space = RailExitAvailable(approach, head + 1);
                 approach.Hold = closed || !space;
                 if (!closed) approach.Committed = null;
+                bool draining = approach.Hold || !float.IsPositiveInfinity(approach.QueueTail);
+                approach.QueueTail = float.PositiveInfinity;
+                if (head >= 0 && draining)
+                    TrackRailQueue(approach, head);
+                if (Tick % 20 == 0)
+                {
+                    // Independently smooth traffic outside the standing rail queue.
+                    // The NPC routing speed still includes every car on the lane.
+                    float sum = Network.Lanes[lane].Speed;
+                    int count = 1;
+                    foreach (var car in cars)
+                    {
+                        if (InRailQueue(approach, Station(car, lane))) continue;
+                        sum += car.Speed;
+                        count++;
+                    }
+                    approach.RunningSpeed += (sum / count - approach.RunningSpeed) * .3f;
+                }
                 if (head < 0) continue;
 
                 // At the onset of warning, let the leading car clear if it can
@@ -97,20 +119,46 @@ namespace Commute.Simulation
                     left < lead.Speed * lead.Speed / 8)
                     approach.Committed = lead;
 
-                // Count the stopped queue contiguous with the gate, including
-                // the period after reopening while the tail is discharging.
-                float rear = approach.Binding.Stop;
-                for (int i = head; i >= 0; i--)
-                {
-                    var car = cars[i];
-                    float along = Station(car, lane);
-                    if (rear - along > 12) break;
-                    rear = along;
-                    if (car.Lane != lane || car.StoppedTicks == 0) continue;
-                    railQueue[gate]++;
-                    railOldest[gate] = Math.Max(railOldest[gate], car.StoppedTicks);
-                }
             }
+        }
+
+        private static bool InRailQueue(RailApproach approach, float along) =>
+            along >= approach.QueueTail && along <= approach.Binding.Stop;
+
+        // Track only the contiguous queue, including discharge after reopening.
+        private void TrackRailQueue(RailApproach approach, int head)
+        {
+            int lane = approach.Binding.Lane;
+            float rear = approach.Binding.Stop;
+            for (int i = head; i >= 0; i--)
+            {
+                var car = occupancy[lane][i];
+                float along = Station(car, lane);
+                if (rear - along > 12) break;
+                rear = along;
+                if (car.Lane != lane || car.StoppedTicks == 0) continue;
+                approach.QueueTail = along;
+                railQueue[approach.Gate]++;
+                railOldest[approach.Gate] = Math.Max(railOldest[approach.Gate], car.StoppedTicks);
+            }
+        }
+
+        private RailObservation[] ObserveRail()
+        {
+            if (Rail == null) return null;
+            var result = new RailObservation[Network.Lanes.Length];
+            foreach (var approach in railLanes)
+            {
+                int lane = approach.Binding.Lane;
+                int queued = 0;
+                foreach (var car in occupancy[lane])
+                    if (car.Lane == lane && !car.Displaced && !car.InJunction &&
+                        car.StoppedTicks > 20 && InRailQueue(approach, car.Along))
+                        queued++;
+                result[lane] = new RailObservation(approach.Binding.Stop, approach.RunningSpeed,
+                    queued, Rail.Gates[approach.Gate]);
+            }
+            return result;
         }
 
         private bool RailExitAvailable(RailApproach approach, int first)

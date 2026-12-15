@@ -146,25 +146,29 @@ namespace Commute.Simulation
         }
 
         public float LaneSeconds(TrafficSample sample, int id, float distance, bool crossing,
-            float along = 0, float elapsed = 0)
+            float along = 0, float elapsed = 0, bool? passedGateAtEnd = null)
         {
             var lane = graph.Lanes[id];
             if (sample == null) return distance / lane.Speed;
             var observed = sample[id];
-            float moving = lane.Length / Math.Max(lane.Speed * .15f, observed.AverageSpeed);
+            var gate = sample.Gate(id);
+            float speed = gate.RunningSpeed > 0 ? gate.RunningSpeed : observed.AverageSpeed;
+            float moving = lane.Length / Math.Max(lane.Speed * .15f, speed);
             float freeFlow = lane.Length / lane.Speed;
-            float wait = observed.SignalDelaySeconds + QueueHeadwaySeconds * observed.QueuedVehicles;
+            float wait = observed.SignalDelaySeconds + QueueHeadwaySeconds *
+                Math.Max(0, observed.QueuedVehicles - gate.Queued);
             // The smoothed lane speed includes stopped cars. Attribute its overlapping excess
             // to the stop line before applying partial running time or charging a junction wait.
-            var gate = sample.Gate(id);
-            float running = Math.Max(freeFlow, moving - wait - gate.seconds);
+            float running = Math.Max(freeFlow, moving - wait);
             // Arrival is measured in unweighted seconds. Stale reports retain
             // their own gate observations, including after the real gate opens.
             float delay = 0;
-            if (gate.seconds > 0 && along <= gate.station + .5f && along + distance > gate.station)
+            if (gate.Station > 0 && along <= gate.Station &&
+                (passedGateAtEnd ?? along + distance > gate.Station))
             {
-                float approach = Math.Max(0, gate.station - along) / lane.Length * running;
-                delay = Math.Max(0, gate.seconds - elapsed - approach);
+                float arrival = elapsed + (gate.Station - along) / lane.Length * running;
+                float release = arrival >= gate.Close ? gate.Release : 0;
+                delay = Math.Max(0, release + QueueHeadwaySeconds * gate.Queued - arrival);
             }
             float reportDelta = observed.CostSeconds - observed.ObservedCostSeconds;
             float partial = Math.Clamp(distance / lane.Length, 0, 1);
@@ -189,7 +193,11 @@ namespace Commute.Simulation
             float seconds = 0;
             foreach (var change in leg.LaneChanges)
             {
-                seconds += LaneSeconds(sample, change.FromLane, change.EndAlong - along, false, along, elapsed + seconds);
+                // Use the target lane's projection at the change boundary for
+                // both adjacent segments, avoiding a gap or duplicate charge.
+                float stop = sample?.Gate(change.ToLane).Station ?? 0;
+                seconds += LaneSeconds(sample, change.FromLane, change.EndAlong - along, false, along,
+                    elapsed + seconds, stop > 0 ? change.TargetAlong > stop : null);
                 along = change.TargetAlong;
             }
             int departure = leg.DepartureLane;

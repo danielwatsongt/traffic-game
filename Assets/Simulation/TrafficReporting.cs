@@ -20,33 +20,34 @@ namespace Commute.Simulation
         }
     }
 
+    internal readonly struct RailObservation
+    {
+        public readonly float Station, RunningSpeed, Close, Release;
+        public readonly int Queued;
+
+        public RailObservation(float station, float runningSpeed, int queued, RailGate gate)
+        {
+            Station = station;
+            RunningSpeed = runningSpeed;
+            Queued = queued;
+            Close = gate.SecondsToClose;
+            Release = gate.Closed ? gate.RemainingSeconds : gate.OpenForecastSeconds;
+        }
+    }
+
     // Indexed by lane ID. Providers can retain a sample without retaining live simulation state.
     public sealed class TrafficSample
     {
         private readonly object source;
-        private readonly (float station, float seconds)[] gates;
-        internal (float station, float seconds) Gate(int lane) => gates == null ? default : gates[lane];
+        private readonly RailObservation[] gates;
+        internal RailObservation Gate(int lane) => gates == null ? default : gates[lane];
         private readonly LaneObservation[] lanes;
         public int SourceTick { get; }
         public int LaneCount => lanes.Length;
         public LaneObservation this[int lane] => lanes[lane];
 
-        internal TrafficSample(object source, int sourceTick, LaneObservation[] lanes, RailService service)
-            : this(source, sourceTick, lanes)
-        {
-            if (service == null) return;
-            for (int i = 0; i < service.Gates.Length; i++)
-            {
-                var gate = service.Gates[i];
-                if (!gate.Closed || gate.RemainingSeconds <= 0) continue;
-                gates ??= new (float, float)[lanes.Length];
-                foreach (var binding in service.Layout.Crossings[i].Lanes)
-                    gates[binding.Lane] = (binding.Stop, gate.RemainingSeconds);
-            }
-        }
-
-        private TrafficSample(object source, int sourceTick, LaneObservation[] lanes,
-            (float station, float seconds)[] gateSnapshot = null)
+        internal TrafficSample(object source, int sourceTick, LaneObservation[] lanes,
+            RailObservation[] gateSnapshot = null)
         {
             this.source = source;
             gates = gateSnapshot;

@@ -12,7 +12,69 @@ internal static class RailTrafficChecks
         BlockedExit(graph);
         Convoys(graph);
         RegionalQueueRecovery(graph);
+        CrossingCosts(graph);
         return 0;
+    }
+
+    private static void CrossingCosts(RoadNetwork graph)
+    {
+        var sim = new Traffic(graph, Seed, 0);
+        var router = new PlayerRouting(graph);
+        int index = Array.FindIndex(graph.Rail.Crossings, c => c.Id == "H2");
+        var arms = graph.Rail.Crossings[index].Lanes;
+        var binding = arms[0];
+        int id = binding.Lane;
+        var lane = graph.Lanes[id];
+        var empty = sim.Observe();
+        var gate = sim.Rail.Gates[index];
+        while (gate.SecondsToClose > 5 && sim.Tick < 5000) sim.Step(Array.Empty<Obstacle>());
+        float at = binding.Stop;
+        float Seconds(TrafficSample sample, float along, float elapsed = 0) =>
+            router.LaneSeconds(sample, id, lane.Length - along, true, along, elapsed);
+        void Equal(float actual, float expected, string name)
+        {
+            if (!float.IsFinite(actual) || Math.Abs(actual - expected) > .002f)
+                throw new InvalidOperationException($"{name}: expected {expected}, got {actual}");
+        }
+
+        var forecast = sim.Observe();
+        if (gate.OpenForecastSeconds <= gate.SecondsToClose)
+            throw new InvalidOperationException("Missing approach forecast");
+        Equal(Seconds(forecast, at), Seconds(empty, at), "before warning");
+        Equal(Seconds(forecast, at, 6), Seconds(empty, at) + gate.OpenForecastSeconds - 6, "predicted closure");
+        while (!gate.Closed && sim.Tick < 5100) sim.Step(Array.Empty<Obstacle>());
+        Add(sim, binding, 0, 0);
+        Add(sim, binding, 7, 0);
+        for (int i = 0; i < 80; i++) sim.Step(Array.Empty<Obstacle>());
+        var blocked = sim.Observe();
+        var saved = blocked.WithCosts((_, lane) => lane.CostSeconds);
+        float release = gate.RemainingSeconds + 4;
+        Equal(Seconds(blocked, at), Seconds(empty, at) + release, "release and discharge");
+        Equal(Seconds(blocked, at + .1f), Seconds(empty, at + .1f), "past the stop line");
+        Equal(Seconds(blocked, at, release + 1), Seconds(empty, at), "arrival after release");
+        Equal(router.LaneSeconds(blocked, id, 10, false, at - 20), 10 / lane.Speed, "before crossing");
+
+        int next = graph.LaneChanges[id][0];
+        var target = graph.Lanes[next];
+        float end = at + 20;
+        float exit = target.Project(lane.At(end, out _), out _);
+        var change = new PlayerLaneChange(id, next, at - 10, end, exit);
+        var leg = new PlayerRouteLeg(id, next, new[] { change });
+        var route = new PlayerRoute(graph, new[] { leg }, at - 10, -1);
+        Equal(router.Estimate(blocked, route) - router.Estimate(empty, route),
+            release - 10 / lane.Speed, "single delay during lane change");
+
+        // A second, unrelated obstruction downstream must still affect the ETA.
+        Add(sim, binding, -60, 0);
+        var obstacle = new[] { new Obstacle(id, at + 64, at + 69, 0) };
+        for (int i = 0; i < 60; i++) sim.Step(obstacle);
+        if (Seconds(sim.Observe(), at + 1) < Seconds(empty, at + 1) + 2)
+            throw new InvalidOperationException("Lost downstream congestion during a closure");
+
+        while (gate.Closed && sim.Tick < 7000) sim.Step(Array.Empty<Obstacle>());
+        if (gate.Closed) throw new InvalidOperationException("No release");
+        Equal(Seconds(saved, at), Seconds(empty, at) + release, "immutable reported crossing");
+        Console.WriteLine("Gate forecast, partial ETA, discharge, lane change and immutable reporting passed");
     }
 
     // Reproduce the long-stop cases from the seed-197 Windows observer control.

@@ -170,7 +170,7 @@ namespace Commute.Simulation
                 lanes[lane.Id] = new LaneObservation(speeds[lane.Id], queued[lane.Id], delay, cost, cost);
             }
 
-            return new TrafficSample(observationSource, Tick, lanes, Rail);
+            return new TrafficSample(observationSource, Tick, lanes, ObserveRail());
         }
 
         private float ObservedSignalDelay(Lane lane)
