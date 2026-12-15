@@ -11,7 +11,46 @@ internal static class RailTrafficChecks
         if (graph.Rail == null) throw new ArgumentException("Use the regional world.", nameof(graph));
         BlockedExit(graph);
         Convoys(graph);
+        RegionalQueueRecovery(graph);
         return 0;
+    }
+
+    // Reproduce the long-stop cases from the seed-197 Windows observer control.
+    // Each probe starts on the actual approach with an empty surrounding network.
+    private static void RegionalQueueRecovery(RoadNetwork graph)
+    {
+        var sim = new Traffic(graph, Seed, 0) { VisibilityCenter = graph.Nodes[36] };
+        Driver Place(int id, int lane, int destination, params int[] route)
+        {
+            var car = new Driver
+            {
+                Id = id, Lane = lane, Along = graph.Lanes[lane].Length - Traffic.RegionalStopSetback,
+                Destination = destination, Route = route, Desired = 1, Headway = 1.1f, ChangeTick = -100
+            };
+            sim.Drivers.Add(car);
+            return car;
+        }
+
+        var west = Place(10, 120, 14, 83);
+        west.Along = 40;
+        west.Speed = 9;
+        var turn = Place(11, 371, 14, 120, 83);
+        var missed = Place(12, 369, 189, 397);
+        var visible = Place(19, 122, 36);
+        sim.Step(new[] { new Obstacle(120, 53, 58, 0) });
+        if (west.Lane != 120 || turn.Next != 120)
+            throw new InvalidOperationException("Optional move into a lane with no onward movement");
+        if (missed.Next != 62 || !graph.AllowsMovement(missed.Lane, missed.Next))
+            throw new InvalidOperationException("Missed-turn recovery at D4");
+
+        for (int i = 0; i < 3000; i++)
+        {
+            sim.Step(Array.Empty<Obstacle>());
+            if (missed.Decision == "Arrived" && visible.Lane != 122 && turn.Lane != 371) break;
+        }
+        if (missed.Decision != "Arrived" || visible.Lane == 122 || turn.Lane == 371)
+            throw new InvalidOperationException("Stranded approach or visible destination");
+        Console.WriteLine("Bench lane selection, D4 route repair and visible trip extension passed");
     }
 
     private static Driver Add(Traffic sim, RailBinding lane, float behind, float speed)

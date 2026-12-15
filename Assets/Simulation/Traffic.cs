@@ -648,7 +648,7 @@ namespace Commute.Simulation
             foreach (int id in Network.LaneChanges[lane.Id])
             {
                 var other = Network.Lanes[id];
-                if (other.Auxiliary && !mandatory) continue;
+                if (!mandatory && (other.Auxiliary || NoArterialExit(other))) continue;
                 if (mandatory && Math.Abs(other.Side - Network.Lanes[exitLane].Side) >=
                     Math.Abs(lane.Side - Network.Lanes[exitLane].Side)) continue;
                 var cars = occupancy[id];
@@ -720,6 +720,14 @@ namespace Commute.Simulation
             }
             var path = TrafficRoute(lane.To, destination, Cost,
                 Network.Outgoing[lane.To].Any(id => Network.Lanes[id].To != lane.From) ? lane.From : -1);
+            // A visible trip cannot retire. At a fork whose other branch is a
+            // cul-de-sac, a permitted return can be the only route out.
+            if (path.Length == 0 && extending && Network.Trips != null && IsSurfaceJunction(lane))
+            {
+                var returning = TrafficRoute(lane.To, destination, Cost);
+                if (returning.Length > 0 && Network.AllowsMovement(lane.Id, returning[0]))
+                    path = returning;
+            }
             if (path.Length == 0) return;
             car.Destination = destination;
             car.Route = path;
@@ -730,6 +738,11 @@ namespace Commute.Simulation
 
         private bool ValidNext(Lane lane, Lane next) =>
             next.From == lane.To && !(denseCity && lane.Freeway && next.Freeway && next.To == lane.From);
+
+        // The outside lane of the westbound Bench approach ends at a left-only
+        // junction. Avoid optional moves into it that would require merging back.
+        private bool NoArterialExit(Lane lane) => Network.Trips != null &&
+            lane.Class == RoadClass.Arterial && Network.LegalMovements[lane.Id].Length == 0;
 
         private int NextLane(Driver car, Lane lane)
         {
@@ -775,7 +788,7 @@ namespace Commute.Simulation
             {
                 var parallel = Network.Lanes[id];
                 if (parallel.Road == candidate.Road && parallel.To == candidate.To &&
-                    parallel.Side == lane.Side)
+                    parallel.Side == lane.Side && !NoArterialExit(parallel))
                     return id;
             }
             if (lane.Class == RoadClass.Freeway && candidate.Class == RoadClass.Freeway)
@@ -790,6 +803,12 @@ namespace Commute.Simulation
                 var departure = Network.Lanes[id];
                 if (departure.To == lane.From || Network.PlayerOnly(departure)) continue;
                 var continuation = TrafficRoute(departure.To, car.Destination, Cost, lane.To);
+                // A missed turn at D4 leads to NorthFields. The only legal
+                // continuation there turns back toward the interchange.
+                if (continuation.Length == 0 && departure.To != car.Destination &&
+                    Network.Trips != null && Network.Outgoing[departure.To].All(next =>
+                        Network.Lanes[next].To == lane.To))
+                    continuation = TrafficRoute(departure.To, car.Destination, Cost);
                 if (continuation.Length == 0 && departure.To != car.Destination) continue;
                 car.Route = new[] { id }.Concat(continuation).ToArray();
                 car.RouteIndex = 0;
