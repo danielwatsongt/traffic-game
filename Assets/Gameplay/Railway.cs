@@ -97,6 +97,8 @@ namespace Commute.Gameplay
                 return (p, right, (electric ? 2.1f : 2.45f) + loop, loop, gap);
             }
 
+            float spanStart = 2 * Mathf.Round(layout.DistanceAtZ(electric, electric ? 12 : 610) / 2);
+            float spanEnd = 2 * Mathf.Round(layout.DistanceAtZ(electric, electric ? 760 : 1410) / 2);
             var a = Section(start);
             for (float s = start; s < end; s += 2)
             {
@@ -104,7 +106,7 @@ namespace Commute.Gameplay
                 var b = Section(to);
                 var mid = (a.p + b.p) * .5f;
                 var dir = b.p - a.p;
-                bool bridge = electric ? mid.z > 12 && mid.z < 760 : mid.z > 610 && mid.z < 1410;
+                bool bridge = s >= spanStart && s < spanEnd;
                 bool panel = Mathf.Min(a.panel, b.panel) < 1;
                 var left = a.p - a.right * a.width;
                 var right = a.p + a.right * a.width;
@@ -133,9 +135,9 @@ namespace Commute.Gameplay
                     }
                     // Overlap adjacent parapets at each joint. The clear width is less
                     // than the combined train and player widths, on both single tracks.
-                    if (s % 8 == 0)
+                    if ((s - spanStart) % 8 == 0)
                     {
-                        var finish = At(electric, Mathf.Min(s + 8, end));
+                        var finish = At(electric, Mathf.Min(s + 8, spanEnd));
                         var q = Quaternion.LookRotation(finish - a.p);
                         for (int side = -1; side <= 1; side += 2)
                         {
@@ -168,7 +170,8 @@ namespace Commute.Gameplay
                     for (int side = -1; side <= 1; side += 2)
                     {
                         float x = side * .75f;
-                        var raised = up * (panel ? .042f : .034f);
+                        // The embedded running surface and track bed share a collision plane.
+                        var raised = up * (panel ? .026f : .018f);
                         rails.Quad(pa + a.right * (x - .065f) + raised, pb + b.right * (x - .065f) + raised,
                             pb + b.right * (x + .065f) + raised, pa + a.right * (x + .065f) + raised);
                     }

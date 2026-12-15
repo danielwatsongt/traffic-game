@@ -29,7 +29,7 @@ namespace Commute.Gameplay
                 // The arm swings across incoming lanes only. Preserve the outbound path.
                 var outer = group.OrderByDescending(b => graph.Lanes[b.Lane].Side).First();
                 var lane = graph.Lanes[outer.Lane];
-                var p = CityGeometry.Unity(lane.At(outer.Stop + 2, out var forward));
+                var p = CityGeometry.Unity(lane.At(outer.Stop + 3, out var forward));
                 var rotation = Quaternion.LookRotation(CityGeometry.Unity(forward));
                 var position = p + rotation * Vector3.right * (lane.Width * .5f + 1.05f);
                 position.y += City.RoadHeight;
@@ -160,11 +160,15 @@ namespace Commute.Gameplay
                     bool created = cars.Count <= j;
                     if (created) cars.Add(Car(train.Light, length, j));
                     var body = cars[j];
-                    float center = train.Center + train.Direction * (train.Speed * residual + train.Length * .5f - (j + .5f) * length);
+                    // A bidirectional tram reverses traction at the terminal. Each
+                    // physical carriage keeps its place and orientation in the consist.
+                    int facing = train.Light ? 1 : train.Direction;
+                    float center = train.Center + train.Direction * train.Speed * residual +
+                        facing * (train.Length * .5f - (j + .5f) * length);
                     var start = At(train.Light, center - length / 2, train.Direction);
                     var end = At(train.Light, center + length / 2, train.Direction);
                     var position = (start + end) * .5f;
-                    var rotation = Quaternion.LookRotation((end - start) * train.Direction);
+                    var rotation = Quaternion.LookRotation((end - start) * facing);
                     if (created || reset || !body.gameObject.activeSelf)
                     {
                         body.gameObject.SetActive(true);

@@ -9,12 +9,12 @@ namespace Commute.Simulation
     {
         public readonly int Lane;
         public readonly float Stop, Start, End;
-        public RailBinding(int lane, float start, float end)
+        public RailBinding(int lane, float start, float end, float stop)
         {
             Lane = lane;
             Start = start;
             End = end;
-            Stop = start - 4;
+            Stop = stop;
         }
     }
 
@@ -148,7 +148,24 @@ namespace Commute.Simulation
                             throw new InvalidOperationException($"Missing crossing on lane {lane.Id}");
                         float station = lane.Project(at, out _);
                         float clearance = 3.3f / sine;
-                        bindings.Add(new RailBinding(lane.Id, station - clearance, station + clearance));
+                        bindings.Add(new RailBinding(lane.Id, station - clearance, station + clearance,
+                            station - clearance - 5.5f));
+                    }
+                    // A skew crossing has different conflict stations in each lane.
+                    // Stop incoming cars on one transverse plane behind the straight arm.
+                    foreach (var approach in bindings.GroupBy(b => network.Lanes[b.Lane].From).ToArray())
+                    {
+                        var first = approach.First();
+                        network.Lanes[first.Lane].At(first.Stop, out var normal);
+                        float Offset(RailBinding b) => Vector3.Dot(
+                            network.Lanes[b.Lane].At(b.Stop, out _) - center, normal);
+                        float earliest = approach.Min(Offset);
+                        foreach (var binding in approach)
+                        {
+                            int bindingIndex = bindings.IndexOf(binding);
+                            bindings[bindingIndex] = new RailBinding(binding.Lane, binding.Start, binding.End,
+                                binding.Stop + earliest - Offset(binding));
+                        }
                     }
                     section.Add(new RailCrossing { Road = road, Light = electric, Along = along, Position = center,
                         HalfWidth = (street.HalfPavement + 2) / sine, Lanes = bindings.ToArray() });

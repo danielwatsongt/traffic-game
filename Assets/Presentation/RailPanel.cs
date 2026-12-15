@@ -1,4 +1,4 @@
-﻿using System.Linq;
+using System.Linq;
 using Commute.Gameplay;
 using Commute.Simulation;
 using UnityEngine;
@@ -11,6 +11,36 @@ namespace Commute.Presentation
         private bool showRail;
         private string railMessage = "";
         private Vector2 railScroll;
+        private bool fastRail;
+        private bool[] railClosed;
+        private readonly System.Collections.Generic.Queue<string> railEvents = new();
+
+        private void RailClock(bool held)
+        {
+            bool accelerate = held && showRail && !paused && !diagnosticsHeld && Application.isFocused;
+            if (fastRail == accelerate) return;
+            fastRail = accelerate;
+            if (!diagnosticsHeld) Time.timeScale = accelerate ? 6 : 1;
+        }
+
+        private void RecordRailEvents()
+        {
+            var service = traffic.Rail;
+            if (service == null) return;
+            railClosed ??= new bool[service.Gates.Length];
+            for (int i = 0; i < railClosed.Length; i++)
+            {
+                var gate = service.Gates[i];
+                if (railClosed[i] == gate.Closed) continue;
+                railClosed[i] = gate.Closed;
+                var crossing = graph.Rail.Crossings[i];
+                string status = gate.Closed
+                    ? $"#{gate.TrainId} warning, est. {gate.RemainingSeconds:0}s"
+                    : $"open after {(traffic.Tick - gate.WarningTick) * Traffic.Dt:0.0}s";
+                if (railEvents.Count == 6) railEvents.Dequeue();
+                railEvents.Enqueue($"{Clock(traffic.Tick * Traffic.Dt)}  {crossing.Id}  {status}");
+            }
+        }
 
         // Debug placement is explicit and never submits a dispatch request.
         private bool VisitRail(bool light, float at, int direction)
@@ -35,10 +65,12 @@ namespace Commute.Presentation
             GUILayout.BeginArea(new Rect(bounds.x + 10, bounds.y + 6, bounds.width - 20, bounds.height - 12));
             GUILayout.Label($"F10   RAIL CONTROL     tick {traffic.Tick}     blocks S {Owner(service.SouthBlock)}   N {Owner(service.NorthBlock)}");
             railScroll = GUILayout.BeginScrollView(railScroll);
-            GUILayout.Label("Dispatch at next safe slot  /  live timetable continues");
+            GUILayout.Label("Next safe dispatch    /    Hold F11 for 6x simulation");
             Buttons(false);
             Buttons(true);
-            GUILayout.Label(railMessage);
+            if (service.PendingFreightDirection != 0)
+                GUILayout.Label(service.PendingFreightDirection > 0 ? "Freight north pending" : "Freight south pending");
+            if (railMessage.Length != 0) GUILayout.Label(railMessage);
             GUILayout.Label($"Due   freight {service.FreightDueSeconds:0}s    tram N {service.NorthDueSeconds:0}s   S {service.SouthDueSeconds:0}s");
             foreach (var train in service.Trains)
                 if (train.Active)
@@ -52,7 +84,10 @@ namespace Commute.Presentation
                 var crossing = layout.Crossings[i];
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button(crossing.Id, GUILayout.Width(44))) Visit(crossing.Light, crossing.Along + 26, 1);
-                GUILayout.Label($"{gate.Phase}  {gate.RemainingSeconds:0}s   Q {traffic.RailQueue(i)}   {traffic.RailOldestSeconds(i):0}s   {Owner(gate.TrainId)}");
+                string status = gate.WaitingForRoad ? "Draining" : gate.Phase.ToString();
+                string time = gate.Closed ? $"~{gate.RemainingSeconds:0}s" :
+                    float.IsInfinity(gate.SecondsToClose) ? "" : $"warn in {gate.SecondsToClose:0}s";
+                GUILayout.Label($"{status} {time}   Q {traffic.RailQueue(i)}   {traffic.RailOldestSeconds(i):0}s   {Owner(gate.TrainId)}");
                 GUILayout.EndHorizontal();
             }
             GUILayout.BeginHorizontal();
@@ -67,6 +102,8 @@ namespace Commute.Presentation
             settings.FreightHeadway = Tune("Freight interval s", settings.FreightHeadway, 60, 900);
             settings.LightHeadway = Tune("Tram interval s", settings.LightHeadway, 90, 600);
             settings.LightDwell = Tune("Tram dwell s", settings.LightDwell, 4, 45);
+            GUILayout.Label("Recent crossings   /   service clock");
+            foreach (string message in railEvents) GUILayout.Label(message);
             GUILayout.EndScrollView();
             GUILayout.EndArea();
 
@@ -81,7 +118,7 @@ namespace Commute.Presentation
                 void Request(int direction)
                 {
                     railMessage = service.Request(light, direction)
-                        ? $"{line} requested. Waiting for safe departure." : "Request already pending or unavailable.";
+                        ? $"{line} requested. Safe slot required." : "Request already pending or unavailable.";
                 }
             }
 

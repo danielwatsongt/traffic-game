@@ -293,6 +293,9 @@ namespace Commute.Presentation
             director = suite.Director;
             godPanel = new GodPanel();
             showRail = false;
+            RailClock(false);
+            railClosed = null;
+            railEvents.Clear();
             railMessage = "";
             showGod = false;
             gps = new Navigation(graph, suite.Reporting) { CanReach = RoadAccess.Clear };
@@ -375,6 +378,7 @@ namespace Commute.Presentation
             {
                 if (step) step = false; else tickTime -= Traffic.Dt;
                 bridge.Tick();
+                RecordRailEvents();
                 if (auditTicks > 0) AuditTraffic();
                 else if (debug) bridge.AuditTrajectories();
                 world.UpdateSignals(traffic);
@@ -521,6 +525,7 @@ namespace Commute.Presentation
                     Mouse.current.position.ReadValue()));
                 inspectedNpc = picked == inspectedNpc ? -1 : picked;
             }
+            RailClock(key?.f11Key.isPressed == true);
             if (key?.mKey.wasPressedThisFrame == true) mapLarge = !mapLarge;
             if (key?.digit1Key.wasPressedThisFrame == true) SelectRoute(0);
             if (key?.digit2Key.wasPressedThisFrame == true) SelectRoute(1);
@@ -579,6 +584,7 @@ namespace Commute.Presentation
             if (qaTarget != null) { qaTarget.Release(); Destroy(qaTarget); }
             navigationMap?.Dispose();
             navigationHud?.Dispose();
+            RailClock(false);
             railway?.Dispose();
             world?.Dispose();
         }

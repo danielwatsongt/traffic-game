@@ -25,6 +25,7 @@ namespace Commute.Presentation
             {
                 if (++problems <= 24) Debug.LogError("RAIL " + message);
             }
+            var physical = new Railway.Audit(railway, graph, Fail);
             var overlaps = new Collider[32];
             foreach (bool light in new[] { false, true })
             {
@@ -62,6 +63,15 @@ namespace Commute.Presentation
             {
                 float s = layout.DistanceAtZ(light, light ? 620 : 1100);
                 if (!VisitRail(light, s, light ? 1 : -1)) Fail("bridge placement " + light);
+                var exit = gps.RecoveryCrossing;
+                if (!gps.Recovering || exit == null || exit.Light != light || !gps.RecoveryTarget.HasValue ||
+                    gps.DirectorLane >= 0 || gps.ActiveRoute == null || !gps.HasEta ||
+                    !(gps.DisplayedEta > 0) || !(gps.RecoveryMeters > 0) ||
+                    !(gps.RemainingTripMeters >= gps.RecoveryMeters) ||
+                    !exit.Lanes.Any(b => b.Lane == gps.ActiveRoute.Legs[0].EntryLane) ||
+                    Mathf.Abs(gps.RecoveryMeters - Mathf.Abs(s - exit.Along)) > 2)
+                    Fail($"unsupported recovery estimate light={light} exit={exit?.Id}");
+                Debug.Log($"RAIL recovery light={light} exit={exit?.Id} approach={gps.RecoveryMeters:F1}m eta={gps.DisplayedEta:F1}s");
                 var origin = player.Body.position;
                 player.DriveForSmokeTest(.55f, 0, 0);
                 for (int frame = 0; frame < 110; frame++) Simulate();
@@ -81,6 +91,15 @@ namespace Commute.Presentation
                 if (!Recover()) Fail("recovery light=" + light);
                 Physics.SyncTransforms();
             }
+            // Wait for both naturally scheduled terminal turnbacks, even when
+            // the two intentional collisions have already been observed.
+            player.DriveForSmokeTest(0, 1, 0);
+            for (int frame = 0; frame < 30000 && !physical.Complete; frame++)
+            {
+                Simulate();
+                if (frame % 250 == 0) yield return null;
+            }
+            physical.Finish();
             Debug.Log($"RAIL audit problems={problems} hits={trainHits} gates={layout.Crossings.Length}");
             Application.Quit(problems == 0 ? 0 : 5);
 
@@ -88,6 +107,7 @@ namespace Commute.Presentation
             {
                 StepSimulation(PhysicsTick);
                 Physics.Simulate(PhysicsTick);
+                physical.Observe(traffic.Rail);
             }
         }
     }
