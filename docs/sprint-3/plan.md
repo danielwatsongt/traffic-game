@@ -162,3 +162,49 @@ Owner approved Revision 2 and the three additions. Same lead session as above. C
 | signals | 01a27a9e-1014-7ff2-aa44-0ef25d6372c3 | gpt-6.3-astra medium 0.177.4 | 16:51:48 16:53:15 86 | 1057085 1035139 3151 136 1060236 |
 | incidents | 01a27a9e-4328-7272-83c3-57b01a7abb0d | gpt-6.3-astra medium 0.177.4 | 16:52:01 16:53:25 83 | 949620 927437 3181 80 952801 |
 | correctness | 01a27a9e-9f6d-7513-8c4e-1bff535cf238 | gpt-6.3-astra medium 0.177.4 | 16:52:25 16:53:09 44 | 989753 962679 1011 104 990764 |
+
+### G5 validation checkpoint | 2026-12-15 | b6e62a6
+
+The owner received Builds/Sprint3-Early/BeThereInFive.exe immediately after the first build. Keep it intact. Builds/Sprint3-Review/BeThereInFive.exe is the second build. Both use the existing 2564 x 990 window default. No merge or build cleanup authorized.
+
+- Correctness review led to a validation offer clock, activation reason capture, nominal versus charged accounting on cancellation, cooldown preflight, a same-fixture debug command importer and an export round-trip test. The replay fixture uses recorded simulation ticks and an identical seed, registry and physical inputs. Partial histories are rejected. Export is diagnostic evidence, not a whole Unity scene recording. Live Unity input and offer responses must be matched separately. The G5 read-only regression reviewer flagged that the observer-only audit uses a virtual probe when enabled. Use the paired TrafficBench probe for zero/disabled comparisons and physical drives for player interactions.
+- Unity passed 89/89 Edit Mode (Logs/g4.xml), 23/23 Play Mode (Logs/Sprint3-Review-PlayMode.xml), no skips. Windows smoke passed both phases, exit 0. Release TrafficBench compiled with no warnings or errors. Both cities, all regional movements and layout passed. All six current main traffic hashes matched. Fixed-spawn route query p50/p95 changed from 0.81/1.40 to 0.76/1.46 ms across 47 warm requests, unchanged sample cadence. Measurements include background load and should be treated as indicative.
+- Seed 197 virtual arterial probe over 120 simulated seconds, 50 seconds drain. Initial starts at 1,000 NPCs and 25 intensity were 11 versus 13 at 50. Scaled chance toward the low end and extended quiet windows. Revised intervention starts follow. Every cell passed trajectory, transition, population and cleanup checks. No strict monotonicity asserted for individual drives.
+
+| NPCs | 0 | 25 | 50 | 75 | 100 |
+|---|---|---|---|---|---|
+| 1000 | 0 | 3 | 8 | 12 | 16 |
+| 3000 | 0 | 2 | 9 | 13 | 15 |
+| 5000 | 0 | 1 | 4 | 3 | 5 |
+
+High congestion can trigger gameplay relief. At 5,000 NPCs, active time including reservations rose from 23.8% to 32.2% between 50 and 75 despite fewer starts. Held-out backroads seed 311 replay matched. The early 12-power Solo pass used fresh Freeway probes with bypasses at intensity 100, 240 seconds each. Main replay and zero/disabled parity matched every tick.
+
+#### Long simulation trials
+
+First build, Freeway virtual probe, 1,800 simulated seconds plus 50 seconds drain. The tuning change after this build leaves the 0 and 100 endpoints unchanged. Middle trial used Backroads and predates curve tuning. Every run had zero trajectory jumps over 2.6 m/tick, zero illegal transitions under the fixture check and zero residual reservations or active powers after drain. TrafficBench checks do not substitute for Unity collision or elevation audits.
+
+| Population and intensity | Starts | Journeys before clear | Tick p50 / p95 / p99 ms |
+|---|---|---|---|
+| 1000, 0 | 0 | 3020 | 0.541 / 0.799 / 1.379 |
+| 1000, 100 | 204 | 2981 | 0.550 / 0.907 / 1.382 |
+| 3000, 0 | 0 | 5825 | 1.746 / 2.155 / 2.773 |
+| 3000, 50 | 80 | 5737 | 1.808 / 2.340 / 3.048 |
+| 3000, 100 | 245 | 5936 | 1.823 / 2.323 / 2.871 |
+| 5000, 0 | 0 | 7261 | 3.116 / 3.668 / 4.328 |
+| 5000, 100 | 222 | 7368 | 3.111 / 3.638 / 4.207 |
+
+#### Reproduction
+
+Run from the epic worktree. Use the same hardware, camera, flags, density and build for comparisons. Logs/check-*.txt, Logs/long-*.txt and Logs/Sprint3-Review-*.log hold local evidence.
+
+```powershell
+dotnet build Tools/TrafficBench -c Release
+$dll = 'Tools/TrafficBench/bin/Release/net8.0/TrafficBench.dll'
+dotnet $dll --sprint-2 --director-review --matrix --seconds 120
+dotnet $dll --sprint-2 --director-review --parity --seconds 60
+dotnet $dll --sprint-2 --director-review --solos --probe-choice 1 --seconds 240
+dotnet $dll --sprint-2 --director-review --replay --probe-choice 2 --traffic-seed 311 --density 3000 --seconds 180
+dotnet $dll --sprint-2 --director-review --probe-choice 1 --density 5000 --intensity 100 --seconds 1800
+```
+
+For a Windows physical test use -batchmode -nographics -screen-width 2564 -screen-height 990 -commute-drive 1 -commute-density 1000 -commute-time 50 -commute-director -commute-intensity 100. Substitute 0 for intensity in the control. Use -commute-audit 1800 instead of -commute-drive 1 for the observer-only audit. Preserve separate log paths. The automated freeway control stalled after 2907 m, while Freeway 100 and Arterial 75 arrived at 627.3 s and 728.1 s. Previous build comparison pending.
