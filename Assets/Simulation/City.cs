@@ -38,7 +38,9 @@ namespace Commute.Simulation
         public int? WorldSeed;
         public float FrontageDensity = 1;
         public const float HalfSize = 2000;
+        private const float FreewayTaper = 43;
         public float WorldHalfSize { get; private set; } = HalfSize;
+        public RailLayout Rail { get; private set; }
         public RegionalTerrain Terrain { get; private set; }
         public const float RoadHeight = .10f;
         public const float GuardrailDrop = 2.6f;
@@ -82,6 +84,10 @@ namespace Commute.Simulation
         {
             Terrain?.ClearSeamCuts();
             var lanes = new List<Lane>();
+            // Append only the new outside lanes so existing replay and debug lane IDs stay stable.
+            var weavingLanes = new List<Lane>();
+            int firstWeavingLane = Trips == null ? 0 :
+                Streets.Sum(road => road.Lanes * (road.OneWay ? 1 : 2)) - Trips.WeavingRoads.Count;
             var approaches = Nodes.Select(_ => new List<(Street road, Vector3 direction)>()).ToArray();
             foreach (var road in Streets)
             {
@@ -118,7 +124,7 @@ namespace Commute.Simulation
             if (Trips?.MergeNames != null)
             {
                 foreach (int node in Trips.MergeNames.Keys.Concat(Trips.ExitPocketStarts))
-                    trims[node] = Math.Max(trims[node], 43);
+                    trims[node] = Math.Max(trims[node], FreewayTaper);
                 foreach (int node in Trips.FreewayPorts)
                 {
                     var incoming = approaches[node].Where(mouth => mouth.road.To == node).ToArray();
@@ -127,9 +133,10 @@ namespace Commute.Simulation
                 }
             }
 
-            foreach (var road in Streets)
+            for (int roadId = 0; roadId < Streets.Count; roadId++)
             {
-                if (road.Alignment == null) continue;
+                var road = Streets[roadId];
+                if (road.Alignment == null || Trips?.WeavingRoads.Contains(roadId) == true) continue;
                 float length = road.Alignment.Zip(road.Alignment.Skip(1), Vector3.Distance).Sum();
                 trims[road.From] = Math.Min(trims[road.From], length * .43f);
                 trims[road.To] = Math.Min(trims[road.To], length * .43f);
@@ -180,8 +187,11 @@ namespace Commute.Simulation
                 }
                 road.Center = center;
                 road.Elevated = road.Structure || Controls[road.From] == Control.Merge || Controls[road.To] == Control.Merge;
-                var firstPoint = Trim(center, trims[road.From], false, out int first);
-                var lastPoint = Trim(center, trims[road.To], true, out int last);
+                // Let each lane transition use its full approach or exit taper.
+                // Only the short straight between them needs a minimal seam.
+                bool weave = Trips?.WeavingRoads.Contains(roadId) == true;
+                var firstPoint = Trim(center, weave ? 1 : trims[road.From], false, out int first);
+                var lastPoint = Trim(center, weave ? 1 : trims[road.To], true, out int last);
                 var deck = new List<Vector3> { firstPoint };
                 for (int i = first; i <= last; i++)
                     if (Vector3.DistanceSquared(deck[deck.Count - 1], center[i]) > .0001f &&
@@ -250,7 +260,9 @@ namespace Commute.Simulation
                         }
                         int from = direction > 0 ? road.From : road.To;
                         int to = direction > 0 ? road.To : road.From;
-                        lanes.Add(new Lane(lanes.Count, from, to, roadId,
+                        bool extension = weave && lane == road.Lanes - 1;
+                        var target = extension ? weavingLanes : lanes;
+                        target.Add(new Lane(extension ? firstWeavingLane + target.Count : target.Count, from, to, roadId,
                             lane > 0 ? startId + lane - 1 : -1, lane,
                             points, road.Width, road.Speed, road.Freeway, road.Class,
                             (road.HasParkingChicane || road.Shared) ? (direction == 1 ? center.Length / 2 :
@@ -259,6 +271,7 @@ namespace Commute.Simulation
                     }
                 }
             }
+            lanes.AddRange(weavingLanes);
             JunctionEdges = edges.Select((edge, index) =>
             {
                 if (edge.Count == 2)
@@ -292,7 +305,9 @@ namespace Commute.Simulation
                     WidenElevatedBend(edge, origin, grades[index]);
                 return ConvexOutline(edge, origin);
             }).ToArray();
-            return new RoadNetwork(junctions, lanes.ToArray(), Controls.ToArray(), Home, Work, JunctionEdges, Trips);
+            var network = new RoadNetwork(junctions, lanes.ToArray(), Controls.ToArray(), Home, Work, JunctionEdges, Trips);
+            if (IsFreewayRevolution) network.Rail = Rail = new RailLayout(this, network);
+            return network;
         }
 
         private static void WidenElevatedBend(List<Vector3> edge, Vector3 node, Vector3 grade)

@@ -98,6 +98,7 @@ namespace Commute.Simulation
                     if (car.Lane != id || car.Speed < 4 || car.Along < 60 ||
                         approach + car.Along < sight || car.Along + approach > 1050) continue;
                     float braking = car.Speed * car.Speed / (2 * IncidentBraking);
+                    if (RailExclusion(id, car.Along, braking)) continue;
                     if (lane.Length - car.Along < braking + 45 + (rolling ? 25 : 0)) continue;
                     float at = car.Along - 30;
                     var location = lane.At(at, out var heading);

@@ -15,10 +15,13 @@ namespace Commute.Simulation
         public HashSet<int> FreewayPorts;
         public HashSet<int> ExitOnlyPorts;
         public HashSet<int> ExitPocketStarts;
+        public HashSet<int> WeavingRoads = new();
         public Dictionary<int, string> MergeNames;
         public HashSet<int> PlayerReturnRoads;
         public HashSet<int> RampTurnTerminals;
         public int TwoLaneExitPort = -1;
+        public int RavineEast = -1;
+        public int[] RavineApproaches;
     }
 
     public readonly struct RegionalMovement
@@ -92,6 +95,7 @@ namespace Commute.Simulation
             private const float HighwaySpeed = 90 / 3.6f;
             private readonly HashSet<int> freewayPorts = new(), exitOnlyPorts = new(), exitPocketStarts = new();
             private readonly Dictionary<int, string> mergeNames = new();
+            private readonly HashSet<int> weavingRoads = new();
             private readonly HashSet<int> playerReturnRoads = new();
             private const int DistributorDepart = 400, DistributorReturn = 420;
 
@@ -498,6 +502,14 @@ namespace Commute.Simulation
                         .Select(j => way.At(a.Key + (b.Key - a.Key) * j / count)).ToArray();
                     float middle = (a.Key + b.Key) * .5f;
                     int auxiliaries = way.Auxiliary.Count(lane => middle > lane.Start && middle < lane.End);
+                    // At D1 and between cloverleaf loops the entrance and exit
+                    // tapers overlap. Carry the outside lane through the gap.
+                    if (auxiliaries == 0 && mergeNames.ContainsKey(a.Value) &&
+                        exitPocketStarts.Contains(b.Value) && Math.Abs(b.Key - a.Key) < 2 * FreewayTaper)
+                    {
+                        weavingRoads.Add(city.Streets.Count);
+                        auxiliaries++;
+                    }
                     if (auxiliaries > 0)
                     {
                         for (int j = 0; j < points.Length; j++)
@@ -901,9 +913,12 @@ namespace Commute.Simulation
                 var d4Northeast = movements.Single(test => test.Name == "D4 A northeast off-ramp");
                 AddD5EastTurnLanes(d5East);
                 SignalWideArterialJunctions();
+                city.StreetWorks = new StreetWorks(city, junctions);
                 int[] Stops(params string[] names) => names.Select(name => junctions[name]).ToArray();
                 city.Trips = new RegionalTrips
                 {
+                    RavineEast = junctions["RavineEast"],
+                    RavineApproaches = Stops("SouthValley", "FreightEast", "Midtown", "RavineWest"),
                     Residential = Stops("MesaGate", "MesaShelf", "MesaBend", "West West block",
                         "Creekside", "Creekside West block", "CreeksideShops", "Midtown",
                         "SouthWest", "SouthPark", "SouthEast", "South West block"),
@@ -916,6 +931,7 @@ namespace Commute.Simulation
                     Movements = movements.ToArray(), DiamondSignals = diamondSignals,
                     RampTurnTerminals = new HashSet<int> { d5East.To, d4Northeast.To },
                     TwoLaneExitPort = d4Northeast.From,
+                    WeavingRoads = weavingRoads,
                     FreewayPorts = freewayPorts, ExitOnlyPorts = exitOnlyPorts,
                     ExitPocketStarts = exitPocketStarts, MergeNames = mergeNames, PlayerReturnRoads = playerReturnRoads
                 };

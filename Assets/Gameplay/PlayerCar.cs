@@ -42,7 +42,7 @@ namespace Commute.Gameplay
         private readonly Transform[] meshes = new Transform[4];
         private float steer, throttle, brake, direction = 1;
         private bool handbrake;
-        private AudioSource engine, tire, horn;
+        private AudioSource engine, tire, horn, heldHorn;
         private string TuningPath => Path.Combine(Application.persistentDataPath, "vehicle-tuning.json");
 
         public static PlayerCar Create(Vector3 position, Quaternion rotation, Material paint, Material dark)
@@ -98,6 +98,7 @@ namespace Commute.Gameplay
             engine = MakeAudio("Engine", 48, true);
             tire = MakeAudio("Tires and brakes", 140, true);
             horn = MakeAudio("Horn", 370, false);
+            heldHorn = MakeAudio("Held horn", 370, true);
             LoadTuning();
             ApplySuspension();
         }
@@ -137,8 +138,9 @@ namespace Commute.Gameplay
 
         private void Update()
         {
-            if (Scripted) return;
             var keyboard = Keyboard.current;
+            heldHorn.volume = !Scripted && keyboard?.spaceKey.isPressed == true ? .6f : 0;
+            if (Scripted) return;
             var pad = Gamepad.current;
             if (keyboard?.f2Key.wasPressedThisFrame == true) Tuning = !Tuning;
             if (keyboard?.cKey.wasPressedThisFrame == true || pad?.rightStickButton.wasPressedThisFrame == true)
@@ -159,7 +161,7 @@ namespace Commute.Gameplay
             }
             throttle = Tuning ? 0 : direction > 0 ? drive : stop * .55f;
             brake = Tuning ? 1 : direction > 0 ? stop : drive;
-            handbrake = keyboard?.spaceKey.isPressed == true || pad?.buttonSouth.isPressed == true;
+            handbrake = keyboard?.leftShiftKey.isPressed == true || pad?.buttonSouth.isPressed == true;
             float target = right ? 1 : left ? -1 : pad?.leftStick.x.ReadValue() ?? 0;
             steer = Mathf.MoveTowards(steer, Tuning ? 0 : target, Time.deltaTime * 4.5f);
             engine.pitch = .85f + Speed * .022f + throttle * .30f;
@@ -323,6 +325,7 @@ namespace Commute.Gameplay
             if (engine != null) Destroy(engine.clip);
             if (tire != null) Destroy(tire.clip);
             if (horn != null) Destroy(horn.clip);
+            if (heldHorn != null) Destroy(heldHorn.clip);
         }
 
         private void LoadTuning()

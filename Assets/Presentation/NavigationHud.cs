@@ -4,6 +4,33 @@ using UnityEngine;
 
 namespace Commute.Presentation
 {
+    // The navigator and Director can use a new route immediately. Only the
+    // driver-facing guidance waits, using the same real-time clock as offers.
+    internal sealed class RecalculationNotice
+    {
+        private int revision;
+        private RoutePreference preference;
+        private bool hadRoute, recovering;
+        private double until;
+
+        public bool Visible(double now) => now < until;
+
+        public void Observe(Navigation gps, double now, bool manual = false)
+        {
+            if (manual || gps.Preference != preference || gps.Status == NavigationStatus.Arrived)
+                until = 0;
+            else if (hadRoute && gps.RouteRevision != revision && !(recovering && gps.Recovering) && !Visible(now))
+                until = now + 1.5;
+
+            // Traffic refreshes and progress along the route leave the revision
+            // unchanged. Periodic off-road exit probes never prolong the notice.
+            revision = gps.RouteRevision;
+            preference = gps.Preference;
+            hadRoute = gps.ActiveRoute != null;
+            recovering = gps.Recovering;
+        }
+    }
+
     internal sealed class NavigationHud
     {
         internal const string SizeKey = "Commute.NavigationHud.Scale";
@@ -50,11 +77,16 @@ namespace Commute.Presentation
         }
 
         public void Draw(NavigationHudLayout layout, Navigation navigation, bool testing,
-            string[] routeLabels, int choice, Action<int> select)
+            string[] routeLabels, int choice, Action<int> select, bool recalculating)
         {
             EnsureStyles();
             Fill(layout.Panel, Shell, 12);
-            DrawGuidance(layout.Guidance, navigation, testing);
+            if (recalculating)
+            {
+                Fill(layout.Guidance, Surface, 8);
+                GUI.Label(layout.Guidance, "RECALCULATING", button);
+            }
+            else DrawGuidance(layout.Guidance, navigation, testing);
             var row = layout.Preferences;
             float buttonWidth = (row.width - 12) / routeLabels.Length;
             for (int i = 0; i < routeLabels.Length; i++)
@@ -93,7 +125,15 @@ namespace Commute.Presentation
             float x = bounds.x + 10, y = bounds.y, w = bounds.width - 20;
             var primary = new Rect(bounds.x, y, bounds.width, 85);
             Fill(primary, Surface, 8);
-            if (!testing && navigation.UpcomingManeuver is { } upcoming)
+            if (!testing && navigation.Recovering)
+            {
+                GUI.Label(new Rect(x, y + 5, w, 16), navigation.RecoveryTarget.HasValue ?
+                    "APPROXIMATE ROAD ACCESS" : "LAST KNOWN ROUTE", caption);
+                if (navigation.RecoveryTarget.HasValue)
+                    GUI.Label(new Rect(x, y + 19, w, 31), "~" + Distance(navigation.RecoveryMeters), distance);
+                GUI.Label(new Rect(x, y + 48, w, 36), navigation.RecoveryLabel, road);
+            }
+            else if (!testing && navigation.UpcomingManeuver is { } upcoming)
             {
                 DrawArrow(new Rect(x, y + 22, 38, 38), upcoming.Arrow, Accent);
                 GUI.Label(new Rect(x + 48, y + 5, w - 48, 16), ActionLabel(upcoming.Kind), caption);
@@ -126,6 +166,11 @@ namespace Commute.Presentation
             GUI.Label(new Rect(x + w / 2, y + 3, w / 2, 16), "TRIP LEFT", caption);
             string eta = !testing && navigation.DisplayedEta is float seconds ? Duration(seconds) : "—";
             string remaining = !testing && navigation.RemainingTripMeters is float meters ? Distance(meters) : "—";
+            if (navigation.Recovering && navigation.HasEta)
+            {
+                eta = "~" + eta;
+                remaining = "~" + remaining;
+            }
             GUI.Label(new Rect(x, y + 20, w / 2, 26), eta, metric);
             GUI.Label(new Rect(x + w / 2, y + 20, w / 2, 26), remaining, metric);
         }

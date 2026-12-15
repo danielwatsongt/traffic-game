@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 
 namespace Commute.Simulation
 {
@@ -51,7 +51,7 @@ namespace Commute.Simulation
                 int node = lane.To;
                 if (Network.Controls[node] != Control.Signal || BlockedJunctions.Contains(node) ||
                     pendingSignalShift[node] != 0) continue;
-                int wait = 960 - SignalPhase(node);
+                int wait = SignalCycle(node) - SignalPhase(node);
                 // Prefer a junction likely to be reached near the moving phase boundary.
                 // Allow extra approach time when the next green is already queued.
                 if (wait * Dt > seconds + 12) continue;
@@ -64,14 +64,15 @@ namespace Commute.Simulation
             blocker = null;
             bool major = MajorSignalApproach(target);
             int offset = 20 + (int)(60 * context.Severity);
-            int ticks = 960 - SignalPhase(target.To);
+            int cycle = SignalCycle(target.To);
+            int ticks = cycle - SignalPhase(target.To);
             var request = new SignalRequest { Node = target.To, Requested = major ? -offset : offset,
                 BoundaryTick = Tick + ticks };
             var effect = new Intervention($"Junction {target.To}, lane {target.Id}",
-                $"Requested {request.Requested:+0;-0} ticks in {ticks * Dt:F1}s", 960, null, null)
+                $"Requested {request.Requested:+0;-0} ticks in {ticks * Dt:F1}s", cycle, null, null)
             {
                 Timeout = ticks + 1,
-                Drained = () => request.Applied == 0 || Tick >= request.BoundaryTick + 960
+                Drained = () => request.Applied == 0 || Tick >= request.BoundaryTick + cycle
             };
             bool announced = false;
             effect.Advance = c =>

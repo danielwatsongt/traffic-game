@@ -40,7 +40,7 @@ internal static class DirectorReview
         foreach (int level in parity ? new[] { 0 } : matrix ? new[] { 0, 25, 50, 75, 100 } : new[] { intensity })
         foreach (string id in all ? powers : new[] { solo })
         {
-            var first = Trial(count, level, id, false);
+            var first = Trial(count, level, id, args.Contains("--disabled"));
             if (!parity && !args.Contains("--replay")) continue;
             var second = Trial(count, level, id, parity);
             int difference = -1;

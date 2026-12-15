@@ -49,7 +49,13 @@ namespace Commute.Tests
                 Assert.That(car.Tuning, Is.True);
                 yield return input.Press(Key.F2);
                 Assert.That(car.Tuning, Is.False);
+                var rail = type.GetField("showRail", members);
+                Assert.That(traffic.Rail, Is.Not.Null);
+                yield return input.Press(Key.F10);
+                Assert.That(rail.GetValue(game), Is.True);
+                Assert.That(traffic.Rail.PendingFreightDirection, Is.Zero);
                 yield return input.Press(Key.F3);
+                Assert.That(rail.GetValue(game), Is.False);
                 Assert.That(type.GetField("debug", members).GetValue(game), Is.True);
                 yield return input.Press(Key.F4);
                 Assert.That(diagnostics.GetValue(game), Is.True);

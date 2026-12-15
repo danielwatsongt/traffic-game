@@ -19,6 +19,15 @@ namespace Commute.Simulation
                 var departure = Network.Lanes[id];
                 if (Network.PlayerOnly(departure)) continue;
                 if (departure.Road != planned.Road || departure.To != planned.To) continue;
+                if (departure.Auxiliary && Network.Trips.WeavingRoads.Contains(departure.Road))
+                {
+                    // Only traffic taking the upcoming exit stays in the outside lane.
+                    // Through drivers keep the regular zipper merge into the mainline.
+                    if (car.RouteIndex + 2 < car.Route.Length &&
+                        LeavesCarriageway(departure, Network.Lanes[car.Route[car.RouteIndex + 2]]))
+                        return id;
+                    continue;
+                }
                 if (!departure.Auxiliary || !Network.Trips.ExitPocketStarts.Contains(approach.To))
                 {
                     sameRoad = id;
@@ -125,6 +134,8 @@ namespace Commute.Simulation
                             return ramp.Side == 0 ? Network.Lanes[outside].Adjacent : outside;
                         }
                         if (road.Id == lane.Id || !Network.Lanes[outside].Auxiliary) return outside;
+                        if (lane.Auxiliary && Network.Trips.WeavingRoads.Contains(Network.Lanes[car.Route[car.RouteIndex]].Road))
+                            return outside;
                         if (road.To == Network.Trips.TwoLaneExitPort && lane.To != road.To) return outside;
                         return Network.Lanes[outside].Adjacent;
                     }
@@ -220,11 +231,26 @@ namespace Commute.Simulation
             if (BlockedJunctions.Contains(approach.To)) gap = Math.Max(0, -station);
             foreach (var other in crossings[approach.To])
             {
-                if (other == car || other.Next != car.Next) continue;
-                var otherMovement = Network.Movement(other.Lane, other.Next);
-                float otherTail = otherMovement.Length - other.ConnectorT;
-                if (station >= 0 && otherTail >= tail) continue;
-                float room = tail - otherTail - CarLength - .65f;
+                if (other == car) continue;
+                float room;
+                if (other.Next == car.Next)
+                {
+                    var otherMovement = Network.Movement(other.Lane, other.Next);
+                    float otherTail = otherMovement.Length - other.ConnectorT;
+                    if (station >= 0 && otherTail >= tail) continue;
+                    room = tail - otherTail - CarLength - .65f;
+                }
+                else
+                {
+                    // Leader() protects the entry lane up to the seam. Once on
+                    // the taper, two exits still share pavement near its start.
+                    if (station < 0 || other.Lane != car.Lane || other.ConnectorT <= station) continue;
+                    var branch = Network.Movement(other.Lane, other.Next);
+                    var ahead = branch.At(other.ConnectorT, out _);
+                    var parallel = movement.At(Math.Min(other.ConnectorT, movement.Length), out _);
+                    if (System.Numerics.Vector3.DistanceSquared(ahead, parallel) >= 3 * 3) continue;
+                    room = other.ConnectorT - station - CarLength - .65f;
+                }
                 if (room >= gap) continue;
                 gap = room;
                 speed = other.Speed;

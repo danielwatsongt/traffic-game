@@ -34,12 +34,14 @@ namespace Commute.Presentation
         private readonly float[] bridgeHeights = new float[Size * Size];
         private readonly NavigationMapGeometry geometry;
         private readonly RoadNetwork graph;
+        private readonly N3[][] tracks = new N3[2][];
         private readonly Vector2 cityCenter;
         private readonly float citySpan;
         private readonly float[] roadPace;
         private TrafficSample report;
         private PlayerRoute renderedRoute;
         private int renderedRouteRevision;
+        private bool renderedRecalculation;
         private MapView renderedView;
         private Vector2 renderedPlayer, renderedHeading, renderedWork, workMarker;
         private bool baseReady, frameReady, renderedFullCity, upload, headingUp = true;
@@ -103,6 +105,18 @@ namespace Commute.Presentation
         {
             geometry = new NavigationMapGeometry(city);
             this.graph = graph;
+            if (graph.Rail != null)
+            {
+                // Separate display geometry. Railway alignments never enter the route graph.
+                for (int i = 0; i < tracks.Length; i++)
+                {
+                    float length = i == 0 ? graph.Rail.FreightLength : graph.Rail.LightLength;
+                    int segments = Mathf.CeilToInt(length / 22);
+                    var track = tracks[i] = new N3[segments + 1];
+                    for (int j = 0; j <= segments; j++)
+                        track[j] = graph.Rail.Point(i == 1, length * j / segments, 0);
+                }
+            }
             var max = Vector2.one * city.WorldHalfSize;
             var min = -max;
             foreach (var road in geometry.Roads)
@@ -125,14 +139,14 @@ namespace Commute.Presentation
             autoSpan = Mathf.Lerp(autoSpan, AutoSpan(speed), 1 - Mathf.Exp(-3 * deltaTime));
 
         public bool Draw(Rect map, Navigation navigation, bool fullCity, Vector3 position,
-            Vector3 forward, Vector3 destination)
+            Vector3 forward, Vector3 destination, bool recalculating)
         {
             GUI.BeginGroup(map);
             var local = new Rect(0, 0, map.width, map.height);
             var overlay = new OverlayLayout(local, fullCity);
             if (Event.current.type == EventType.Repaint)
             {
-                Prepare(navigation, fullCity, position, forward, destination, capture: false);
+                Prepare(navigation, fullCity, position, forward, destination, recalculating, capture: false);
                 if (upload)
                 {
                     texture.SetPixels32(pixels);
@@ -223,10 +237,10 @@ namespace Commute.Presentation
         }
 
         public void Composite(Color32[] frame, int width, int height, RectInt map, Navigation navigation,
-            bool fullCity, Vector3 position, Vector3 heading, Vector3 destination)
+            bool fullCity, Vector3 position, Vector3 heading, Vector3 destination, bool recalculating = false)
         {
             if (map.width < 20 || map.height < 20) return;
-            Prepare(navigation, fullCity, position, heading, destination, capture: true);
+            Prepare(navigation, fullCity, position, heading, destination, recalculating, capture: true);
             int bottom = height - map.yMax;
             for (int y = Mathf.Max(0, bottom); y < Mathf.Min(height, bottom + map.height); y++)
             {
@@ -248,7 +262,7 @@ namespace Commute.Presentation
         }
 
         private void Prepare(Navigation navigation, bool fullCity, Vector3 position, Vector3 forward,
-            Vector3 destination, bool capture)
+            Vector3 destination, bool recalculating, bool capture)
         {
             var player = new Vector2(position.x, position.z);
             var heading = new Vector2(forward.x, forward.z).normalized;
@@ -258,7 +272,9 @@ namespace Commute.Presentation
             float span = fullCity ? citySpan : manualZoom < 0 ? autoSpan : ManualSpans[manualZoom];
             var center = fullCity ? cityCenter : player + (headingUp ? up * (span * .12f) : Vector2.zero);
             var view = new MapView(center, up, span);
-            var route = navigation.ActiveRoute;
+            if (renderedRecalculation != recalculating) frameReady = false;
+            renderedRecalculation = recalculating;
+            var route = recalculating ? null : navigation.ActiveRoute;
             bool newReport = report != navigation.ReportedTraffic;
             bool newSelection = renderedRouteRevision != navigation.RouteRevision || (renderedRoute == null) != (route == null);
             float now = Time.unscaledTime;
@@ -278,6 +294,7 @@ namespace Commute.Presentation
                 Array.Copy(basePixels, pixels, pixels.Length);
                 DrawRoute(route, casing: true);
                 DrawRoute(route, casing: false);
+                if (!recalculating) DrawRecovery(navigation, position);
                 DrawMarkers(player, heading, work);
                 upload = frameReady = true;
                 renderedRoute = route;
@@ -314,6 +331,19 @@ namespace Commute.Presentation
         {
             Array.Fill(basePixels, Background);
             Array.Fill(bridgeHeights, float.NegativeInfinity);
+            if (graph.Rail != null)
+            {
+                for (int i = 0; i < tracks.Length; i++)
+                {
+                    var track = tracks[i];
+                    Color32 color = i == 0 ? new Color32(181, 131, 99, 255) : new Color32(162, 154, 206, 255);
+                    for (int j = 1; j < track.Length; j++)
+                        Line(track[j - 1], track[j], j % 2, color, basePixels);
+                }
+                foreach (float station in graph.Rail.Stations)
+                    Dot(renderedView.Project(NavigationMapGeometry.Horizontal(graph.Rail.Point(true, station, 0))),
+                        4, new Color32(202, 188, 255, 255), basePixels);
+            }
             float reach = renderedView.Span * .74f;
             var center = renderedView.Center;
             for (int category = 0; category < RoadColors.Length; category++)
@@ -407,6 +437,22 @@ namespace Commute.Presentation
                 }
                 Segment(previous, lane.At(end, out _));
             }
+        }
+
+        private void DrawRecovery(Navigation navigation, Vector3 player)
+        {
+            if (navigation.RecoveryTarget is not { } target) return;
+            var from = new N3(player.x, player.y, player.z);
+            float length = navigation.RecoveryMeters;
+            float dash = Mathf.Max(5, 8 / renderedView.Scale);
+            var crossing = navigation.RecoveryCrossing;
+            float start = crossing == null ? 0 : graph.Rail.DistanceAtZ(crossing.Light, player.z);
+            for (float d = 0; d < length; d += 2 * dash)
+                Line(At(d), At(Mathf.Min(length, d + dash)), 2, Destination, pixels);
+            Dot(renderedView.Project(NavigationMapGeometry.Horizontal(target)), 5, Destination, pixels);
+
+            N3 At(float d) => crossing == null ? N3.Lerp(from, target, d / length) :
+                graph.Rail.Point(crossing.Light, Mathf.Lerp(start, crossing.Along, d / length), 0);
         }
 
         private void DrawMarkers(Vector2 player, Vector2 heading, Vector2 work)

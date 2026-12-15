@@ -162,7 +162,7 @@ namespace Commute.Simulation
             currentEta = alternativeEta = 0;
             var active = navigation.ActiveRoute;
             var report = navigation.ReportedTraffic;
-            if (route == null || active == null || report == null) return false;
+            if (active == null || report == null || !navigation.CanOfferForward(route)) return false;
 
             divergence = Divergence(active, route);
             if (divergence < 1) return false;

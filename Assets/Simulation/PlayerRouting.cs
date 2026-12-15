@@ -77,11 +77,19 @@ namespace Commute.Simulation
         private const float QueueHeadwaySeconds = 2;
         private readonly RoadNetwork graph;
         private readonly PlayerRouteLeg[][] departures;
+        private readonly HashSet<(int from, int to)> turnsBack = new();
 
         public PlayerRouting(RoadNetwork graph)
         {
             this.graph = graph;
             departures = new PlayerRouteLeg[graph.Lanes.Length][];
+            foreach (var from in graph.Lanes)
+            foreach (int next in graph.LegalMovements[from.Id])
+            {
+                var to = graph.Lanes[next];
+                if (RouteGuidance.IsUTurn(graph, from, to) || graph.PlayerOnly(to) && !graph.PlayerOnly(from))
+                    turnsBack.Add((from.Id, next));
+            }
         }
 
         public PlayerRouteLeg[] Departures(int entry, float along)
@@ -145,20 +153,34 @@ namespace Commute.Simulation
                 Vector3.Dot(heading, targetHeading) >= .98f;
         }
 
-        public float LaneSeconds(TrafficSample sample, int id, float distance, bool crossing)
+        public float LaneSeconds(TrafficSample sample, int id, float distance, bool crossing,
+            float along = 0, float elapsed = 0, bool? passedGateAtEnd = null)
         {
             var lane = graph.Lanes[id];
             if (sample == null) return distance / lane.Speed;
             var observed = sample[id];
-            float moving = lane.Length / Math.Max(lane.Speed * .15f, observed.AverageSpeed);
+            var gate = sample.Gate(id);
+            float speed = gate.RunningSpeed > 0 ? gate.RunningSpeed : observed.AverageSpeed;
+            float moving = lane.Length / Math.Max(lane.Speed * .15f, speed);
             float freeFlow = lane.Length / lane.Speed;
-            float wait = observed.SignalDelaySeconds + QueueHeadwaySeconds * observed.QueuedVehicles;
+            float wait = observed.SignalDelaySeconds + QueueHeadwaySeconds *
+                Math.Max(0, observed.QueuedVehicles - gate.Queued);
             // The smoothed lane speed includes stopped cars. Attribute its overlapping excess
             // to the stop line before applying partial running time or charging a junction wait.
             float running = Math.Max(freeFlow, moving - wait);
+            // Arrival is measured in unweighted seconds. Stale reports retain
+            // their own gate observations, including after the real gate opens.
+            float delay = 0;
+            if (gate.Station > 0 && along <= gate.Station &&
+                (passedGateAtEnd ?? along + distance > gate.Station))
+            {
+                float arrival = elapsed + (gate.Station - along) / lane.Length * running;
+                float release = arrival >= gate.Close ? gate.Release : 0;
+                delay = Math.Max(0, release + QueueHeadwaySeconds * gate.Queued - arrival);
+            }
             float reportDelta = observed.CostSeconds - observed.ObservedCostSeconds;
             float partial = Math.Clamp(distance / lane.Length, 0, 1);
-            return Math.Max(0, (running + reportDelta) * partial + (crossing ? wait : 0));
+            return delay + Math.Max(0, (running + reportDelta) * partial + (crossing ? wait : 0));
         }
 
         public float ConnectorSeconds(int from, int to, float distance)
@@ -174,16 +196,20 @@ namespace Commute.Simulation
             return distance / speed;
         }
 
-        private float LegSeconds(TrafficSample sample, PlayerRouteLeg leg, float along, int next)
+        private float LegSeconds(TrafficSample sample, PlayerRouteLeg leg, float along, int next, float elapsed)
         {
             float seconds = 0;
             foreach (var change in leg.LaneChanges)
             {
-                seconds += LaneSeconds(sample, change.FromLane, change.EndAlong - along, false);
+                // Use the target lane's projection at the change boundary for
+                // both adjacent segments, avoiding a gap or duplicate charge.
+                float stop = sample?.Gate(change.ToLane).Station ?? 0;
+                seconds += LaneSeconds(sample, change.FromLane, change.EndAlong - along, false, along,
+                    elapsed + seconds, stop > 0 ? change.TargetAlong > stop : null);
                 along = change.TargetAlong;
             }
             int departure = leg.DepartureLane;
-            seconds += LaneSeconds(sample, departure, graph.Lanes[departure].Length - along, next >= 0);
+            seconds += LaneSeconds(sample, departure, graph.Lanes[departure].Length - along, next >= 0, along, elapsed + seconds);
             if (next >= 0) seconds += ConnectorSeconds(departure, next, graph.Movement(departure, next).Length);
             return seconds;
         }
@@ -198,7 +224,7 @@ namespace Commute.Simulation
                 if (i == 0 && route.FirstConnectorRemaining >= 0)
                     seconds += ConnectorSeconds(leg.DepartureLane, next, route.FirstConnectorRemaining);
                 else
-                    seconds += LegSeconds(sample, leg, i == 0 ? route.StartAlong : 0, next);
+                    seconds += LegSeconds(sample, leg, i == 0 ? route.StartAlong : 0, next, seconds);
             }
             return seconds;
         }
@@ -217,6 +243,21 @@ namespace Commute.Simulation
             };
         }
 
+        // A required turnaround can be part of recovery, never an optional offer.
+        // Include a block loop that comes back to a junction already on this route.
+        public bool ForwardOnly(PlayerRoute route)
+        {
+            var visited = new HashSet<int> { graph.Lanes[route.Legs[0].EntryLane].From };
+            for (int i = 0; i < route.Legs.Count; i++)
+            {
+                int from = route.Legs[i].DepartureLane;
+                if (!visited.Add(graph.Lanes[from].To)) return false;
+                if (i + 1 == route.Legs.Count) continue;
+                if (turnsBack.Contains((from, route.Legs[i + 1].EntryLane))) return false;
+            }
+            return true;
+        }
+
         public PlayerRoute Search(TrafficSample sample, int lane, float along, int connectorTarget,
             float connectorRemaining, RoutePreference? preference, (PlayerLaneChange change, float along)? laneChange)
         {
@@ -225,15 +266,24 @@ namespace Commute.Simulation
             int entry = connectorTarget >= 0 ? connectorTarget : laneChange?.change.FromLane ?? lane;
             float start = connectorTarget >= 0 ? 0 : laneChange?.along ?? along;
             var distance = new float[goal + 1];
+            var arrival = new float[goal + 1];
+            if (connectorTarget >= 0)
+                arrival[root] = ConnectorSeconds(lane, connectorTarget, connectorRemaining);
             Array.Fill(distance, float.PositiveInfinity);
             var previous = new (int state, PlayerRouteLeg leg)[goal + 1];
-            var open = new SortedSet<(float cost, int state)> { (0, root) };
+            // Minimize turnarounds before applying the existing travel-time and road
+            // preference costs. No queue, biased forecast or train delay can make an
+            // out-and-back beat an onward path. Keep legal escape from dead ends.
+            var returns = new int[goal + 1];
+            Array.Fill(returns, int.MaxValue);
+            returns[root] = 0;
+            var open = new SortedSet<(int returns, float cost, int state)> { (0, 0, root) };
             distance[root] = 0;
             while (open.Count > 0)
             {
                 var current = open.Min;
                 open.Remove(current);
-                if (current.cost != distance[current.state]) continue;
+                if (current.returns != returns[current.state] || current.cost != distance[current.state]) continue;
                 if (current.state == goal)
                 {
                     var legs = new List<PlayerRouteLeg>();
@@ -259,12 +309,33 @@ namespace Commute.Simulation
 
                 void Relax(int state, PlayerRouteLeg leg, int next)
                 {
-                    float cost = current.cost + LegSeconds(sample, leg, station, next) *
-                        Weight(graph.Lanes[id], preference);
-                    if (cost >= distance[state]) return;
+                    int reversals = current.returns;
+                    if (next >= 0 && turnsBack.Contains((leg.DepartureLane, next))) reversals++;
+                    if (reversals > returns[state]) return;
+                    float travel = LegSeconds(sample, leg, station, next, arrival[current.state]);
+                    float cost = current.cost + travel * Weight(graph.Lanes[id], preference);
+                    if (reversals == returns[state] && cost >= distance[state]) return;
+                    // A series of turns around the block can serve as an
+                    // indirect U-turn back to the same congested junction.
+                    if (next >= 0 && reversals == current.returns)
+                    {
+                        int target = graph.Lanes[next].To;
+                        for (int step = current.state; ; step = previous[step].state)
+                        {
+                            if (graph.Lanes[step == root ? entry : step].From == target)
+                            {
+                                reversals++;
+                                break;
+                            }
+                            if (step == root) break;
+                        }
+                        if (reversals > returns[state] || reversals == returns[state] && cost >= distance[state]) return;
+                    }
+                    returns[state] = reversals;
                     distance[state] = cost;
+                    arrival[state] = arrival[current.state] + travel;
                     previous[state] = (current.state, leg);
-                    open.Add((cost, state));
+                    open.Add((reversals, cost, state));
                 }
             }
             return null;

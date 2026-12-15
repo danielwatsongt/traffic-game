@@ -5,7 +5,7 @@ using System.Numerics;
 
 namespace Commute.Simulation
 {
-    public sealed class Navigation
+    public sealed partial class Navigation
     {
         private const int SampleIntervalTicks = 40;
         private const int RecoveryRetryTicks = 10;
@@ -58,8 +58,11 @@ namespace Commute.Simulation
             Plans = Array.AsReadOnly(plans);
         }
 
-        public void Match(Vector3 position, Vector3 bearing)
+        public void Match(Vector3 position, Vector3 bearing) => Match(position, bearing, bearing * 5);
+
+        public void Match(Vector3 position, Vector3 forward, Vector3 velocity)
         {
+            var bearing = TravelDirection(position, forward, velocity);
             matchedPosition = position;
             graph.Nearby(position, 35, nearby);
             int best = -1;
@@ -71,12 +74,16 @@ namespace Commute.Simulation
                 lane.At(along, out var heading);
                 float alignment = Vector3.Dot(heading, bearing);
                 var offset = position - point;
-                float reach = lane.Width / 2 + 1.2f;
+                float reach = CorridorReach(lane);
+                // A wider lateral corridor must not extend the lane beyond a junction.
+                if ((along <= .01f || along >= lane.Length - .01f) &&
+                    Math.Abs(Vector3.Dot(heading, offset)) > 2.5f) continue;
                 if (Math.Abs(offset.Y) > 2.4f || offset.X * offset.X + offset.Z * offset.Z > reach * reach ||
                     alignment < .5f) continue;
                 float lateral = offset.Length();
                 float value = lateral + (1 - alignment) * 8 - (id == MatchedLane ? .6f : 0);
                 if (value > score || value == score && id > best) continue;
+                if (!CorridorAccessible(position, lane, point)) continue;
                 best = id;
                 score = value;
                 remaining = lane.Length - along;
@@ -95,13 +102,29 @@ namespace Commute.Simulation
                 foreach (int source in nearby)
                     if (source != MatchedLane) CheckConnectors(source);
             }
+            projected = false;
+            if (best >= 0 && connectorTarget < 0)
+            {
+                var lane = graph.Lanes[best];
+                var point = lane.At(lane.Length - remaining, out _);
+                projected = HorizontalDistance(position, point) > lane.Width * .5f;
+                // While passing outside the travel lane, advance the planned corridor.
+                // Do not infer a missed lane change from lateral position alone.
+                if (projected && ActiveRoute is { } path && SameRoad(best, path.Legs[0].EntryLane))
+                {
+                    var leg = path.Legs[0];
+                    best = leg.DepartureLane;
+                    lane = graph.Lanes[best];
+                    remaining = lane.Length - lane.Project(position, out _);
+                }
+            }
             MatchedLane = best;
             Remaining = connectorTarget >= 0 ? 0 : remaining;
 
             void CheckConnectors(int source)
             {
                 var lane = graph.Lanes[source];
-                float reach = lane.Width / 2 + 1.2f;
+                float reach = CorridorReach(lane);
                 float toMouth = Vector3.Distance(position, lane.Points[^1]);
                 foreach (int target in graph.LegalMovements[source])
                 {
@@ -113,10 +136,13 @@ namespace Commute.Simulation
                     connector.At(along, out var heading);
                     float alignment = Vector3.Dot(heading, bearing);
                     var offset = position - point;
-                    float value = offset.Length() + (1 - alignment) * 8;
+                    bool planned = ActiveRoute is { } active && active.Legs.Count > 1 &&
+                        source == active.Legs[0].DepartureLane && target == active.Legs[1].EntryLane;
+                    float value = offset.Length() + (1 - alignment) * 8 - (planned && alignment > .95f ? .7f : 0);
                     if (alignment < .5f || offset.X * offset.X + offset.Z * offset.Z > reach * reach ||
                         value > score || value == score && (connectorTarget < 0 || source > best ||
                             source == best && target >= connectorTarget)) continue;
+                    if (!Accessible(position, point, lane.Width)) continue;
                     best = source;
                     connectorTarget = target;
                     connectorRemaining = connector.Length - along;
@@ -136,6 +162,10 @@ namespace Commute.Simulation
             matchedPosition = null;
             laneChange = null;
             failedSearchTicks.Clear();
+            lastPosition = null;
+            travel = default;
+            reverseDistance = 0;
+            ClearRecovery();
             ClearPlans();
             Publish();
         }
@@ -144,6 +174,7 @@ namespace Commute.Simulation
         {
             RouteRevision++;
             arrived = true;
+            ClearRecovery();
             suspendedRoute = null;
             ClearPlans();
             Publish();
@@ -152,7 +183,8 @@ namespace Commute.Simulation
         public string Guidance(int choice)
         {
             if (arrived) return "Arrived at work";
-            if (currentLane < 0) return "Find a nearby road";
+            if (Recovering) return RecoveryLabel;
+            if (currentLane < 0) return "Finding road access";
             int index = Math.Clamp(choice, 0, plans.Length - 1);
             var maneuver = index == (int)Preference ? UpcomingManeuver :
                 plans[index] is { } path ? RouteGuidance.Describe(path).upcoming : null;
@@ -187,7 +219,7 @@ namespace Commute.Simulation
         public bool TryActivateAlternative(PlayerRoute proposed)
         {
             var aligned = RevalidateRoute(proposed);
-            if (aligned == null) return false;
+            if (aligned == null || !CanOfferForward(aligned)) return false;
             SetPlan((int)Preference, aligned);
             RouteRevision++;
             Publish();
@@ -213,6 +245,16 @@ namespace Commute.Simulation
             Preference = (RoutePreference)selected;
             var position = lane == MatchedLane && remaining == Remaining ? matchedPosition : null;
             matchedPosition = null;
+            if (!position.HasValue) projected = false;
+            if (!arrived && lane < 0 && position.HasValue)
+            {
+                if (UpdateRecovery(position.Value, switched))
+                {
+                    Publish();
+                    return;
+                }
+            }
+            ClearRecovery();
             currentLane = lane;
             currentAlong = lane < 0 ? 0 : Math.Clamp(graph.Lanes[lane].Length - remaining, 0, graph.Lanes[lane].Length);
             if (lane != MatchedLane || remaining > 0)
@@ -369,6 +411,10 @@ namespace Commute.Simulation
         internal bool SameRoad(int a, int b) => graph.Lanes[a].Road == graph.Lanes[b].Road &&
             graph.Lanes[a].From == graph.Lanes[b].From && graph.Lanes[a].To == graph.Lanes[b].To;
 
+        internal bool CanOfferForward(PlayerRoute route) =>
+            Status == NavigationStatus.EnRoute && !projected && reverseDistance == 0 &&
+            route != null && route.Network == graph && routing.ForwardOnly(route);
+
         internal bool HasOfferLead(PlayerRoute active, PlayerRoute alternative, int divergentLeg,
             float leadSeconds, float speed)
         {
@@ -457,8 +503,9 @@ namespace Commute.Simulation
             Status = arrived ? NavigationStatus.Arrived : currentLane < 0 ? NavigationStatus.NoRoadMatch :
                 route == null ? NavigationStatus.FindingRoute : NavigationStatus.EnRoute;
             HasEta = route != null && ReportedTraffic != null;
-            Eta = HasEta ? EstimateRouteSeconds(ReportedTraffic, route) : 0;
-            ActualEta = HasEta ? EstimateRouteSeconds(ActualTraffic, route) : 0;
+            float approach = RecoveryMeters / 7f;
+            Eta = HasEta ? approach + EstimateRouteSeconds(ReportedTraffic, route) : 0;
+            ActualEta = HasEta ? approach + EstimateRouteSeconds(ActualTraffic, route) : 0;
             if (!HasEta) DisplayedEta = null;
             else if (!DisplayedEta.HasValue || displayedEtaRevision != RouteRevision ||
                 updateTick - displayedEtaTick >= EtaDisplayIntervalTicks)
@@ -468,7 +515,14 @@ namespace Commute.Simulation
                 displayedEtaTick = updateTick;
             }
             if (route != null)
+            {
                 (RemainingTripMeters, UpcomingManeuver, FollowingManeuver) = RouteGuidance.Describe(route);
+                if (Recovering)
+                {
+                    RemainingTripMeters += RecoveryMeters;
+                    UpcomingManeuver = FollowingManeuver = null;
+                }
+            }
             else
             {
                 RemainingTripMeters = arrived ? 0 : null;

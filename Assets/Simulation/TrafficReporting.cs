@@ -20,18 +20,37 @@ namespace Commute.Simulation
         }
     }
 
+    internal readonly struct RailObservation
+    {
+        public readonly float Station, RunningSpeed, Close, Release;
+        public readonly int Queued;
+
+        public RailObservation(float station, float runningSpeed, int queued, RailGate gate)
+        {
+            Station = station;
+            RunningSpeed = runningSpeed;
+            Queued = queued;
+            Close = gate.SecondsToClose;
+            Release = gate.Closed ? gate.RemainingSeconds : gate.OpenForecastSeconds;
+        }
+    }
+
     // Indexed by lane ID. Providers can retain a sample without retaining live simulation state.
     public sealed class TrafficSample
     {
         private readonly object source;
+        private readonly RailObservation[] gates;
+        internal RailObservation Gate(int lane) => gates == null ? default : gates[lane];
         private readonly LaneObservation[] lanes;
         public int SourceTick { get; }
         public int LaneCount => lanes.Length;
         public LaneObservation this[int lane] => lanes[lane];
 
-        internal TrafficSample(object source, int sourceTick, LaneObservation[] lanes)
+        internal TrafficSample(object source, int sourceTick, LaneObservation[] lanes,
+            RailObservation[] gateSnapshot = null)
         {
             this.source = source;
+            gates = gateSnapshot;
             SourceTick = sourceTick;
             this.lanes = lanes;
         }
@@ -50,7 +69,7 @@ namespace Commute.Simulation
                 adjusted[i] = new LaneObservation(lane.AverageSpeed, lane.QueuedVehicles,
                     lane.SignalDelaySeconds, seconds, lane.ObservedCostSeconds);
             }
-            return new TrafficSample(source, SourceTick, adjusted);
+            return new TrafficSample(source, SourceTick, adjusted, gates);
         }
     }
 
