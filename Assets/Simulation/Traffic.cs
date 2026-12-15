@@ -206,6 +206,7 @@ namespace Commute.Simulation
                 signalShift[node] = pendingSignalShift[node];
                 if (Network.Trips != null && Network.Controls[node] == Control.Signal)
                     signalShift[node] += DemandSignalShift(node);
+                LatchDirectorSignal(node);
                 pendingSignalShift[node] = 0;
             }
             Array.Clear(priority, 0, priority.Length);

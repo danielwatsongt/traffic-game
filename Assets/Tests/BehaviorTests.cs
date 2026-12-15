@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Numerics;
 using Commute.Simulation;
 using NUnit.Framework;
@@ -89,7 +89,7 @@ namespace Commute.Tests
             {
                 float before = adjacent.Along;
                 traffic.Step(Array.Empty<Obstacle>());
-                d.Step(traffic, 0, 5, 8, 400);
+                d.Step(traffic, 0, id == "yield" ? 810 : 5, 8, 400);
                 if (d.Starts > 0 && !isolated) { d.Command("All", value: 0); isolated = true; }
                 Assert.That(adjacent.Along - before, Is.InRange(0f, 1f));
                 if (id == "cut-in" && Math.Abs(adjacent.Along - traffic.Drivers[0].Along) < Traffic.CarLength)
