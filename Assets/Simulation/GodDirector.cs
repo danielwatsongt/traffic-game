@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
@@ -77,6 +77,7 @@ namespace Commute.Simulation
         public DirectorPower Power;
         public Intervention Effect;
         public int Until, Cost, Charge;
+        public string Reason;
         public bool Pending = true, Releasing;
     }
 
@@ -126,7 +127,7 @@ namespace Commute.Simulation
         public void Register(DirectorPower power)
         {
             if (frozen || power == null || string.IsNullOrWhiteSpace(power.Id) ||
-                string.IsNullOrWhiteSpace(power.Group) || power.Cost <= 0 || power.Cooldown < 0 ||
+                power.Id.IndexOfAny(new[] { '|', '\r', '\n' }) >= 0 || string.IsNullOrWhiteSpace(power.Group) || power.Cost <= 0 || power.Cooldown < 0 ||
                 !(power.Chance >= 0 && power.Chance <= 1) || powers.Exists(p => p.Id == power.Id))
                 throw new ArgumentException("Invalid, duplicate or late Director power");
             powers.Add(power);
@@ -154,7 +155,7 @@ namespace Commute.Simulation
         {
             float relief = IgnoreRelief || float.IsNaN(Context.Slack) ? 1 :
                 Context.Slack < 0 ? .45f : Context.Slack > 60 ? 1.15f : 1;
-            return Math.Clamp((int)Math.Round(p.Chance * Intensity * p.Fit(Context) * relief), 0, 100);
+            return Math.Clamp((int)Math.Round(p.Chance * Intensity * (.16f + .0084f * Intensity) * p.Fit(Context) * relief), 0, 100);
         }
 
         // Apply commands between simulation ticks. Sequence numbers disambiguate same-tick commands.
@@ -215,6 +216,8 @@ namespace Commute.Simulation
                 run.Releasing = true;
                 if (run.Pending) Reserved -= run.Charge;
                 run.Effect.Cancel();
+                if (run.Pending) run.Charge = 0;
+                LastReason = reason + " " + run.Power.Name;
                 Log(reason, Describe(run), true);
             }
             if (run.Effect.Drained != null && !run.Effect.Drained()) return;
@@ -247,9 +250,10 @@ namespace Commute.Simulation
                 run.Pending = false;
                 run.Until = Tick + effect.Duration;
                 run.Power.Status = "Active";
+                LastReason = "Started " + run.Power.Name;
                 run.Power.Starts++; Starts++;
-                quietUntil = Tick + 40;
-                Log("Started", Describe(run) + " • " + Context.Reason, true);
+                quietUntil = Tick + 40 + (100 - Intensity) * 2;
+                Log("Started", Describe(run) + " • " + run.Reason, true);
             }
             else if (!run.Pending && before != effect.Detail) Log("Changed", Describe(run), true);
         }
@@ -315,14 +319,14 @@ namespace Commute.Simulation
                 if (block != null)
                 {
                     if (manual) Log("Blocked", LastReason = p.Name + ": " + block);
-                    p.Status = block;
+                    p.Status = active.Exists(r => r.Power == p) ? "In progress" : block;
                     continue;
                 }
                 p.Status = "Outranked";
                 float score = (manual ? 100 : 0) + Math.Clamp(p.Fit(c), 0, 3) + Draw(p.Id, 2) % 1000 / 1000f;
                 if (score <= best) continue;
                 best = score;
-                winner = new RunningPower { Power = p, Effect = proposal, Charge = Unlimited ? 0 : cost,
+                winner = new RunningPower { Power = p, Effect = proposal, Reason = c.Reason, Charge = Unlimited ? 0 : cost,
                     Cost = cost, Until = Tick + proposal.Timeout };
             }
             Log("Opportunity", $"{c.Reason} • pos={c.Lane},{c.Along:R} speed={c.Speed:R} remaining={c.Remaining:R} ETA={c.Eta:R} • {winner?.Power.Id ?? "none"}");
@@ -342,11 +346,34 @@ namespace Commute.Simulation
             Command(parts[0], parts[1], int.Parse(parts[2], CultureInfo.InvariantCulture));
         }
 
+        // Replay commands on the matching seeded simulation fixture. Do not silently
+        // reconstruct a partial history after the bounded log has wrapped.
+        public IEnumerable<DirectorEntry> ReadCommands(string trace)
+        {
+            using var reader = new System.IO.StringReader(trace);
+            string header = reader.ReadLine();
+            if (header == null || !header.StartsWith($"Director v1 seed={Seed} start={StartTick} ", StringComparison.Ordinal)
+                || !header.EndsWith(" dropped=0", StringComparison.Ordinal))
+                throw new ArgumentException("Partial trace or different seed or warmup");
+            foreach (var p in powers)
+                if (reader.ReadLine() != Definition(p)) throw new ArgumentException("Different power registry");
+            while (reader.ReadLine() is string line)
+            {
+                var fields = line.Split(new[] { ' ' }, 5, StringSplitOptions.RemoveEmptyEntries);
+                if (fields.Length != 5 || fields[3] != "Command") continue;
+                yield return new DirectorEntry(int.Parse(fields[0].Substring(1), CultureInfo.InvariantCulture),
+                    int.Parse(fields[2].Substring(1), CultureInfo.InvariantCulture), "Command", fields[4], false);
+            }
+        }
+
+        private static string Definition(DirectorPower p) =>
+            $"{p.Id}|{p.Cost}|{p.Cooldown}|{p.Chance.ToString(CultureInfo.InvariantCulture)}";
+
         public string Export()
         {
             var output = new StringBuilder();
             output.AppendLine($"Director v1 seed={Seed} start={StartTick} tick={Tick} dropped={Sequence-events.Count}");
-            foreach (var p in powers) output.AppendLine($"{p.Id}|{p.Cost}|{p.Cooldown}|{p.Chance.ToString(CultureInfo.InvariantCulture)}");
+            foreach (var p in powers) output.AppendLine(Definition(p));
             foreach (var e in events) output.AppendLine(e.ToString());
             return output.ToString();
         }

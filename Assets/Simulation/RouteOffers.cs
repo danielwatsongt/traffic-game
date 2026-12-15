@@ -62,6 +62,8 @@ namespace Commute.Simulation
 
         internal double LastNow { get; private set; }
 
+        internal bool CanOffer => Pending == null && LastNow >= nextOfferAt && expiry > 0;
+
         internal void Withdraw()
         {
             if (Pending != null) Close(LastNow, "Withdrawn");

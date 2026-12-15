@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using Commute.Simulation;
 
 public class DirectorProof
@@ -6,6 +6,30 @@ public class DirectorProof
     [NUnit.Framework.Test]
     public void ArbitrationAndCleanupAreIndependentOfRegistrationOrder() =>
         NUnit.Framework.Assert.That(Run(false), NUnit.Framework.Is.EqualTo(Run(true)));
+
+    [NUnit.Framework.Test]
+    public void CommandExportRoundTripsAtRecordedTick()
+    {
+        var sensor = new Sensor();
+        var d = new GodDirector(17, sensor);
+        d.Register(new Synthetic("a", sensor));
+        d.Register(new Synthetic("b", sensor));
+        var t = new Traffic(City.FirstCommute().Bake(), 17, 0);
+        d.Begin(0);
+        string trace = Run(false);
+        foreach (var command in d.ReadCommands(trace))
+        {
+            while (d.Tick < command.Tick)
+            {
+                t.Step(Array.Empty<Obstacle>());
+                if (d.Tick >= 12) d.Context.Eta = 300;
+                foreach (Synthetic p in d.Powers) p.Fail = p.Id == "a" && d.Tick >= 15 && d.Tick < 20;
+                d.Step(t, 0, 0, 0, 100);
+            }
+            d.Replay(command);
+        }
+        NUnit.Framework.Assert.That(d.Export(), NUnit.Framework.Is.EqualTo(trace));
+    }
 
     private sealed class Sensor : IDirectorSensor
     {

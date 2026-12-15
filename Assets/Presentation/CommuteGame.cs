@@ -44,6 +44,9 @@ namespace Commute.Presentation
         private GodDirector director;
         private GodPanel godPanel;
         private bool showGod;
+        private int[] auditRoute;
+        private int auditIndex;
+        private float auditAlong;
         private CommuteRun run;
         private const float RegionalCommuteDeadline = 15 * 60;
         private float deadline;
@@ -308,6 +311,8 @@ namespace Commute.Presentation
             if (!testing) bridge.WarmUp(600, finishWhenFilled: graph.Trips != null && !validation);
             simulationStartTick = traffic.Tick;
             director.Begin(simulationStartTick);
+            if (auditTicks > 0)
+                auditRoute = graph.Route(graph.Home, graph.Work, lane => lane.Length / lane.Speed);
             traffic.InitialFill = false;
             if (auditTicks == 0 && !player.PlacementClear(player.Body.position, player.Body.rotation) && !PlaceOnRoad())
                 throw new InvalidOperationException("No clear supported position for the commuter");
@@ -367,7 +372,22 @@ namespace Commute.Presentation
                 if (auditTicks > 0) AuditTraffic();
                 else if (debug) bridge.AuditTrajectories();
                 world.UpdateSignals(traffic);
-                RefreshNavigation();
+                bool probe = auditTicks > 0 && director.Enabled && auditRoute.Length > 0;
+                float observedSpeed = player.Speed;
+                if (probe)
+                {
+                    var segment = graph.Lanes[auditRoute[auditIndex]];
+                    observedSpeed = segment.Speed * .8f;
+                    auditAlong += observedSpeed * Traffic.Dt;
+                    if (auditAlong >= segment.Length)
+                    {
+                        auditAlong -= segment.Length;
+                        auditIndex = (auditIndex + 1) % auditRoute.Length;
+                        segment = graph.Lanes[auditRoute[auditIndex]];
+                    }
+                    gps.Update(traffic, segment.Id, segment.Length - auditAlong, routeChoice);
+                }
+                else RefreshNavigation();
                 if (!testing)
                 {
                     if (run.Arrival < 0)
@@ -381,7 +401,9 @@ namespace Commute.Presentation
                     }
                     int lane = gps.MatchedLane;
                     float along = lane < 0 ? 0 : graph.Lanes[lane].Length - gps.Remaining;
-                    director.Step(traffic, lane, along, player.Speed, deadline - run.Elapsed, gps, routeOffers, run.Arrival >= 0);
+                    director.Step(traffic, lane, along, observedSpeed, deadline - run.Elapsed, gps, routeOffers, run.Arrival >= 0);
+                    if ((driveValidation != null || probe) && director.Enabled)
+                        routeOffers.Update((traffic.Tick - simulationStartTick) * (double)Traffic.Dt, observedSpeed);
                 }
             }
         }
@@ -405,7 +427,7 @@ namespace Commute.Presentation
             var queues = traffic.Drivers.Where(car => car.StoppedTicks > 20).GroupBy(car => car.StopReason)
                 .Select(group => $"{group.Key}={group.Count()}");
             long managed = GC.GetTotalMemory(false) / 1048576;
-            Debug.Log($"AUDIT seconds={(tick - 600) * Traffic.Dt:F1} active={traffic.Active} visible={bridge.Visible} " +
+            Debug.Log($"AUDIT directorStarts={director.Starts} seconds={(tick - 600) * Traffic.Dt:F1} active={traffic.Active} visible={bridge.Visible} " +
                 $"freeway={freeway} surface={traffic.Active - freeway} stopped={stopped} " +
                 $"maxStop={traffic.Drivers.Select(car => car.StoppedTicks).DefaultIfEmpty().Max() * Traffic.Dt:F1} " +
                 $"journeys={traffic.CompletedJourneys} unsupported={bridge.Unsupported} " +
@@ -416,7 +438,8 @@ namespace Commute.Presentation
                 $"queues=[{string.Join(", ", queues)}] extended={traffic.ExtendedTrips} repairs={traffic.RouteRepairs} {bridge.LifecycleSummary}");
             if (tick >= auditTicks)
                 Application.Quit(bridge.Unsupported == 0 && bridge.ElevatedErrors == 0 && bridge.ProxyErrors == 0 &&
-                    bridge.VisibleRemovals == 0 ? 0 : 4);
+                    bridge.VisibleRemovals == 0 && (!director.Enabled || director.Intensity == 0 ||
+                        director.Starts > 0 || tick < 1800) ? 0 : 4);
         }
 
         private static double RealSeconds() => (double)System.Diagnostics.Stopwatch.GetTimestamp() /

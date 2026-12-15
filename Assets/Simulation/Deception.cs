@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 
 namespace Commute.Simulation
@@ -57,7 +57,7 @@ namespace Commute.Simulation
                 blocker = "No active guidance";
                 if (gps?.ActiveRoute == null || !gps.HasEta || gps.ActualTraffic != provider.latest) return null;
                 blocker = "Waiting for existing offer";
-                if (offers?.Pending != null || mode == Mode.Detour && offers == null) return null;
+                if (offers?.Pending != null || mode == Mode.Detour && offers?.CanOffer != true) return null;
                 blocker = "Need an older observation";
                 if (mode == Mode.Stale && provider.history.Count < 2) return null;
                 blocker = null;
