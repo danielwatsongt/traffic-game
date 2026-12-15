@@ -1,4 +1,4 @@
-﻿# Sprint 3.4 · The Infrastructure Bill · execution record
+# Sprint 3.4 · The Infrastructure Bill · execution record
 
 ## 2026-12-15 · Phase 1 · awaiting owner review
 
@@ -41,3 +41,9 @@ Independent reviews found skew gate/queued car overlaps, terminal tram slot swap
 ### G4 · in progress
 
 Owner added physical NPC recovery after ramming on #83. Assigned separate worker to TrafficBridge and maneuver tests. Allow a boxed-in NPC to remain displaced, with no timeout snap. The ordinary player Backspace function remains separate. Historical stop changes in db1e5f6. 30-minute Windows audit at 3,000 NPCs ended at 6,198 journeys, 654 stopped, 87.3 s maximum current wait and no trajectory audit errors. Held-out high-density soak and paired controls in progress. Next checks include separate incident fixture, all integrated Unity tests, rendered and scripted player trials and fresh review build. No merge approval.
+
+### G4 ? owner addition and regression
+
+2590161 adds the physical incident maneuver and fixture. The initial fixture left a stopped driver unable to move. Explicit wake and rolling contact, a properly parked fixture player, checks for a second hit, and same-side clearance for static rejoin exclusions fixed the test. The current audit exercises a real impact, a controlled obstructed pose, both gears and an aligned handoff. No forced repositioning for real displaced NPCs. Review executable repeated the result in Logs/finalimpact.log. Four initial PlayMode tests logged an invalid BoxCast direction. Normalized the query and checked nearest shared pavement in 32cb7b4. Windows rail4.log then passed both H3 passing directions, bridge access, estimated legal reentry and all physics checks. EditMode passed 101/101. Full PlayMode rerun in progress.
+
+Windows Review released locally at Builds/Sprint34-Review/BeThereInFive.exe and verified identical across all 183 files to the tested RoadCheck build. Early remains intact. [Guide](review.md) and [full measured evidence](evidence.md). All 18 disabled route trials passed, both service replays matched and the two-hour 5k stress run drained its tracked crossing queues. Director regression passed all 15 matrix runs, 12 individual powers, parity and replay. All nine tickets updated. No implementation of Epic #84.

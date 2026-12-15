@@ -1,6 +1,6 @@
 ﻿# The Infrastructure Bill · Sprint 3.4
 
-**Approved · execution authorized · 15 December 2026**  
+**Approved · execution authorized · 15 December 2026**
 [Epic #83](https://github.com/danielwatsongt/traffic-game/issues/83) · [Compare the maps and trace each commute](compare.html) · [Existing](existing.png) · [Proposed](proposed.png) · [Session record](execution.md)
 
 ## The decision
@@ -146,4 +146,3 @@ The old Windows 3k audit reached 1,783.7 seconds maximum stop even at zero inten
 Keep the durable record current at every gate. Track ticket acceptance, worker ownership, independent findings, fixes, outstanding approvals, branch, commit, next task, test evidence and session metrics. Use logical issue-referencing commits and update GitHub tickets as work lands. Regenerate the final map from actual fitted geometry. Deliver the summary, comparisons, limitations, review checklist and verified Builds/Sprint34-Review/BeThereInFive.exe separately from Early. Open one ready-for-review epic PR with individual Closes lines for #83, #69, #70, #71, #72, #73, #64, #85, #86 and #77. Document pending manual validation. No merge until owner QA and explicit approval.
 
 No passenger simulation, detailed signaling, damage, policing, active parking lifecycle, future animal or pedestrian systems, Director train control or new targeting. Keep the current sprint focused on infrastructure that operates on its own.
-
