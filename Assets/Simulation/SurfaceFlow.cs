@@ -13,18 +13,35 @@ namespace Commute.Simulation
             !lane.Freeway && !lane.Distributor &&
             Network.Controls[lane.To] != Control.Merge && !Network.IsFreewayPort(lane.To);
 
-        private static float SurfaceConnectorSpeed(Lane approach, Lane exit)
+        private float SurfaceConnectorSpeed(Lane approach, Lane exit)
         {
             approach.At(approach.Length, out var heading);
             exit.At(0, out var departure);
+            if (approach.To == Network.Trips?.RavineEast && exit.To != approach.From)
+            {
+                float cap = Network.FollowsRavineBend(approach, exit) ? 13 :
+                    Vector3.Dot(heading, departure) > .5f ? 12 : 10;
+                return Math.Min(cap, Math.Min(approach.Speed, exit.Speed));
+            }
             if (Vector3.Dot(heading, departure) > .95f) return Math.Min(approach.Speed, exit.Speed);
             const float limit = 8;
             return Math.Min(limit, Math.Min(approach.Speed, exit.Speed));
         }
 
-        private bool SurfaceConflict(Driver car, Driver other) =>
-            (car.Lane != other.Lane || car.Next != other.Next) &&
-            Network.MovementsConflict(car.Lane, car.Next, other.Lane, other.Next);
+        private bool SurfaceConflict(Driver car, Driver other)
+        {
+            if (car.Lane == other.Lane)
+            {
+                if (car.Next == other.Next) return false;
+                var entry = Network.Lanes[car.Lane];
+                // The two cars share an approach and then fan out. Preserve
+                // longitudinal separation until the leader has left the box.
+                if (entry.To == Network.Trips?.RavineEast &&
+                    Network.Lanes[car.Next].To != entry.From && Network.Lanes[other.Next].To != entry.From)
+                    return false;
+            }
+            return Network.MovementsConflict(car.Lane, car.Next, other.Lane, other.Next);
+        }
 
         private float SurfaceRank(Driver car)
         {
@@ -108,7 +125,7 @@ namespace Commute.Simulation
             if (car.Next < 0 || Network.Controls[lane.To] != Control.Signal ||
                 SignalFor(lane) != SignalAspect.Red) return false;
             var exit = Network.Lanes[car.Next];
-            if (exit.To == lane.From) return false;
+            if (exit.To == lane.From || Network.FollowsRavineBend(lane, exit)) return false;
             lane.At(lane.Length, out var entryHeading);
             exit.At(0, out var exitHeading);
             return entryHeading.Z * exitHeading.X - entryHeading.X * exitHeading.Z > .2f;
@@ -201,9 +218,10 @@ namespace Commute.Simulation
             float crossingGap = float.PositiveInfinity;
             foreach (var other in crossings[lane.To])
             {
-                if (other.Lane != car.Lane || other.Next != car.Next || other.ConnectorT <= car.ConnectorT)
-                    continue;
-                float distance = other.ConnectorT - car.ConnectorT - CarLength - .65f;
+                if (other.Lane != car.Lane || other.ConnectorT <= car.ConnectorT) continue;
+                bool diverging = other.Next != car.Next;
+                if (diverging && lane.To != Network.Trips?.RavineEast) continue;
+                float distance = other.ConnectorT - car.ConnectorT - (diverging ? 6.2f : CarLength + .65f);
                 crossingGap = Math.Min(crossingGap, distance);
                 if (distance >= gap) continue;
                 gap = distance;

@@ -176,11 +176,13 @@ namespace Commute.Simulation
         private float ObservedSignalDelay(Lane lane)
         {
             if (Network.Controls[lane.To] != Control.Signal) return 0;
-            const int cycle = 960;
+            int cycle = SignalCycle(lane.To);
             int boundary = 460 + signalShift[lane.To];
             bool major = MajorSignalApproach(lane);
             int green = major ? boundary : 920 - (boundary + 31);
-            if (protectedLeftPhase[lane.To, major ? 0 : 1] && !protectedLeftApproach[lane.Id]) green -= 50;
+            if (lane.To == Network.Trips?.RavineEast)
+                green = RavineGreen(lane);
+            else if (protectedLeftPhase[lane.To, major ? 0 : 1] && !protectedLeftApproach[lane.Id]) green -= 50;
             int red = cycle - green;
             // Expected residual red for an approach with an unknown arrival phase.
             return red * red * Dt / (2 * cycle);
@@ -863,21 +865,35 @@ namespace Commute.Simulation
                 int queued = 0;
                 for (int i = cars.Count - 1; i >= 0 && lane.Length - Station(cars[i], id) < 135; i--)
                     if (cars[i].Speed < 2) queued++;
-                if (MajorSignalApproach(lane)) eastWest += queued;
+                if (node == Network.Trips?.RavineEast)
+                {
+                    if (MajorSignalApproach(lane)) eastWest = Math.Max(eastWest, queued);
+                    else northSouth = Math.Max(northSouth, queued);
+                }
+                else if (MajorSignalApproach(lane)) eastWest += queued;
                 else northSouth += queued;
             }
             return Math.Clamp((eastWest - northSouth) * 6, -110, 110);
         }
 
+        // One protected approach at a time at the skew four-way. Two
+        // arterial windows and two collector windows, each followed by
+        // 1.6 s all-red. Splits latch only at the start of the full cycle.
+        private const int RavineSlot = 400, RavineClear = 32;
+        private int SignalCycle(int node) => node == Network.Trips?.RavineEast ? 4 * RavineSlot : 960;
+        private int RavineGreen(Lane lane) => RavineSlot - RavineClear +
+            (MajorSignalApproach(lane) ? signalShift[lane.To] : -signalShift[lane.To]);
+
         private int SignalPhase(int node)
         {
             int offset = Network.Trips is { } region && region.DiamondSignals.TryGetValue(node, out int coordinated)
                 ? coordinated : node * 137;
-            return (Tick + offset) % 960;
+            return (Tick + offset) % SignalCycle(node);
         }
 
         private bool MajorSignalApproach(Lane lane)
         {
+            if (lane.To == Network.Trips?.RavineEast) return lane.Class == RoadClass.Arterial;
             if (Network.Trips is { } region && region.DiamondSignals.ContainsKey(lane.To))
                 return lane.Class != RoadClass.Ramp;
             var direction = Network.Nodes[lane.To] - Network.Nodes[lane.From];
@@ -887,6 +903,13 @@ namespace Commute.Simulation
         public SignalAspect SignalFor(Lane lane)
         {
             int phase = SignalPhase(lane.To);
+            if (lane.To == Network.Trips?.RavineEast)
+            {
+                int slot = Array.IndexOf(Network.Trips.RavineApproaches, lane.From);
+                int offset = slot * RavineSlot + Math.Min(slot, 4 - slot) * signalShift[lane.To];
+                return phase >= offset && phase < offset + RavineGreen(lane)
+                    ? SignalAspect.Green : SignalAspect.Red;
+            }
             int boundary = 460 + signalShift[lane.To];
             bool major = MajorSignalApproach(lane);
             int start = major ? 0 : boundary + 31;

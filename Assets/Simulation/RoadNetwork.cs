@@ -452,7 +452,7 @@ namespace Commute.Simulation
             if (!HasArterialTurnLanes(approach) || exit.Class != RoadClass.Arterial) return null;
             approach.At(approach.Length, out var heading);
             exit.At(0, out var departure);
-            if (Vector3.Dot(heading, departure) < .90f) return null;
+            if (Vector3.Dot(heading, departure) < .90f && !FollowsRavineBend(approach, exit)) return null;
 
             int side = Math.Min(approach.Side, Lanes[OutsideLane[exit.Id]].Side);
             if (exit.Side == side) return exit;
@@ -465,9 +465,15 @@ namespace Commute.Simulation
             return null;
         }
 
+        // FreightEast–SouthValley bends through the junction. Treat it as one
+        // continuous three-lane arterial, even at its 29 degree change in heading.
+        public bool FollowsRavineBend(Lane approach, Lane exit) =>
+            Trips?.RavineEast == approach.To && approach.Class == RoadClass.Arterial &&
+            exit.Class == RoadClass.Arterial && exit.To != approach.From;
+
         public bool SignalLeftTurn(Lane approach, Lane exit)
         {
-            if (exit.To == approach.From) return false;
+            if (exit.To == approach.From || FollowsRavineBend(approach, exit)) return false;
             approach.At(approach.Length, out var heading);
             exit.At(0, out var departure);
             return (Trips == null || Vector3.Dot(heading, departure) < .90f) &&
@@ -487,7 +493,11 @@ namespace Commute.Simulation
                 lane.At(lane.Length, out var heading);
                 exit.At(0, out var departure);
                 float side = heading.Z * departure.X - heading.X * departure.Z;
-                if (side > .55f) return Lanes[OutsideLane[lane.Id]];
+                // On the bent trunk the west collector forks just to the right
+                // of through traffic. Line up outside before reaching the split.
+                if (side > .55f || lane.To == Trips.RavineEast &&
+                    exit.Class == RoadClass.Collector && !SignalLeftTurn(lane, exit))
+                    return Lanes[OutsideLane[lane.Id]];
                 if (SignalLeftTurn(lane, exit) || HasArterialTurnLanes(lane) && exit.To == lane.From)
                     return Lanes[Outgoing[lane.From].First(id => Lanes[id].Road == lane.Road &&
                         Lanes[id].To == lane.To && Lanes[id].Side == 0)];

@@ -19,6 +19,8 @@ namespace Commute.Simulation
         public HashSet<int> PlayerReturnRoads;
         public HashSet<int> RampTurnTerminals;
         public int TwoLaneExitPort = -1;
+        public int RavineEast = -1;
+        public int[] RavineApproaches;
     }
 
     public readonly struct RegionalMovement
@@ -905,6 +907,8 @@ namespace Commute.Simulation
                 int[] Stops(params string[] names) => names.Select(name => junctions[name]).ToArray();
                 city.Trips = new RegionalTrips
                 {
+                    RavineEast = junctions["RavineEast"],
+                    RavineApproaches = Stops("SouthValley", "FreightEast", "Midtown", "RavineWest"),
                     Residential = Stops("MesaGate", "MesaShelf", "MesaBend", "West West block",
                         "Creekside", "Creekside West block", "CreeksideShops", "Midtown",
                         "SouthWest", "SouthPark", "SouthEast", "South West block"),
