@@ -134,3 +134,7 @@ Invoke-InfrastructureCheck replay-backroads '-commute-drive 2 -commute-limit 180
 For rendered measurements omit -batchmode and -nographics, keep 2564 × 990 windowed, use -commute-audit 60 -commute-time 1 -commute-node 70 and specify population. For the existing Director add -commute-director -commute-intensity 100. Verify the audit summaries in addition to exit status. Unity tests use the EditMode and PlayMode commands in Tools/Validate.ps1.
 
 Evidence files include final-EditMode.xml, final-PlayMode.xml, rail4.log, finalimpact.log, finalsmoke.log, ramp5000.log, drive0–2.log, backlong.log, held0.log, held2.log, director1.log, arterial500.log, drain*.txt, soak2.txt, trial-*.txt, matrix.txt, replay.txt, solos.txt, parity.txt and bench-*.txt. The rail audit samples player-width clearance and collisions directly. Its H3 GPS check feeds synthetic body poses to the real Windows physics clearance provider. Owner driving review remains important for handling, visible joins, legibility and balance.
+
+## Final Unity result
+
+On 32cb7b4 the final rerun passed **101/101 EditMode and 24/24 PlayMode** with zero skipped. The Windows player uses the same runtime sources. The final F10 keyboard assertion only affects tests. The review build rechecked rail access in the physically supported frontage, both directions of wrong-lane travel, gate and train collision geometry, and the voluntary recovery path. The independent integration reviewer found no remaining merge blocker. Owner approval is still required.
