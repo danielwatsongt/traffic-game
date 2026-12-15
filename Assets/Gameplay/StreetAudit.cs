@@ -26,6 +26,38 @@ namespace Commute.Gameplay
                 if (failures++ < 8) Debug.LogWarning("COMMUTE street audit failure " + message);
             }
 
+            // Outside corners of Mesa Loop and the two West block bends.
+            // Check the topmost surface so grass poking through also fails.
+            int curbSamples = 0;
+            foreach (int node in new[] { 1, 71, 72 })
+            {
+                var outline = junctionOutlines[node];
+                if (outline.Length != 6) Failure($"missing outer landing at {node}");
+                int before = curbSamples;
+                for (int i = 0; i < outline.Length; i++)
+                {
+                    var a = outline[i];
+                    var b = outline[(i + 1) % outline.Length];
+                    if (IsRoadMouth(a, b)) continue;
+                    var p = Unity(a) + Vector3.up * City.RoadHeight;
+                    var q = Unity(b) + Vector3.up * City.RoadHeight;
+                    if (!vergeEnds.TryGetValue(p, out var left) || !vergeEnds.TryGetValue(q, out var right))
+                    {
+                        Failure($"missing curb section at {node}");
+                        continue;
+                    }
+                    foreach (float t in new[] { .06f, .5f, .94f })
+                    {
+                        var point = Vector3.Lerp(Vector3.Lerp(p, q, t), Vector3.Lerp(left.rim, right.rim, t), .45f);
+                        if (!Physics.Raycast(point + Vector3.up, Vector3.down, out var hit, 1.3f, PlayerCar.GroundLayers)
+                            || hit.collider.gameObject.layer != PlayerCar.SidewalkLayer)
+                            Failure($"exposed corner at {node} {point}");
+                        curbSamples++;
+                    }
+                }
+                if (curbSamples == before) Failure($"missing curb coverage at {node}");
+            }
+
             foreach (var lane in roads.Lanes)
             {
                 // Regression for an upper ramp shoulder intersecting A's outside
@@ -139,7 +171,7 @@ namespace Commute.Gameplay
             string totals = string.Join(" ", counts.Select(p => $"{p.Key}={p.Value}"));
             Debug.Log($"COMMUTE street audit {totals} laneSamples={sections} parapetJoints={sides} " +
                 $"stackFreeway={freewaySamples} stackRamp={rampSamples} d1Rail={samples + 1} " +
-                $"d1Sweeps={sweeps} failures={failures}");
+                $"d1Sweeps={sweeps} curbSamples={curbSamples} failures={failures}");
         }
     }
 }

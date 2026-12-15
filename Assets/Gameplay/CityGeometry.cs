@@ -189,7 +189,11 @@ namespace Commute.Gameplay
             Debug.Log($"COMMUTE road and frontage build {stageTimer.ElapsedMilliseconds} ms");
             yield return "Joining roads and baking collision";
             stageTimer.Restart();
-            if (city.IsFreewayRevolution) ExtendJunctionRailEdges(network);
+            if (city.IsFreewayRevolution)
+            {
+                ExtendJunctionRailEdges(network);
+                ExtendSidewalkBends(network);
+            }
             for (int node = 0; node < network.Nodes.Length; node++)
                 Junction(Unity(network.Nodes[node]), junctionOutlines[node],
                     network.Controls[node] == Control.Merge || elevatedSurfaceJunctions.Contains(node),
@@ -445,12 +449,14 @@ namespace Commute.Gameplay
             for (int i = 0; i < edges.Length; i++)
             {
                 Vector3 a = vertices[i + 1], b = vertices[(i + 1) % edges.Length + 1];
-                // Same-mouth endpoints have equal radius and a chord centered on their approach.
-                // The exact mouth edges are excluded by matching their original two endpoints.
-                if (mouths.Contains((edges[i], edges[(i + 1) % edges.Length])) ||
-                    mouths.Contains((edges[(i + 1) % edges.Length], edges[i]))) continue;
+                if (IsRoadMouth(edges[i], edges[(i + 1) % edges.Length])) continue;
                 var outward = Vector3.Cross(Vector3.up, (a - b).normalized);
                 if (Vector3.Dot(outward, (a + b) * .5f - center) < 0) outward = -outward;
+                if (city.IsFreewayRevolution && (turningHead || vergeEnds.ContainsKey(a) || vergeEnds.ContainsKey(b)))
+                {
+                    JoinCorner(center, a, b, outward, turningHead);
+                    continue;
+                }
                 var sidewalk = new[] { a, b, a + outward * 1.65f, b + outward * 1.65f };
                 var corner = new List<int>();
                 Quad(corner, 1, 0, 3, 2);
@@ -593,15 +599,39 @@ namespace Commute.Gameplay
             const int sectionWidth = 3;
             var vertices = new Vector3[points.Length * sectionWidth];
             var indices = new List<int>();
+            bool Underlapping(int node, int i)
+            {
+                if (sidewalk == null) return false;
+                var mouth = City.DeckPoint(street, i, street.HalfPavement * side);
+                var back = Numeric(sidewalk[i * 4 + 3]) - N3.UnitY * City.RoadHeight;
+                // Only where the footway itself reaches the neighbouring road
+                // mouth. Bury the turf seam beneath the overlapping concrete.
+                return city.JunctionEdges[node].Any(p => p != mouth &&
+                    N3.DistanceSquared(p, mouth) < 2.45f * 2.45f && N3.DistanceSquared(p, back) < 4);
+            }
+            bool underStart = Underlapping(street.From, 0);
+            bool underEnd = Underlapping(street.To, points.Length - 1);
             for (int i = 0; i < points.Length; i++)
             {
                 var edge = sidewalk == null ? Unity(City.DeckPoint(street, i, rim * side)) +
                     Vector3.up * City.RoadHeight : sidewalk[i * 4 + 3];
+                if (underStart || underEnd)
+                {
+                    float distance = Mathf.Min(underStart ? N3.Distance(points[i], points[0]) : float.MaxValue,
+                        underEnd ? N3.Distance(points[i], points[^1]) : float.MaxValue);
+                    edge.y -= .18f * Mathf.Clamp01(1 - distance / 4);
+                }
                 var outward = Unity(City.Right(points, i)) * side;
                 int station = i * sectionWidth;
                 vertices[station] = edge;
                 vertices[station + 1] = ManageableShoulder(edge, outward, street.Shared ? 5f : 3.6f);
                 vertices[station + 2] = VergeEnd(vertices[station + 1], outward);
+                if (i == 0 || i == points.Length - 1)
+                {
+                    var mouth = sidewalk == null ? edge : sidewalk[i * 4];
+                    vergeEnds[mouth] = (sidewalk == null ? edge : sidewalk[i * 4 + 3],
+                        vertices[station + 1], vertices[station + 2]);
+                }
                 if (i + 1 == points.Length) continue;
                 for (int band = 0; band < sectionWidth - 1; band++)
                 {
@@ -611,6 +641,98 @@ namespace Commute.Gameplay
                 }
             }
             Surface("Graded roadside", vertices, indices, Grass, true, verge: true);
+        }
+
+        // Index the actual road end sections, including the shared street's flush edge.
+        // An independent rectangle along each corner leaves a wedge of open air at bends.
+        private readonly Dictionary<Vector3, (Vector3 rim, Vector3 shoulder, Vector3 end)> vergeEnds = new();
+
+        private void ExtendSidewalkBends(RoadNetwork network)
+        {
+            // A tight two-road bend can leave the fan centre beyond the outside
+            // chord. Carry asphalt around it so the curb faces up and clears turns.
+            for (int node = 0; node < junctionOutlines.Length; node++)
+            {
+                var outline = junctionOutlines[node];
+                if (outline.Length != 4 || elevatedSurfaceJunctions.Contains(node) ||
+                    network.Controls[node] == Control.Merge) continue;
+                for (int i = 0; i < outline.Length; i++)
+                {
+                    var a = outline[i];
+                    var b = outline[(i + 1) % outline.Length];
+                    if (IsRoadMouth(a, b) || !vergeEnds.ContainsKey(Unity(a) + Vector3.up * City.RoadHeight) ||
+                        !vergeEnds.ContainsKey(Unity(b) + Vector3.up * City.RoadHeight)) continue;
+                    var normal = N3.Normalize(new N3(a.Z - b.Z, 0, b.X - a.X));
+                    var clearance = N3.Dot(normal, network.Nodes[node] - a);
+                    if (clearance <= 0) continue;
+                    var expanded = new List<N3>(outline);
+                    foreach (float fraction in new[] { .78f, .22f })
+                    {
+                        var point = N3.Lerp(a, b, fraction) + normal * (clearance + .85f);
+                        expanded.Insert(i + 1, point);
+                        var pavement = Unity(point) + Vector3.up * City.RoadHeight;
+                        var rim = pavement + Unity(normal) * 2.45f;
+                        var shoulder = ManageableShoulder(rim, Unity(normal), 3.6f);
+                        vergeEnds[pavement] = (rim, shoulder, VergeEnd(shoulder, Unity(normal)));
+                    }
+                    junctionOutlines[node] = expanded.ToArray();
+                    break;
+                }
+            }
+        }
+
+        private void JoinCorner(Vector3 center, Vector3 a, Vector3 b, Vector3 outward, bool turningHead)
+        {
+            (Vector3 rim, Vector3 shoulder, Vector3 end) Section(Vector3 point)
+            {
+                if (vergeEnds.TryGetValue(point, out var section)) return section;
+                // Adjacent segments of the home turning circle share one radial joint.
+                var side = turningHead ? Vector3.ProjectOnPlane(point - center, Vector3.up).normalized : outward;
+                var rim = point + side * 1.65f;
+                var shoulder = ManageableShoulder(rim, side, 3);
+                return (rim, shoulder, VergeEnd(shoulder, side));
+            }
+
+            var left = Section(a);
+            var right = Section(b);
+            if (!Band(a, b, left.rim, right.rim, true)) return;
+            if (!turningHead && Mathf.Abs(center.y - TerrainSurface(center)) >= 2) return;
+            if (Band(left.rim, right.rim, left.shoulder, right.shoulder, false))
+                Band(left.shoulder, right.shoulder, left.end, right.end, false);
+
+            bool Band(Vector3 p, Vector3 q, Vector3 u, Vector3 v, bool sidewalk)
+            {
+                // At sharp inside corners the two approaching strips already
+                // overlap. Fill only up to their intersection, never a folded quad.
+                var first = u - p;
+                var second = v - q;
+                float cross = Vector3.Cross(first, second).y;
+                if (Mathf.Abs(cross) > .0001f)
+                {
+                    float s = Vector3.Cross(q - p, second).y / cross;
+                    float t = Vector3.Cross(q - p, first).y / cross;
+                    if (s >= 0 && s <= 1 && t >= 0 && t <= 1)
+                    {
+                        var tip = (p + s * first + q + t * second) * .5f;
+                        Surface("Inside corner", new[] { q, p, tip }, new List<int> { 0, 1, 2 },
+                            sidewalk ? Concrete : Grass, true, sidewalk, !sidewalk);
+                        return false;
+                    }
+                }
+                // Unequal street widths can make a concave return before the
+                // strips meet. Keep both triangles on the interior diagonal.
+                var triangles = new List<int>();
+                if (Vector3.Cross(first, v - p).y < 0 && Vector3.Cross(u - q, second).y > 0)
+                    Quad(triangles, 0, 2, 1, 3);
+                else
+                {
+                    if (v != q) triangles.AddRange(new[] { 1, 0, 3 });
+                    if (u != p) triangles.AddRange(new[] { 0, 2, 3 });
+                }
+                Surface("Joined corner", new[] { p, q, u, v }, triangles,
+                    sidewalk ? Concrete : Grass, true, sidewalk, !sidewalk);
+                return true;
+            }
         }
 
         private Vector3 ManageableShoulder(Vector3 edge, Vector3 outward, float width)
