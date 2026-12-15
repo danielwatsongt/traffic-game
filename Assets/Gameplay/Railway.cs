@@ -1,0 +1,228 @@
+using System.Collections.Generic;
+using System.Linq;
+using Commute.Simulation;
+using UnityEngine;
+using static Commute.Gameplay.CityGeometry;
+
+namespace Commute.Gameplay
+{
+    public sealed partial class Railway
+    {
+        private readonly CityGeometry world;
+        private readonly RailLayout layout;
+        private readonly Transform root;
+        private readonly List<Mesh> meshes = new();
+        private readonly Material ballast, steel, red, orange, glass;
+        private readonly List<Barrier> barriers = new();
+
+        public Railway(Transform parent, CityGeometry city, RoadNetwork graph)
+        {
+            root = new GameObject("Regional railway").transform;
+            root.SetParent(parent, false);
+            world = city;
+            layout = graph.Rail;
+            ballast = Tint(world.Concrete, new Color(.42f, .35f, .31f));
+            steel = Tint(world.Concrete, new Color(.72f, .74f, .76f));
+            red = Tint(world.Paint, new Color(1, .035f, .015f));
+            orange = Tint(world.Paint, new Color(.97f, .36f, .075f));
+            glass = Tint(world.Dark, new Color(.055f, .13f, .17f));
+            BuildLine(false);
+            BuildLine(true);
+            for (int i = 0; i < layout.Stations.Length; i++)
+            {
+                Platform(i, 1);
+                if (i == 1) Platform(i, -1);
+            }
+            for (int i = 0; i < layout.Crossings.Length; i++) BuildCrossing(graph, i);
+        }
+
+        private Vector3 At(bool electric, float along, int track = 0) =>
+            CityGeometry.Unity(layout.Point(electric, along, track)) + Vector3.up * City.RoadHeight;
+
+        private sealed class Batch
+        {
+            public readonly List<Vector3> Points = new();
+            public readonly List<int> Indices = new();
+
+            public void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+            {
+                int i = Points.Count;
+                Points.Add(a); Points.Add(b); Points.Add(c); Points.Add(d);
+                Indices.Add(i); Indices.Add(i + 1); Indices.Add(i + 2);
+                Indices.Add(i); Indices.Add(i + 2); Indices.Add(i + 3);
+            }
+        }
+
+        private void Surface(Batch batch, string name, Material material, int layer = -1)
+        {
+            if (batch.Points.Count == 0) return;
+            var go = new GameObject(name);
+            go.transform.SetParent(root, false);
+            var mesh = new Mesh { name = name, indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+            mesh.SetVertices(batch.Points);
+            mesh.SetTriangles(batch.Indices, 0);
+            mesh.RecalculateNormals();
+            meshes.Add(mesh);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterial = material;
+            if (layer < 0) return;
+            go.layer = layer;
+            go.AddComponent<MeshCollider>().sharedMesh = mesh;
+        }
+
+        private void BuildLine(bool electric)
+        {
+            var slab = new Batch();
+            var panels = new Batch();
+            var rails = new Batch();
+            var ties = new Batch();
+            var shoulders = new Batch();
+            var soffit = new Batch();
+            var crossings = layout.Crossings.Where(g => g.Light == electric).ToArray();
+            float start = electric ? 0 : -1700;
+            float end = electric ? layout.LightLength : layout.FreightLength + 1700;
+            float nextPier = 0;
+            var up = Vector3.up;
+
+            (Vector3 p, Vector3 right, float width, float loop, float panel) Section(float s)
+            {
+                var p = At(electric, s);
+                var right = Vector3.Cross(up, At(electric, s + 1) - At(electric, s - 1)).normalized;
+                float loop = electric ? layout.LoopOffset(s) : 0;
+                float gap = float.MaxValue;
+                foreach (var crossing in crossings)
+                    gap = Mathf.Min(gap, Mathf.Abs(s - crossing.Along) - crossing.HalfWidth);
+                if (!electric && gap > 2)
+                    p.y += .022f * Mathf.Sin(s * 1.41f) * Mathf.Clamp01((gap - 2) / 6);
+                return (p, right, (electric ? 2.1f : 2.45f) + loop, loop, gap);
+            }
+
+            var a = Section(start);
+            for (float s = start; s < end; s += 2)
+            {
+                float to = Mathf.Min(end, s + 2);
+                var b = Section(to);
+                var mid = (a.p + b.p) * .5f;
+                var dir = b.p - a.p;
+                bool bridge = electric ? mid.z > 12 && mid.z < 760 : mid.z > 610 && mid.z < 1410;
+                bool panel = Mathf.Min(a.panel, b.panel) < 1;
+                var left = a.p - a.right * a.width;
+                var right = a.p + a.right * a.width;
+                var nextLeft = b.p - b.right * b.width;
+                var nextRight = b.p + b.right * b.width;
+                (panel ? panels : slab).Quad(left, nextLeft, nextRight, right);
+                if (bridge)
+                {
+                    var depth = up * .88f;
+                    soffit.Quad(left - depth, right - depth, nextRight - depth, nextLeft - depth);
+                    soffit.Quad(left, left - depth, nextLeft - depth, nextLeft);
+                    soffit.Quad(right, nextRight, nextRight - depth, right - depth);
+                    if (s >= nextPier)
+                    {
+                        // Leave the freeway and creek openings clear, including both carriageways.
+                        bool clear = electric ? mid.z < 240 || mid.z > 329 :
+                            (mid.z < 944 || mid.z > 1030) && (mid.z < 1115 || mid.z > 1220);
+                        float ground = world.GroundAt(mid.x, mid.z);
+                        float height = mid.y - ground;
+                        if (clear && height > 1)
+                        {
+                            Box("Rail pier", mid - up * (height * .5f + .4f),
+                                new Vector3(2.5f, height, 2.3f), world.Concrete);
+                            nextPier = s + 42;
+                        }
+                    }
+                    // Overlap adjacent parapets at each joint. The clear width is less
+                    // than the combined train and player widths, on both single tracks.
+                    if (s % 8 == 0)
+                    {
+                        var finish = At(electric, Mathf.Min(s + 8, end));
+                        var q = Quaternion.LookRotation(finish - a.p);
+                        for (int side = -1; side <= 1; side += 2)
+                        {
+                            var center = (finish + a.p) * .5f + q * Vector3.right * (side * (a.width - .12f));
+                            var wall = Box("Rail bridge parapet", center + up * .58f,
+                                new Vector3(.30f, 1.27f, Vector3.Distance(a.p, finish) + .10f), world.Concrete);
+                            wall.rotation = q;
+                        }
+                    }
+                }
+                else
+                {
+                    // Taper the formation down to the excavated ground. Keep the road
+                    // approaches unobstructed where they run across this embankment.
+                    Vector3 Foot(Vector3 p, Vector3 normal)
+                    {
+                        float drop = p.y - world.GroundAt(p.x, p.z);
+                        p += normal * Mathf.Clamp(drop * 2 + 2, 2, 8);
+                        p.y = Mathf.Min(p.y - .14f, world.GroundAt(p.x, p.z) - .35f);
+                        return p;
+                    }
+                    shoulders.Quad(Foot(left, -a.right), Foot(nextLeft, -b.right), nextLeft, left);
+                    shoulders.Quad(right, nextRight, Foot(nextRight, b.right), Foot(right, a.right));
+                }
+                for (int track = 1; track >= -1; track -= 2)
+                {
+                    if (track == -1 && a.loop == 0 && b.loop == 0) break;
+                    var pa = a.p + a.right * (track * a.loop);
+                    var pb = b.p + b.right * (track * b.loop);
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        float x = side * .75f;
+                        var raised = up * (panel ? .042f : .034f);
+                        rails.Quad(pa + a.right * (x - .065f) + raised, pb + b.right * (x - .065f) + raised,
+                            pb + b.right * (x + .065f) + raised, pa + a.right * (x + .065f) + raised);
+                    }
+                    if (electric || panel) continue;
+                    for (int j = 0; j < 2; j++)
+                    {
+                        var p = pa + dir * (.2f + j * .5f) + up * .015f;
+                        var w = a.right * 1.24f;
+                        ties.Quad(p - w, p - w + dir * .12f, p + w + dir * .12f, p + w);
+                    }
+                }
+                a = b;
+            }
+            Surface(slab, electric ? "Tram slab" : "Freight ballast", electric ? world.Concrete : ballast, electric ? 9 : 10);
+            Surface(panels, "Flush level crossings", world.Road, 9);
+            Surface(soffit, "Rail viaduct", world.Dark, 0);
+            Surface(shoulders, "Formation slopes", ballast, 10);
+            Surface(rails, "Running rails", steel);
+            Surface(ties, "Timber sleepers", world.Dark);
+        }
+
+        private Transform Box(string name, Vector3 position, Vector3 size, Material material,
+            Transform parent = null, bool solid = true)
+        {
+            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            go.name = name;
+            go.transform.SetParent(parent ? parent : root, false);
+            go.transform.localPosition = position;
+            go.transform.localScale = size;
+            go.GetComponent<Renderer>().sharedMaterial = material;
+            if (!solid) go.GetComponent<Collider>().enabled = false;
+            return go.transform;
+        }
+
+        private void Platform(int station, int side)
+        {
+            float s = layout.Stations[station];
+            var platform = new GameObject(new[] { "South Gardens", "Midtown Market", "Bench Rise", "Work Square" }[station]).transform;
+            platform.SetParent(root, false);
+            platform.SetPositionAndRotation(At(true, s, side), Quaternion.LookRotation(
+                At(true, s + 18, side) - At(true, s - 18, side)));
+            Box("Station platform", new Vector3(3.42f * side, -.2f, 0), new Vector3(3.25f, 1.24f, 44), world.Concrete, platform);
+            Box("Safety stripe", new Vector3(2.1f * side, .431f, 0), new Vector3(.16f, .02f, 44), world.Stripe, platform, false);
+            for (int i = -1; i <= 1; i++)
+                Box("Shelter post", new Vector3(4.25f * side, 1.94f, i * 8), new Vector3(.17f, 3.1f, .17f), world.Dark, platform);
+            Box("Shelter canopy", new Vector3(3.65f * side, 3.5f, 0), new Vector3(3.1f, .24f, 18), world.Paint, platform);
+        }
+
+        public void Dispose()
+        {
+            if (chime) Object.Destroy(chime);
+            foreach (var mesh in meshes) Object.Destroy(mesh);
+            foreach (var material in new[] { ballast, steel, red, orange, glass }) Object.Destroy(material);
+            Object.Destroy(root.gameObject);
+        }
+    }
+}
