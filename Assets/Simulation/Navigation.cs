@@ -219,7 +219,7 @@ namespace Commute.Simulation
         public bool TryActivateAlternative(PlayerRoute proposed)
         {
             var aligned = RevalidateRoute(proposed);
-            if (aligned == null) return false;
+            if (aligned == null || !CanOfferForward(aligned)) return false;
             SetPlan((int)Preference, aligned);
             RouteRevision++;
             Publish();
@@ -410,6 +410,10 @@ namespace Commute.Simulation
 
         internal bool SameRoad(int a, int b) => graph.Lanes[a].Road == graph.Lanes[b].Road &&
             graph.Lanes[a].From == graph.Lanes[b].From && graph.Lanes[a].To == graph.Lanes[b].To;
+
+        internal bool CanOfferForward(PlayerRoute route) =>
+            Status == NavigationStatus.EnRoute && !projected && reverseDistance == 0 &&
+            route != null && route.Network == graph && routing.ForwardOnly(route);
 
         internal bool HasOfferLead(PlayerRoute active, PlayerRoute alternative, int divergentLeg,
             float leadSeconds, float speed)

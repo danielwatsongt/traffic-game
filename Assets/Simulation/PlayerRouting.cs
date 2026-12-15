@@ -77,11 +77,19 @@ namespace Commute.Simulation
         private const float QueueHeadwaySeconds = 2;
         private readonly RoadNetwork graph;
         private readonly PlayerRouteLeg[][] departures;
+        private readonly HashSet<(int from, int to)> turnsBack = new();
 
         public PlayerRouting(RoadNetwork graph)
         {
             this.graph = graph;
             departures = new PlayerRouteLeg[graph.Lanes.Length][];
+            foreach (var from in graph.Lanes)
+            foreach (int next in graph.LegalMovements[from.Id])
+            {
+                var to = graph.Lanes[next];
+                if (RouteGuidance.IsUTurn(graph, from, to) || graph.PlayerOnly(to) && !graph.PlayerOnly(from))
+                    turnsBack.Add((from.Id, next));
+            }
         }
 
         public PlayerRouteLeg[] Departures(int entry, float along)
@@ -235,6 +243,21 @@ namespace Commute.Simulation
             };
         }
 
+        // A required turnaround can be part of recovery, never an optional offer.
+        // Include a block loop that comes back to a junction already on this route.
+        public bool ForwardOnly(PlayerRoute route)
+        {
+            var visited = new HashSet<int> { graph.Lanes[route.Legs[0].EntryLane].From };
+            for (int i = 0; i < route.Legs.Count; i++)
+            {
+                int from = route.Legs[i].DepartureLane;
+                if (!visited.Add(graph.Lanes[from].To)) return false;
+                if (i + 1 == route.Legs.Count) continue;
+                if (turnsBack.Contains((from, route.Legs[i + 1].EntryLane))) return false;
+            }
+            return true;
+        }
+
         public PlayerRoute Search(TrafficSample sample, int lane, float along, int connectorTarget,
             float connectorRemaining, RoutePreference? preference, (PlayerLaneChange change, float along)? laneChange)
         {
@@ -248,13 +271,19 @@ namespace Commute.Simulation
                 arrival[root] = ConnectorSeconds(lane, connectorTarget, connectorRemaining);
             Array.Fill(distance, float.PositiveInfinity);
             var previous = new (int state, PlayerRouteLeg leg)[goal + 1];
-            var open = new SortedSet<(float cost, int state)> { (0, root) };
+            // Minimize turnarounds before applying the existing travel-time and road
+            // preference costs. No queue, biased forecast or train delay can make an
+            // out-and-back beat an onward path. Keep legal escape from dead ends.
+            var returns = new int[goal + 1];
+            Array.Fill(returns, int.MaxValue);
+            returns[root] = 0;
+            var open = new SortedSet<(int returns, float cost, int state)> { (0, 0, root) };
             distance[root] = 0;
             while (open.Count > 0)
             {
                 var current = open.Min;
                 open.Remove(current);
-                if (current.cost != distance[current.state]) continue;
+                if (current.returns != returns[current.state] || current.cost != distance[current.state]) continue;
                 if (current.state == goal)
                 {
                     var legs = new List<PlayerRouteLeg>();
@@ -280,13 +309,33 @@ namespace Commute.Simulation
 
                 void Relax(int state, PlayerRouteLeg leg, int next)
                 {
+                    int reversals = current.returns;
+                    if (next >= 0 && turnsBack.Contains((leg.DepartureLane, next))) reversals++;
+                    if (reversals > returns[state]) return;
                     float travel = LegSeconds(sample, leg, station, next, arrival[current.state]);
                     float cost = current.cost + travel * Weight(graph.Lanes[id], preference);
-                    if (cost >= distance[state]) return;
+                    if (reversals == returns[state] && cost >= distance[state]) return;
+                    // A series of turns around the block can serve as an
+                    // indirect U-turn back to the same congested junction.
+                    if (next >= 0 && reversals == current.returns)
+                    {
+                        int target = graph.Lanes[next].To;
+                        for (int step = current.state; ; step = previous[step].state)
+                        {
+                            if (graph.Lanes[step == root ? entry : step].From == target)
+                            {
+                                reversals++;
+                                break;
+                            }
+                            if (step == root) break;
+                        }
+                        if (reversals > returns[state] || reversals == returns[state] && cost >= distance[state]) return;
+                    }
+                    returns[state] = reversals;
                     distance[state] = cost;
                     arrival[state] = arrival[current.state] + travel;
                     previous[state] = (current.state, leg);
-                    open.Add((cost, state));
+                    open.Add((reversals, cost, state));
                 }
             }
             return null;

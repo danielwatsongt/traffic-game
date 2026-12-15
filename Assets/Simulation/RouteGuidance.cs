@@ -76,6 +76,17 @@ namespace Commute.Simulation
             }
         }
 
+        internal static bool IsUTurn(RoadNetwork graph, Lane from, Lane to)
+        {
+            if (to.To == from.From) return true;
+            if (graph.Controls[from.To] == Control.Merge) return false;
+            from.At(from.Length, out var entry);
+            to.At(0, out var exit);
+            // Sharp turns at skewed crossings and ramp terminals are still
+            // ordinary turns. Reserve the arrow for near-antiparallel exits.
+            return Vector2.Dot(Horizontal(entry), Horizontal(exit)) < -.94f;
+        }
+
         private static RouteManeuver? Movement(RoadNetwork graph, Lane from, Lane to, float distance, bool crossing)
         {
             from.At(from.Length, out var entry);
@@ -89,7 +100,7 @@ namespace Commute.Simulation
             bool toHighway = to.Freeway || to.Distributor;
             ManeuverKind kind;
             ManeuverArrow arrow;
-            if (to.To == from.From || alignment < -.8f && control != Control.Merge)
+            if (IsUTurn(graph, from, to))
             {
                 kind = ManeuverKind.UTurn;
                 arrow = ManeuverArrow.UTurn;
