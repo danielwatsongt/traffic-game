@@ -79,7 +79,7 @@ namespace Commute.Simulation
             float along = Vector2.Dot(delta, ditchForward);
             float across = delta.X * ditchForward.Y - delta.Y * ditchForward.X;
             return along >= 60 - radius && along <= ditchLength - 60 + radius &&
-                MathF.Abs(across - 18) <= 8 + radius;
+                MathF.Abs(across - 18) <= 9 + radius;
         }
 
         public float DrainageHeight(float x, float z)
@@ -91,7 +91,7 @@ namespace Commute.Simulation
             float access = MathF.Abs(along - ditchLength * .5f) - 18;
             float taper = Math.Clamp(Math.Min(end, access) / 18, 0, 1);
             float bed = Math.Clamp((5.5f - MathF.Abs(across - 18)) / 4.5f, 0, 1);
-            float bank = Math.Clamp(1 - MathF.Abs(across - 24) / 2, 0, 1);
+            float bank = Math.Clamp(1 - MathF.Abs(across - 25) / 1.5f, 0, 1);
             return taper * (.40f * bank - 1.16f * bed);
         }
     }
