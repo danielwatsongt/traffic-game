@@ -516,7 +516,7 @@ namespace Commute.Tests
         }
 
         [Test]
-        public void OpposingHeadingCannotSnapToAnAdjacentOncomingLane()
+        public void HeadingFlipWithoutTravelDoesNotReverseTheRoute()
         {
             var fixture = NavigationFixture();
             var approach = fixture.Lanes[0];
@@ -532,12 +532,113 @@ namespace Commute.Tests
             gps.Update(traffic, gps.MatchedLane, gps.Remaining, (int)RoutePreference.Backroads);
             Assert.That(gps.HasEta, Is.True);
 
+            int revision = gps.RouteRevision;
             gps.Match(position, -heading);
             gps.Update(traffic, gps.MatchedLane, gps.Remaining, (int)RoutePreference.Backroads);
-            Assert.That(gps.MatchedLane, Is.EqualTo(-1));
-            Assert.That(gps.HasEta, Is.False);
-            Assert.That(gps.ActiveRoute, Is.Null);
+            Assert.That(gps.MatchedLane, Is.EqualTo(approach.Id));
+            Assert.That(gps.HasEta, Is.True);
+            Assert.That(gps.RouteRevision, Is.EqualTo(revision));
             Assert.That(gps.Preference, Is.EqualTo(RoutePreference.Backroads));
+            gps.Match(position - 8 * heading, -heading, -heading * 6);
+            Assert.That(gps.MatchedLane, Is.EqualTo(opposite.Id));
+        }
+
+        [Test]
+        public void PassingEitherWayOnRavineRoadPreservesGuidanceOnTheFarVerge()
+        {
+            var graph = City.FreewayRevolution().Bake();
+            var traffic = new Traffic(graph, 197, 0);
+            var lanes = graph.Rail.Crossings.Single(c => c.Id == "H3").Lanes;
+            foreach (var binding in lanes)
+            {
+                var lane = graph.Lanes[binding.Lane];
+                var other = graph.Lanes[lanes.Single(b => b.Lane != lane.Id).Lane];
+                var gps = new Navigation(graph);
+                float start = lane.Length * .4f;
+                void Pose(float along, float offset)
+                {
+                    var point = lane.At(along, out var heading);
+                    other.Project(point, out var opposing);
+                    var across = System.Numerics.Vector3.Normalize(opposing - point);
+                    // During a skid the velocity is a better indicator than the body orientation.
+                    gps.Match(point + across * offset, -heading, heading * 15);
+                    gps.Update(traffic, gps.MatchedLane, gps.Remaining, 0);
+                }
+
+                Pose(start, 0);
+                int revision = gps.RouteRevision;
+                var turn = gps.UpcomingManeuver.Value;
+                float remaining = gps.RemainingTripMeters.Value;
+                foreach (float offset in new[] { 3.5f, 5.4f, 7.5f, 0 })
+                {
+                    start += 4;
+                    Pose(start, offset);
+                    Assert.That(gps.RouteRevision, Is.EqualTo(revision));
+                    Assert.That(gps.MatchedLane, Is.EqualTo(lane.Id));
+                    Assert.That(gps.DirectorLane, Is.EqualTo(offset == 0 ? lane.Id : -1));
+                    Assert.That(gps.HasEta, Is.True);
+                    Assert.That(gps.RemainingTripMeters.Value, Is.LessThan(remaining));
+                    Assert.That(gps.UpcomingManeuver.Value.Kind, Is.EqualTo(turn.Kind));
+                    Assert.That(gps.UpcomingManeuver.Value.ToLane, Is.EqualTo(turn.ToLane));
+                    Assert.That(gps.UpcomingManeuver.Value.Kind, Is.Not.EqualTo(ManeuverKind.UTurn));
+                    remaining = gps.RemainingTripMeters.Value;
+                }
+            }
+        }
+
+        [TestCase(true, 285)]
+        [TestCase(false, 986)]
+        public void RailBridgeRecoveryUsesAnActualGradeCrossing(bool light, float north)
+        {
+            var graph = City.FreewayRevolution().Bake();
+            var traffic = new Traffic(graph, 197, 0);
+            var gps = new Navigation(graph) { CanReach = (_, _) => false };
+            float along = graph.Rail.DistanceAtZ(light, north);
+            var track = graph.Rail.Point(light, along);
+            gps.Match(track, System.Numerics.Vector3.UnitZ);
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, 0);
+            Assert.That(gps.MatchedLane, Is.EqualTo(-1));
+            Assert.That(gps.Recovering, Is.True);
+            Assert.That(gps.RecoveryCrossing.Light, Is.EqualTo(light));
+            Assert.That(gps.RecoveryMeters, Is.GreaterThan(100));
+            Assert.That(gps.RemainingTripMeters.Value, Is.GreaterThan(gps.RecoveryMeters));
+            Assert.That(gps.UpcomingManeuver, Is.Null);
+            Assert.That(gps.HasEta, Is.True);
+            CheckLegalRoute(graph, gps.ActiveRoute);
+            var lane = graph.Lanes[gps.ActiveRoute.Legs[0].EntryLane];
+            Assert.That(lane.Road, Is.EqualTo(gps.RecoveryCrossing.Road));
+            Assert.That(lane.Freeway, Is.False);
+            var position = lane.At(gps.ActiveRoute.StartAlong + 8, out var heading);
+            gps.Match(position, heading);
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, 0);
+            Assert.That(gps.Recovering, Is.False);
+            Assert.That(gps.Status, Is.EqualTo(NavigationStatus.EnRoute));
+            Assert.That(gps.MatchedLane, Is.EqualTo(lane.Id));
+        }
+
+        [Test]
+        public void RecoveryChecksPhysicalClearanceAndKeepsTheLastPlanBehindABarrier()
+        {
+            var graph = NavigationFixture();
+            var traffic = new Traffic(graph, 197, 0);
+            int probes = 0;
+            var gps = new Navigation(graph) { CanReach = (_, to) => { probes++; return to.X <= 50; } };
+            var field = new System.Numerics.Vector3(68, 0, -70);
+            gps.Match(field, System.Numerics.Vector3.UnitX);
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, 2);
+            Assert.That(gps.Recovering, Is.True);
+            Assert.That(gps.RecoveryTarget.Value.X, Is.LessThanOrEqualTo(50));
+            Assert.That(gps.HasEta, Is.True);
+            Assert.That(gps.RecoveryMeters, Is.GreaterThan(70));
+            Assert.That(probes, Is.InRange(2, 18));
+            CheckLegalRoute(graph, gps.ActiveRoute);
+            gps.CanReach = (_, _) => false;
+            gps.Match(field - System.Numerics.Vector3.UnitZ * 20, System.Numerics.Vector3.UnitX);
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, 2);
+            Assert.That(gps.RecoveryTarget, Is.Null);
+            Assert.That(gps.ActiveRoute, Is.Not.Null);
+            Assert.That(gps.UpcomingManeuver, Is.Null);
+            Assert.That(gps.HasEta, Is.True);
         }
 
         private static void CheckLegalRoute(RoadNetwork graph, PlayerRoute plan)

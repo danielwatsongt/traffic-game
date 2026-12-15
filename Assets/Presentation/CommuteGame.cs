@@ -295,7 +295,7 @@ namespace Commute.Presentation
             showRail = false;
             railMessage = "";
             showGod = false;
-            gps = new Navigation(graph, suite.Reporting);
+            gps = new Navigation(graph, suite.Reporting) { CanReach = RoadAccess.Clear };
             routeOffers = new RouteOffers(gps, offerMinimumSavings, offerCooldown, offerExpiry, offerLeadTime);
             if (int.TryParse(Argument("-commute-intensity"), out int intensity))
                 director.Command("Intensity", value: intensity);
@@ -405,7 +405,7 @@ namespace Commute.Presentation
                             routeOffers.ClearInvalidOffer(Time.unscaledTimeAsDouble);
                         }
                     }
-                    int lane = gps.MatchedLane;
+                    int lane = gps.DirectorLane;
                     float along = lane < 0 ? 0 : graph.Lanes[lane].Length - gps.Remaining;
                     director.Step(traffic, lane, along, observedSpeed, deadline - run.Elapsed, gps, routeOffers, run.Arrival >= 0);
                     if ((driveValidation != null || probe) && director.Enabled)
@@ -743,7 +743,8 @@ namespace Commute.Presentation
         private void RefreshNavigation(bool sampleTraffic = true)
         {
             if (!testing)
-                gps.Match(CityGeometry.Numeric(player.Body.position), CityGeometry.Numeric(player.Body.rotation * Vector3.forward));
+                gps.Match(CityGeometry.Numeric(player.Body.position), CityGeometry.Numeric(player.Body.rotation * Vector3.forward),
+                    CityGeometry.Numeric(player.Body.linearVelocity));
             gps.Update(traffic, gps.MatchedLane, gps.Remaining, routeChoice, sampleTraffic);
             routeOffers.ClearInvalidOffer(Time.unscaledTimeAsDouble);
         }

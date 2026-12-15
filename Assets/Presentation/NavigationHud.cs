@@ -93,7 +93,15 @@ namespace Commute.Presentation
             float x = bounds.x + 10, y = bounds.y, w = bounds.width - 20;
             var primary = new Rect(bounds.x, y, bounds.width, 85);
             Fill(primary, Surface, 8);
-            if (!testing && navigation.UpcomingManeuver is { } upcoming)
+            if (!testing && navigation.Recovering)
+            {
+                GUI.Label(new Rect(x, y + 5, w, 16), navigation.RecoveryTarget.HasValue ?
+                    "APPROXIMATE ROAD ACCESS" : "LAST KNOWN ROUTE", caption);
+                if (navigation.RecoveryTarget.HasValue)
+                    GUI.Label(new Rect(x, y + 19, w, 31), "~" + Distance(navigation.RecoveryMeters), distance);
+                GUI.Label(new Rect(x, y + 48, w, 36), navigation.RecoveryLabel, road);
+            }
+            else if (!testing && navigation.UpcomingManeuver is { } upcoming)
             {
                 DrawArrow(new Rect(x, y + 22, 38, 38), upcoming.Arrow, Accent);
                 GUI.Label(new Rect(x + 48, y + 5, w - 48, 16), ActionLabel(upcoming.Kind), caption);
@@ -126,6 +134,11 @@ namespace Commute.Presentation
             GUI.Label(new Rect(x + w / 2, y + 3, w / 2, 16), "TRIP LEFT", caption);
             string eta = !testing && navigation.DisplayedEta is float seconds ? Duration(seconds) : "—";
             string remaining = !testing && navigation.RemainingTripMeters is float meters ? Distance(meters) : "—";
+            if (navigation.Recovering && navigation.HasEta)
+            {
+                eta = "~" + eta;
+                remaining = "~" + remaining;
+            }
             GUI.Label(new Rect(x, y + 20, w / 2, 26), eta, metric);
             GUI.Label(new Rect(x + w / 2, y + 20, w / 2, 26), remaining, metric);
         }
