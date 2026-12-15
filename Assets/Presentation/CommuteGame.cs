@@ -1,4 +1,4 @@
-
+﻿
 using System;
 using System.Linq;
 using System.IO;
@@ -124,6 +124,12 @@ namespace Commute.Presentation
         {
             navigationHud = new NavigationHud();
             var args = Environment.GetCommandLineArgs();
+            if (args.Contains("-commute-parking-audit"))
+            {
+                enabled = false;
+                ParkingAudit.Run(MaterialTemplate);
+                yield break;
+            }
             if (args.Contains("-commute-incident-audit"))
             {
                 enabled = false;
@@ -285,6 +291,16 @@ namespace Commute.Presentation
             }
             if (reproduction && !validateDrive && !audit && !ReproduceStartup(args)) yield break;
             ready = true;
+            if (reproduction && !audit && !validateDrive &&
+                Argument("-commute-repro-capture") is string screenshot)
+            {
+                qaTarget = new RenderTexture(2564, 990, 24, RenderTextureFormat.ARGB32);
+                view.aspect = (float)qaTarget.width / qaTarget.height;
+                yield return null;
+                yield return CaptureFrame((screenshot, false));
+                Application.Quit(0);
+                yield break;
+            }
             if (args.Contains("-commute-rail-check")) StartCoroutine(RailAudit());
             Debug.Log($"COMMUTE startup ready in {generation.ElapsedMilliseconds} ms");
             if (Environment.GetCommandLineArgs().Contains("-commute-smoke"))

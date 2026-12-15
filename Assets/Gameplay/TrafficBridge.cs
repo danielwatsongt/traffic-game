@@ -87,6 +87,7 @@ namespace Commute.Gameplay
         {
             traffic = model; player = car; geometry = world;
             this.observeOnly = observeOnly;
+            geometry.ResetParkedCars();
             traffic.TripEnded = car => Record("TripCompleted", car,
                 CityGeometry.Unity(traffic.Network.Lanes[car.Lane].Points[^1]));
         }
@@ -157,6 +158,10 @@ namespace Commute.Gameplay
             obstacles.Clear();
             if (!observeOnly)
                 PlayerLane = AddFootprint(player.Body.position, player.Body.rotation, player.Body.linearVelocity, isPlayer: true);
+            // A parked vehicle remains an obstacle even after it goes back to sleep.
+            // Only displaced bodies need lane projections or connector footprints.
+            foreach (var parked in geometry.DisplacedParking)
+                AddFootprint(parked.position, parked.rotation, parked.linearVelocity);
             foreach (var view in views.Values)
             {
                 if (!view.Car.Displaced)
@@ -397,25 +402,7 @@ namespace Commute.Gameplay
             {
                 var obj = geometry.Box("Traffic vehicle", position, new Vector3(1.85f, 1.08f, Traffic.CarLength),
                     car.Id % 3 == 0 ? geometry.Concrete : car.Id % 2 == 0 ? geometry.Dark : geometry.Paint);
-                var roof = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                DisableVisualCollider(roof);
-                roof.name = "Cabin";
-                roof.transform.SetParent(obj.transform, false);
-                roof.transform.localPosition = new Vector3(0, .61f, -.075f);
-                roof.transform.localScale = new Vector3(.82f, .36f, .49f);
-                roof.GetComponent<Renderer>().sharedMaterial = geometry.Dark;
-                for (int i = 0; i < 4; i++)
-                {
-                    var tire = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                    tire.name = "Traffic tire";
-                    DisableVisualCollider(tire);
-                    tire.transform.SetParent(obj.transform, false);
-                    tire.transform.localPosition = new Vector3(i % 2 == 0 ? -.49f : .49f, -.33f,
-                        i < 2 ? .32f : -.32f);
-                    tire.transform.localRotation = Quaternion.Euler(0, 0, 90);
-                    tire.transform.localScale = new Vector3(.43f, .075f, .145f);
-                    tire.GetComponent<Renderer>().sharedMaterial = geometry.Dark;
-                }
+                geometry.AddVehicleTrim(obj, false);
                 var body = obj.AddComponent<Rigidbody>();
                 body.mass = 1350;
                 body.interpolation = RigidbodyInterpolation.Interpolate;
@@ -455,14 +442,6 @@ namespace Commute.Gameplay
             proxy.rotation = rotation;
             proxy.interpolation = RigidbodyInterpolation.Interpolate;
             return view;
-        }
-
-        private static void DisableVisualCollider(GameObject visual)
-        {
-            // Manual validation can run many physics ticks before Destroy is flushed.
-            var collider = visual.GetComponent<Collider>();
-            collider.enabled = false;
-            UnityEngine.Object.Destroy(collider);
         }
 
         public void PhysicsStep()

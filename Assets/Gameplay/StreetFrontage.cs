@@ -41,7 +41,7 @@ namespace Commute.Gameplay
             var heading = (end - curb).normalized;
             var position = end - heading * 3.4f;
             if (!ClearOfRoads(roads, position, 2.5f, 2)) return;
-            StaticVehicle("Driveway car", position, random.Next(2) == 0 ? heading : -heading, random);
+            ParkVehicle("Driveway car", position, random.Next(2) == 0 ? heading : -heading, random);
         }
 
         private void CurbParking(City.Street street)
@@ -70,30 +70,18 @@ namespace Commute.Gameplay
                     var at = Unity(City.DeckPoint(street, i, side * (rim - 1.22f))) + Vector3.up * City.RoadHeight;
                     if (city.Rail != null && city.Rail.Intersects(Numeric(at), 6)) continue;
                     if (!ReserveFrontage(at, 2.4f)) continue;
-                    StaticVehicle("Curbside car", at, heading, random);
+                    ParkVehicle("Curbside car", at, heading, random);
                 }
             }
         }
 
-        private void StaticVehicle(string name, Vector3 position, Vector3 heading, System.Random random)
+        private void ParkVehicle(string name, Vector3 position, Vector3 heading, System.Random random)
         {
             var rotation = Quaternion.LookRotation(heading);
-            var up = rotation * Vector3.up;
             float length = 3.88f + random.Next(6) * .11f;
             var colour = random.Next(6);
             var paint = colour < 4 ? buildings[colour] : colour == 4 ? signBlue : white;
-            var body = Box(name, position + up * .5f, new Vector3(1.8f, .83f, length), paint);
-            body.transform.rotation = rotation;
-            var top = Box("Stationary cabin", position + up * 1.15f - heading * .14f,
-                new Vector3(1.51f, .49f, length * .53f), Dark);
-            top.transform.rotation = rotation;
-            for (int side = -1; side <= 1; side += 2)
-            {
-                var lamp = Box("Reflector", position + up * .58f - heading * (length * .5f) +
-                    rotation * Vector3.right * (side * .66f), new Vector3(.37f, .18f, .05f), red);
-                lamp.transform.rotation = rotation;
-                Object.Destroy(lamp.GetComponent<Collider>());
-            }
+            AddParkedCar(name, position, rotation, paint, length);
         }
 
         private void Downtown(City.Street street)

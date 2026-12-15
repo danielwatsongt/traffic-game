@@ -739,13 +739,15 @@ namespace Commute.Gameplay
         {
             foreach (var approach in network.Lanes)
             {
-                if (!approach.Freeway || approach.Adjacent < 0 || network.Controls[approach.To] != Control.Merge)
+                if (!(approach.Freeway || approach.Distributor) || approach.Adjacent < 0 ||
+                    network.Controls[approach.To] != Control.Merge)
                     continue;
                 var inner = network.Lanes[approach.Adjacent];
                 foreach (int exitId in network.Outgoing[approach.To])
                 {
                     var exit = network.Lanes[exitId];
-                    if (!exit.Freeway || exit.Side != approach.Side || exit.Adjacent < 0 || exit.To == approach.From ||
+                    if (exit.Freeway != approach.Freeway || exit.Distributor != approach.Distributor ||
+                        exit.Side != approach.Side || exit.Adjacent < 0 || exit.To == approach.From ||
                         !network.AllowsMovement(approach.Id, exit.Id) || !network.AllowsMovement(inner.Id, exit.Adjacent))
                         continue;
                     var outsidePath = network.Movement(approach.Id, exit.Id);
@@ -837,6 +839,12 @@ namespace Commute.Gameplay
                         Enumerable.Range(0, 4).Count(i => IsRoadMouth(outline[i], outline[(i + 1) % 4])) != 2))
                     continue;
                 var extended = new List<N3>(outline.Length);
+                // At a skewed T (D1) the graph node lies beyond the chord joining
+                // the two outside shoulders. Orient from the mouths themselves
+                // and carry the deck past the fan centre before fitting rails.
+                var interior = elevatedSurfaceJunctions.Contains(node)
+                    ? outline.Aggregate(N3.Zero, (sum, point) => sum + point) / outline.Length
+                    : network.Nodes[node];
                 for (int i = 0; i < outline.Length; i++)
                 {
                     var a = outline[i];
@@ -847,8 +855,9 @@ namespace Commute.Gameplay
                     var normal = new N3(delta.Z, 0, -delta.X);
                     if (normal.LengthSquared() < .01f) continue;
                     normal = N3.Normalize(normal);
-                    if (N3.Dot(normal, (a + b) * .5f - network.Nodes[node]) < 0) normal = -normal;
-                    for (float width = 1; width <= 4; width++)
+                    if (N3.Dot(normal, (a + b) * .5f - interior) < 0) normal = -normal;
+                    float beyond = Mathf.Max(0, N3.Dot(normal, network.Nodes[node] - a));
+                    for (float width = beyond + 1; width <= beyond + 4; width++)
                     {
                         var first = N3.Lerp(a, b, .20f) + normal * width;
                         var last = N3.Lerp(a, b, .80f) + normal * width;
@@ -1078,6 +1087,7 @@ namespace Commute.Gameplay
             Object.Destroy(white);
             Object.Destroy(roof);
             if (creek != null) Object.Destroy(creek);
+            if (cutStone != null) Object.Destroy(cutStone);
             foreach (var material in buildings) Object.Destroy(material);
             Object.Destroy(Road);
             Object.Destroy(Stripe);
@@ -1266,6 +1276,11 @@ namespace Commute.Gameplay
             var at = Unity(City.DeckPoint(street, station, lateral));
             at.y += City.RoadHeight;
             var rotation = Quaternion.LookRotation(heading);
+            if (city.IsFreewayRevolution)
+            {
+                AddParkedCar("Parked car", at, rotation, buildings[paint], 4.25f);
+                return;
+            }
             var car = Box("Parked car", at + Vector3.up * .58f, new Vector3(1.82f, .93f, 4.25f),
                 buildings[paint]);
             car.transform.rotation = rotation;

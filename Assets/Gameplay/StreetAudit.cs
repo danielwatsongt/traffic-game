@@ -85,10 +85,61 @@ namespace Commute.Gameplay
                 }
             }
 
+            // D1: reproduce the reported straight run off the T onto the freeway.
+            // Sweep the entire exposed side between the two original shoulders,
+            // including both joints of the new deck, independently of its shape.
+            int junction = roads.Lanes[6].To;
+            var origin = new Vector3(-2420.597f, 43.351f, -2177.165f);
+            if (!Physics.Raycast(origin, Quaternion.Euler(0, 230.88f, 0) * Vector3.forward,
+                out var rail, 30, 1) || rail.collider.name != "Deck guardrail")
+                Failure("D1 straight-ahead drop unprotected");
+            var rim = city.JunctionEdges[junction];
+            int longest = Enumerable.Range(0, rim.Length).OrderByDescending(i =>
+                (rim[i] - rim[(i + 1) % rim.Length]).LengthSquared()).First();
+            var start = Unity(rim[longest]);
+            var end = Unity(rim[(longest + 1) % rim.Length]);
+            var outward = Vector3.Cross(end - start, Vector3.up).normalized;
+            if (Vector3.Dot(outward, origin - start) > 0) outward = -outward;
+            int samples = Mathf.CeilToInt(Vector3.Distance(start, end) / .25f);
+            for (int i = 0; i <= samples; i++)
+            {
+                var point = Vector3.Lerp(start, end, (float)i / samples) + Vector3.up * .5f;
+                if (!Physics.Raycast(point - outward, outward, out var guard, 15, 1) ||
+                    guard.collider.name != "Deck guardrail")
+                    Failure($"D1 open edge at {point}");
+            }
+
+            int sweeps = 0;
+            void CheckPath(Lane path, float from, float to)
+            {
+                for (float s = from; s <= to; s += .5f)
+                {
+                    var point = Unity(path.At(s, out var tangent)) + Vector3.up * .94f;
+                    int hits = Physics.OverlapBoxNonAlloc(point, new Vector3(1, .59f, 2.16f), probe,
+                        Quaternion.LookRotation(Unity(tangent)), 1, QueryTriggerInteraction.Ignore);
+                    for (int i = 0; i < hits; i++)
+                        if (probe[i].name == "Deck guardrail") Failure($"D1 obstructed path at {point}");
+                    sweeps++;
+                }
+            }
+            foreach (int id in roads.Incoming[junction])
+            {
+                var lane = roads.Lanes[id];
+                CheckPath(lane, Mathf.Max(0, lane.Length - 12), lane.Length);
+                foreach (int next in roads.LegalMovements[id])
+                {
+                    var path = roads.Movement(id, next);
+                    CheckPath(path, 0, path.Length);
+                }
+            }
+            foreach (int id in roads.Outgoing[junction])
+                CheckPath(roads.Lanes[id], 0, Mathf.Min(12, roads.Lanes[id].Length));
+
             if (rampSamples == 0 || freewaySamples == 0) Failure("missing southwest stack coverage");
             string totals = string.Join(" ", counts.Select(p => $"{p.Key}={p.Value}"));
             Debug.Log($"COMMUTE street audit {totals} laneSamples={sections} parapetJoints={sides} " +
-                $"stackFreeway={freewaySamples} stackRamp={rampSamples} failures={failures}");
+                $"stackFreeway={freewaySamples} stackRamp={rampSamples} d1Rail={samples + 1} " +
+                $"d1Sweeps={sweeps} failures={failures}");
         }
     }
 }

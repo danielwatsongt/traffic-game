@@ -38,7 +38,8 @@ namespace Commute.Presentation
                     distance, ~ground, QueryTriggerInteraction.Ignore);
                 if (count == Hits.Length) return false;
                 for (int k = 0; k < count; k++)
-                    if (!Hits[k].rigidbody) return false;
+                    if (!Hits[k].rigidbody || Hits[k].rigidbody.TryGetComponent<Gameplay.ParkedVehicle>(out _))
+                        return false;
                 last = hit.point;
             }
             return Mathf.Abs(last.y - b.y) < .8f;
