@@ -6,7 +6,7 @@ Open compare.html from disk beside the three PNGs. Switch between Existing, Prop
 
 ## Explore
 
-Launch Builds/Sprint34-QA7/BeThereInFive.exe. Default window is 2564 × 990. Use F9 to check the Director is disabled for natural service checks. Use F3 to choose population or restart. R restarts outside the tuning and debug panels. Backspace requests recovery to a verified road location and incurs the ordinary penalty.
+Launch Builds/Sprint34-QA8/BeThereInFive.exe. Default window is 2564 × 990. Use F9 to check the Director is disabled for natural service checks. Use F3 to choose population or restart. R restarts outside the tuning and debug panels. Backspace requests recovery to a verified road location and incurs the ordinary penalty.
 
 | Try this | What to watch |
 |---|---|

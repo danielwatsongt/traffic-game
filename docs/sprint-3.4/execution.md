@@ -76,3 +76,31 @@ Same project and model throughout. Session metadata and latest cumulative token_
 ## 2026-12-15 · Owner QA follow-up on PR #88
 
 Same epic branch, lead session and model. QA remains open. From b7aa0f6, 9cfebca addresses #77 forward reroutes and South Valley reversals. 136c460 addresses the bent arterial at J9 with split phases and a reproducible TrafficBench measurement. The first Windows parking audit moved both parked bodies (2.23 and 1.48 m), stopped an NPC for 91 ticks and passed reset. Road 195 diagnosis on the review build found 324.54 m of unpriced intermediate connectors. D1, cloverleaf, rock material and guardrail integration, regression testing and an updated review build are in progress. No merge approval.
+
+### PR #88 · follow-up handoff
+
+Traffic-game, epic/83-infrastructure-bill, #83, #69–73 and #77. Work continued on the existing ready PR. 50c03e7 and 6449f30 address missing connector costs, six short outside lanes and an independent review finding about blocked forks. cf56639 and 893373a address physical parking, matte rock, J40 and neighborhood sidewalk repairs. 3337268 adds the GPS display delay. 226218e and 7d9372f add the two farms, graded access, static cattle and rounded driveways after a second independent review. 7a0d331 updates the map and owner notes. The new survey found changes in just six street centers, 170, 197, 224, 235, 267 and 301. Headless Chrome passed 12 views plus zoom.
+
+[Owner evidence](owner-qa.md) records test commands, matched measurements, screenshots and limitations. 111 EditMode and 26 PlayMode tests passed on QA7. All 18 disabled probes, 15 matrix trials, 12 solo checks, replay and parity passed. J9 served 304 versus 199 vehicles, and northeast A planned return detours fell from 160 to 3 on seed 197. The downstream outer-ramp queue worsened on that seed. The 600 s paired p95 tick times were 0.721, 2.255 and 3.767 ms at 1k, 3k and 5k. Original development and review players are preserved separately.
+
+Latest Windows handoff Builds/Sprint34-QA8/BeThereInFive.exe, runtime 7d9372f. Three final Windows street and rail audits passed after the driveway polish. Human QA remains open, particularly off-road handling, rail encounters, merge pressure and the navigation pause. No 3.5 implementation. Next step is owner feedback and explicit merge authorization. No merge performed.
+
+
+### Follow-up session accounting
+
+Lead session at 22:28:07 UTC, 13,884 s elapsed including approval and QA intervals. gpt-6.3-astra high, CLI 0.177.4. 157,620,601 input tokens, 156,499,372 cached input, 156,977 output, 21,978 reasoning, 157,777,578 total tokens. The last cumulative lead counter supersedes earlier checkpoints. Cached input and reasoning are subsets. Worker counters are separate because their contexts may overlap. See the execution record for per-session detail. The account-wide weekly snapshot showed 13.0% used with reset on 2026-12-22 at 18:34:45 UTC. Five-hour snapshot and reset unavailable. All rows are cumulative metadata from local Codex session records for 2026-12-15, with the same model, high effort and CLI. Persistent mode unavailable. The lead includes the intervals between user messages. The snapshot excludes the final publication and reply.
+
+| Role | Session | UTC interval | Elapsed seconds | Input | Cached | Output | Reasoning | Total tokens |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| Lead | 01a27afd-05dd-7490-b04b-35ee6e518898 | 18:36:43 - 22:28:07 | 13884 | 157620601 | 156499372 | 156977 | 21978 | 157777578 |
+| J9 baseline | 01a27bad-4ed6-7300-b680-55049618064c | 21:48:05 - 21:57:44 | 579 | 12601045 | 12568142 | 6811 | 552 | 12607856 |
+| Forward GPS | 01a27bae-2a9b-7990-a116-a4c3ac2ef2a3 | 21:49:01 - 21:55:42 | 401 | 14350055 | 14287677 | 12071 | 3160 | 14362126 |
+| Stone and guardrails | 01a27bb3-c48a-7c12-91b1-b72cb3eb5f2d | 21:55:08 - 22:07:26 | 738 | 9268191 | 9200668 | 7622 | 1108 | 9275813 |
+| Parking | 01a27bb4-9571-7842-8c80-bd4838a87d5f | 21:56:02 - 22:04:18 | 496 | 8061685 | 8001405 | 5727 | 1254 | 8067412 |
+| D1 and cloverleaf | 01a27bb7-3dd0-7af1-9af3-fb25c13daa26 | 21:58:56 - 22:05:42 | 407 | 3349965 | 3260241 | 11053 | 3135 | 3361018 |
+| Flow review | 01a27bbc-54e9-72e2-bd86-df5d6ed52d6e | 22:04:29 - 22:10:27 | 358 | 1380304 | 1331155 | 1412 | 328 | 1381716 |
+| Sidewalks | 01a27bbe-4cb0-7b50-b00b-8912569d531d | 22:06:38 - 22:14:02 | 443 | 8103192 | 8017403 | 12029 | 3811 | 8115221 |
+| Farm models | 01a27bc5-6449-7ae2-8a84-d0635e3c067b | 22:14:23 - 22:16:14 | 111 | 1522760 | 1500326 | 4139 | 563 | 1526899 |
+| Farm layout | 01a27bc5-8909-7cf2-b0c1-ed11c888d3d9 | 22:14:33 - 22:17:45 | 193 | 4885280 | 4838069 | 5819 | 949 | 4891099 |
+| GPS display | 01a27bc6-a765-7ce2-857a-c17453163203 | 22:15:46 - 22:18:00 | 134 | 3380171 | 3339743 | 4317 | 893 | 3384488 |
+| Final QA review | 01a27bcb-4e44-75c2-8da9-a2e885b65173 | 22:20:51 - 22:21:36 | 45 | 1617319 | 1590854 | 921 | 254 | 1618240 |

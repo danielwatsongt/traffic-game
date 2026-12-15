@@ -67,3 +67,27 @@ On the final simulation, both fresh replay and zero-versus-disabled parity match
 The QA6 Windows player ran 300 simulated seconds per observer with the Director off. J1 at 1k, J9 at 3k and the cloverleaf at 5k reported zero unsupported vehicles, elevation errors, proxy errors and visible removals. QA7 repeated the 3k observer at WestFarm J33 with the same zero counts. Windows street and rail audits passed on world seeds 197, 311 and 0, with 16 cows, 2 barns, 2 farmhouses, 4 crop plots, 5 dirt drives, 483 gate surface and obstruction probes, and both train impacts per world. These probes sample the physical surfaces along three parallel lines. Human handling review remains open.
 
 For the 1,800-second freeway run at intensity zero, simulation p95 at 1k / 3k / 5k was 0.718 / 2.626 / 3.996 ms versus 0.766 / 2.226 / 4.265 ms in the initial review. Other validation processes were active during these runs. The 3k result prompted a matched rerun. Timings are simulation ticks, not rendered frames.
+
+The matched rerun used the same benchmark tool, seed 197, Freeway, intensity zero, 600 seconds, alternating builds within each density. At 3k the repeat difference was 2.7%. The larger difference in the long run did not reproduce. The machine was also running validation jobs. Treat small differences as noise.
+
+| Population | b7aa0f6 p95 tick ms | Revised p95 tick ms |
+|---|---:|---:|
+| 1,000 | 0.817 | 0.721 |
+| 3,000 | 2.195 | 2.255 |
+| 5,000 | 3.924 | 3.767 |
+
+All 18 disabled 30-minute commute probes passed with zero illegal movements or jumps across two traffic seeds, all three commutes and the three densities. Logs include ravf*, cdf*, cdorig*, qaf-trip*, qa7-trip-*, qa7-perf*, qa-match-*, qaf-infra*, qaf-matrix, qaf-solos, qaf-replay and qaf-parity.
+
+## Windows handoff
+
+QA7 at 226218e passed 111/111 EditMode and 26/26 PlayMode tests with zero skipped. QA8 at runtime commit 7d9372f only adjusts the farm drives, East Valley curb cut and their audit. The final player passed street and rail checks on seeds 0, 197 and 311, including 2,230 drive triangles per seed with no inverted faces. No additional full Unity run after the small driveway follow-up. The final player captures use the game camera and a composited minimap. Human driving, timing feel and merge approval are outstanding.
+
+![WestFarm gate, paired wheel tracks, cows and farmyard](westfarm.png)
+
+To visit the WestFarm gate directly from the project root, launch the player with the existing reproduction tools. Omit the flags for a normal commute.
+
+```powershell
+& .\Builds\Sprint34-QA8\BeThereInFive.exe -commute-repro-at 0 -commute-density 0 -commute-teleport "-2483.49,31.9,-14.10,22"
+```
+
+Run the Windows checks in [the original evidence](evidence.md) with the QA8 executable. Use -commute-parking-audit for the chain impact, or -commute-rail-check -commute-street-audit with optional -commute-world-seed 311. See Logs/railQA8.log, qa8alt0.log, qa8alt311.log, qa7-EditMode.xml and qa7-PlayMode.xml.
