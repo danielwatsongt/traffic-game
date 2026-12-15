@@ -145,7 +145,8 @@ namespace Commute.Simulation
                 Vector3.Dot(heading, targetHeading) >= .98f;
         }
 
-        public float LaneSeconds(TrafficSample sample, int id, float distance, bool crossing)
+        public float LaneSeconds(TrafficSample sample, int id, float distance, bool crossing,
+            float along = 0, float elapsed = 0)
         {
             var lane = graph.Lanes[id];
             if (sample == null) return distance / lane.Speed;
@@ -155,10 +156,19 @@ namespace Commute.Simulation
             float wait = observed.SignalDelaySeconds + QueueHeadwaySeconds * observed.QueuedVehicles;
             // The smoothed lane speed includes stopped cars. Attribute its overlapping excess
             // to the stop line before applying partial running time or charging a junction wait.
-            float running = Math.Max(freeFlow, moving - wait);
+            var gate = sample.Gate(id);
+            float running = Math.Max(freeFlow, moving - wait - gate.seconds);
+            // Arrival is measured in unweighted seconds. Stale reports retain
+            // their own gate observations, including after the real gate opens.
+            float delay = 0;
+            if (gate.seconds > 0 && along <= gate.station + .5f && along + distance > gate.station)
+            {
+                float approach = Math.Max(0, gate.station - along) / lane.Length * running;
+                delay = Math.Max(0, gate.seconds - elapsed - approach);
+            }
             float reportDelta = observed.CostSeconds - observed.ObservedCostSeconds;
             float partial = Math.Clamp(distance / lane.Length, 0, 1);
-            return Math.Max(0, (running + reportDelta) * partial + (crossing ? wait : 0));
+            return delay + Math.Max(0, (running + reportDelta) * partial + (crossing ? wait : 0));
         }
 
         public float ConnectorSeconds(int from, int to, float distance)
@@ -174,16 +184,16 @@ namespace Commute.Simulation
             return distance / speed;
         }
 
-        private float LegSeconds(TrafficSample sample, PlayerRouteLeg leg, float along, int next)
+        private float LegSeconds(TrafficSample sample, PlayerRouteLeg leg, float along, int next, float elapsed)
         {
             float seconds = 0;
             foreach (var change in leg.LaneChanges)
             {
-                seconds += LaneSeconds(sample, change.FromLane, change.EndAlong - along, false);
+                seconds += LaneSeconds(sample, change.FromLane, change.EndAlong - along, false, along, elapsed + seconds);
                 along = change.TargetAlong;
             }
             int departure = leg.DepartureLane;
-            seconds += LaneSeconds(sample, departure, graph.Lanes[departure].Length - along, next >= 0);
+            seconds += LaneSeconds(sample, departure, graph.Lanes[departure].Length - along, next >= 0, along, elapsed + seconds);
             if (next >= 0) seconds += ConnectorSeconds(departure, next, graph.Movement(departure, next).Length);
             return seconds;
         }
@@ -198,7 +208,7 @@ namespace Commute.Simulation
                 if (i == 0 && route.FirstConnectorRemaining >= 0)
                     seconds += ConnectorSeconds(leg.DepartureLane, next, route.FirstConnectorRemaining);
                 else
-                    seconds += LegSeconds(sample, leg, i == 0 ? route.StartAlong : 0, next);
+                    seconds += LegSeconds(sample, leg, i == 0 ? route.StartAlong : 0, next, seconds);
             }
             return seconds;
         }
@@ -225,6 +235,9 @@ namespace Commute.Simulation
             int entry = connectorTarget >= 0 ? connectorTarget : laneChange?.change.FromLane ?? lane;
             float start = connectorTarget >= 0 ? 0 : laneChange?.along ?? along;
             var distance = new float[goal + 1];
+            var arrival = new float[goal + 1];
+            if (connectorTarget >= 0)
+                arrival[root] = ConnectorSeconds(lane, connectorTarget, connectorRemaining);
             Array.Fill(distance, float.PositiveInfinity);
             var previous = new (int state, PlayerRouteLeg leg)[goal + 1];
             var open = new SortedSet<(float cost, int state)> { (0, root) };
@@ -259,10 +272,11 @@ namespace Commute.Simulation
 
                 void Relax(int state, PlayerRouteLeg leg, int next)
                 {
-                    float cost = current.cost + LegSeconds(sample, leg, station, next) *
-                        Weight(graph.Lanes[id], preference);
+                    float travel = LegSeconds(sample, leg, station, next, arrival[current.state]);
+                    float cost = current.cost + travel * Weight(graph.Lanes[id], preference);
                     if (cost >= distance[state]) return;
                     distance[state] = cost;
+                    arrival[state] = arrival[current.state] + travel;
                     previous[state] = (current.state, leg);
                     open.Add((cost, state));
                 }

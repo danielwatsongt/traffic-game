@@ -166,6 +166,9 @@ namespace Commute.Simulation
             int receiving = car.Next;
             var exit = Network.Lanes[receiving];
             float room = exit.Length - (Network.IsFreewayPort(exit.To) ? 0 : StopSetback(exit));
+            // Include those turning on red and already committed across the upstream junction.
+            if (Rail != null && railApproach[receiving] is { } approach && approach.Hold)
+                room = Math.Min(room, approach.Binding.Stop);
             foreach (var obstacle in obstructions[receiving])
                 if (obstacle.End > -3) room = Math.Min(room, obstacle.Start);
 
