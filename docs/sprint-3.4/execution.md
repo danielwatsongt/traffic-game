@@ -25,3 +25,19 @@ Account snapshot at the lead checkpoint reported weekly 0.0% used, reset 2026-12
 ## 2026-12-15 · G0 · approved
 
 Owner approved alignments and G0–G5, amending light rail to single track with passing loop, deterministic block control, service tuning and debug dispatch. Branch epic/83-infrastructure-bill from unchanged 5964755. Same lead session as Phase 1. No merge authorization. Workers own rail service, traffic integration and street works respectively. Lead owns common layout, integration, Unity serialization and release. Baseline archived from main separately. World-only, layout audit and regional movements passed. 238/238 nodes reachable and returning, 65.22 km of surface and 24.37 km of freeway. Historical stop reproduced by traffic worker in control, investigating lanes with no legal onward movement.
+
+### G1–G2 · first integration
+
+63864c9 binds routes, 72b4742 dispatch, 3d80f05 road safety and ETA, 3bba8e3 pressure fixtures, 83635f3 rail player integration, 3040e9d street treatments. Main was unchanged. The loop platform moved to Z −1050 for a straight tangent. F10 controls use safe requests and explicit visits. Regional seeds 197/311/11/9999 retained connectivity. Initial EditMode 89/89. Preflight pressure 3,000 NPCs for 900 s, five simultaneous closures, zero road/train conflicts, no pending tracked queues at end. Service checks and isolated exit/queue checks passed across 28 lanes. Early build in progress. GPS worker is preparing matching and reentry, street worker adding audit, traffic worker investigating unreachable lane choices. Independent reviews and full validation pending.
+
+Fresh main Release zero-intensity Freeway probe 1,800 s at 1k/3k/5k gave 3,020/5,825/7,261 journeys and 0.655/3.058/3.355 ms p95. Sprint 3 Windows control disabled at 3k gave 6,127 journeys, 801 stopped, max stop 1,783.7 s, no unsupported, elevation, proxy or visible removal errors. Logs/base*.txt and Logs/baseline3000.log.
+
+### G2 handoff and G3 review
+
+Early owner handoff delivered at 11:14 local. Preserved Builds/Sprint34-Early/BeThereInFive.exe. The early player predates GPS and physical NPC maneuvering. Early rail fixture entered all eight sites, drove on each deck and hit both naturally scheduled services, then recovered. The first extended Windows check found fascia interference at the stack and one inherited 0.84 m lane 577 shoulder overlap. Limited solid undersides to the treated spans and tapered the spare inner shoulder of the B south → A southwest ramp. No movement or lane alignment edits. The new ramp audit passed 714 freeway and 417 ramp samples.
+
+Independent reviews found skew gate/queued car overlaps, terminal tram slot swapping, parapet end gaps, stale rail queue costs after crossing, a platform access ambiguity and slow reversal drift. Corrected in 266133a, 4082ab6 and cbe38ec. Candidate Windows rerun passed 13,052 bridge edge rays, 28 lowered-arm and hull checks, 8 reversing car bodies, L4/H3 GPS targets with ETA, both natural train impacts, and 54,375 street samples. Street and rail physics in Logs/checkrail2.log, stack check in Logs/ramp5000.log. The fitted survey found zero differences across all 307 original road polylines. Checked all 12 comparison views plus enlargement in Chrome.
+
+### G4 · in progress
+
+Owner added physical NPC recovery after ramming on #83. Assigned separate worker to TrafficBridge and maneuver tests. Allow a boxed-in NPC to remain displaced, with no timeout snap. The ordinary player Backspace function remains separate. Historical stop changes in db1e5f6. 30-minute Windows audit at 3,000 NPCs ended at 6,198 journeys, 654 stopped, 87.3 s maximum current wait and no trajectory audit errors. Held-out high-density soak and paired controls in progress. Next checks include separate incident fixture, all integrated Unity tests, rendered and scripted player trials and fresh review build. No merge approval.

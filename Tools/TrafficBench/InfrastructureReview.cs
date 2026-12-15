@@ -1,4 +1,4 @@
-﻿using Commute.Simulation;
+using Commute.Simulation;
 using System.Diagnostics;
 
 internal static class InfrastructureReview
@@ -18,14 +18,23 @@ internal static class InfrastructureReview
             service.Settings.FreightHeadway = 150;
             service.Request(false, 1);
         }
-        int simultaneous = 0, violations = 0, maxStopped = 0;
+        int simultaneous = 0, violations = 0, maxStopped = 0, completed = 0;
         var durations = new double[seconds * 20];
-        for (int tick = 0; tick < durations.Length; tick++)
+        for (int tick = 0; tick < durations.Length + 12000; tick++)
         {
+            // Stop injecting demand and follow the original queued vehicles
+            // until the last one clears. Services continue during this drain.
+            bool drain = tick >= durations.Length;
+            if (tick == durations.Length)
+            {
+                completed = sim.CompletedJourneys;
+                sim.Target = 0;
+            }
+            if (drain && watches.All(w => w.Blocked.Count == 0)) break;
             if (tick == 600) sim.InitialFill = false;
             var start = Stopwatch.GetTimestamp();
             sim.Step(Array.Empty<Obstacle>());
-            durations[tick] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            if (!drain) durations[tick] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             int closed = 0;
             for (int i = 0; i < gates.Length; i++)
             {
@@ -55,7 +64,7 @@ internal static class InfrastructureReview
                         {
                             if (violations++ < 3) Console.WriteLine($"CONFLICT tick {tick} {gates[i].Id} {car.Id} lane {b.Lane}");
                         }
-                        if (gate.Closed && car.StoppedTicks > 10 && car.Along <= b.Stop + .1f && b.Stop - car.Along < 35)
+                        if (!drain && gate.Closed && car.StoppedTicks > 10 && car.Along <= b.Stop + .1f && b.Stop - car.Along < 100)
                             watch.Blocked.TryAdd(car, tick);
                     }
                 }
@@ -87,9 +96,9 @@ internal static class InfrastructureReview
             var w = watches[i];
             int oldest = w.Blocked.Values.Select(t => sim.Tick - t).DefaultIfEmpty().Max();
             Console.WriteLine($"{gates[i].Id} cycles={w.Closures} longest={w.MaxDuration*.05:F1}s occupied={w.Occupied*.05:F1}s peak={w.MaxQueue} released={w.Released} maxWait={w.LongestWait*.05:F1}s pending={w.Blocked.Count} oldest={oldest*.05:F1}s");
-            passed &= w.MaxDuration <= 2400 && oldest < 3600 && (seconds < 900 || w.Occupied > 0);
+            passed &= w.MaxDuration <= 2400 && w.Blocked.Count == 0 && (seconds < 900 || w.Occupied > 0);
         }
-        Console.WriteLine($"{(passed ? "PASS" : "FAIL")} seed={seed} density={density} seconds={seconds} pressure={pressure} simultaneous={simultaneous} conflicts={violations} longestStop={maxStopped*.05:F1}s completed={sim.CompletedJourneys} p50/95/99={durations[durations.Length/2]:F3}/{durations[durations.Length*95/100]:F3}/{durations[durations.Length*99/100]:F3} ms");
+        Console.WriteLine($"{(passed ? "PASS" : "FAIL")} seed={seed} density={density} seconds={seconds} pressure={pressure} simultaneous={simultaneous} conflicts={violations} sampledLongestStop={maxStopped*.05:F1}s completed={completed} drain={(sim.Tick-durations.Length)*.05:F1}s p50/95/99={durations[durations.Length/2]:F3}/{durations[durations.Length*95/100]:F3}/{durations[durations.Length*99/100]:F3} ms");
         return passed ? 0 : 1;
     }
 
