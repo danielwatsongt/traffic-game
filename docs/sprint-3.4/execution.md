@@ -104,3 +104,9 @@ Lead session at 22:28:07 UTC, 13,884 s elapsed including approval and QA interva
 | Farm layout | 01a27bc5-8909-7cf2-b0c1-ed11c888d3d9 | 22:14:33 - 22:17:45 | 193 | 4885280 | 4838069 | 5819 | 949 | 4891099 |
 | GPS display | 01a27bc6-a765-7ce2-857a-c17453163203 | 22:15:46 - 22:18:00 | 134 | 3380171 | 3339743 | 4317 | 893 | 3384488 |
 | Final QA review | 01a27bcb-4e44-75c2-8da9-a2e885b65173 | 22:20:51 - 22:21:36 | 45 | 1617319 | 1590854 | 921 | 254 | 1618240 |
+
+### 2026-12-15 · Horn follow-up · #83 / PR #88
+
+56e5c7d on epic/83-infrastructure-bill binds the sustained horn to Space, moves the keyboard handbrake to Left Shift and retains short honks on H and left-stick click. Owner requested no validation. Source only, QA8 unchanged. Human QA and merge approval remain open.
+
+Same session 01a27afd-05dd-7490-b04b-35ee6e518898, gpt-6.3-astra high, CLI 0.177.4. Local metadata at 22:37:06 UTC reported 14,423 elapsed seconds, 159,494,117 input tokens including 158,362,294 cached, 159,275 output including 22,060 reasoning and 159,653,392 total. Cumulative snapshot supersedes the previous lead row. Weekly account use 13%, reset 2026-12-22 18:34:45 UTC. Five-hour snapshot and reset unavailable.
