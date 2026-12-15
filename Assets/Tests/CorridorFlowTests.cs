@@ -8,6 +8,32 @@ namespace Commute.Tests
     public sealed class CorridorFlowTests
     {
         [Test]
+        public void StalledD1MergeStillProtectsTheSharedEntryToTheExitLane()
+        {
+            var graph = City.FreewayRevolution(197).Bake();
+            var link = graph.Lanes.Single(l => l.Road == 170 && l.Auxiliary);
+            var entry = graph.Incoming[link.From].Select(id => graph.Lanes[id]).Single(l => l.Auxiliary);
+            var sim = new Traffic(graph, 197, 0);
+            var leader = new Driver { Id = 1, Lane = entry.Id, Along = entry.Length,
+                InJunction = true, Next = link.Adjacent, ConnectorT = 8, Headway = 1.2f };
+            var follower = new Driver { Id = 2, Lane = entry.Id, Along = entry.Length,
+                InJunction = true, Next = link.Id, ConnectorT = 1, Speed = 9, Desired = 1, Headway = 1.2f };
+            sim.Drivers.Add(leader);
+            sim.Drivers.Add(follower);
+            for (int i = 0; i < 20; i++)
+            {
+                // Hold the merge leader where both paths still overlap.
+                leader.Speed = 0;
+                leader.ConnectorT = 8;
+                sim.Step(Array.Empty<Obstacle>());
+                Assert.That(leader.ConnectorT - follower.ConnectorT, Is.GreaterThanOrEqualTo(Traffic.CarLength));
+            }
+            sim.Drivers.Remove(leader);
+            for (int i = 0; i < 30; i++) sim.Step(Array.Empty<Obstacle>());
+            Assert.That(follower.ConnectorT, Is.GreaterThan(4));
+        }
+
+        [Test]
         public void CloverleafThroughTrafficStaysOnEachMainlineWithoutBlockingTransfers()
         {
             var graph = City.FreewayRevolution(197).Bake();

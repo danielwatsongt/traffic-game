@@ -231,11 +231,26 @@ namespace Commute.Simulation
             if (BlockedJunctions.Contains(approach.To)) gap = Math.Max(0, -station);
             foreach (var other in crossings[approach.To])
             {
-                if (other == car || other.Next != car.Next) continue;
-                var otherMovement = Network.Movement(other.Lane, other.Next);
-                float otherTail = otherMovement.Length - other.ConnectorT;
-                if (station >= 0 && otherTail >= tail) continue;
-                float room = tail - otherTail - CarLength - .65f;
+                if (other == car) continue;
+                float room;
+                if (other.Next == car.Next)
+                {
+                    var otherMovement = Network.Movement(other.Lane, other.Next);
+                    float otherTail = otherMovement.Length - other.ConnectorT;
+                    if (station >= 0 && otherTail >= tail) continue;
+                    room = tail - otherTail - CarLength - .65f;
+                }
+                else
+                {
+                    // Leader() protects the entry lane up to the seam. Once on
+                    // the taper, two exits still share pavement near its start.
+                    if (station < 0 || other.Lane != car.Lane || other.ConnectorT <= station) continue;
+                    var branch = Network.Movement(other.Lane, other.Next);
+                    var ahead = branch.At(other.ConnectorT, out _);
+                    var parallel = movement.At(Math.Min(other.ConnectorT, movement.Length), out _);
+                    if (System.Numerics.Vector3.DistanceSquared(ahead, parallel) >= 3 * 3) continue;
+                    room = other.ConnectorT - station - CarLength - .65f;
+                }
                 if (room >= gap) continue;
                 gap = room;
                 speed = other.Speed;
