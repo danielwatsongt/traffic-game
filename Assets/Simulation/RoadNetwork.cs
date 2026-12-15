@@ -129,6 +129,8 @@ namespace Commute.Simulation
         // Sampled, arc-length parameterized movement between two actual lane mouths.
         public Lane Movement(int incoming, int outgoing) => movements[(incoming, outgoing)];
 
+        public RailLayout Rail { get; internal set; }
+
         public RoadNetwork(Vector3[] nodes, Lane[] lanes, Control[] controls, int home, int work, Vector3[][] edges = null, RegionalTrips trips = null)
         {
             Trips = trips;

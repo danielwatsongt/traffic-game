@@ -39,6 +39,7 @@ namespace Commute.Simulation
         public float FrontageDensity = 1;
         public const float HalfSize = 2000;
         public float WorldHalfSize { get; private set; } = HalfSize;
+        public RailLayout Rail { get; private set; }
         public RegionalTerrain Terrain { get; private set; }
         public const float RoadHeight = .10f;
         public const float GuardrailDrop = 2.6f;
@@ -292,7 +293,9 @@ namespace Commute.Simulation
                     WidenElevatedBend(edge, origin, grades[index]);
                 return ConvexOutline(edge, origin);
             }).ToArray();
-            return new RoadNetwork(junctions, lanes.ToArray(), Controls.ToArray(), Home, Work, JunctionEdges, Trips);
+            var network = new RoadNetwork(junctions, lanes.ToArray(), Controls.ToArray(), Home, Work, JunctionEdges, Trips);
+            if (IsFreewayRevolution) network.Rail = Rail = new RailLayout(this, network);
+            return network;
         }
 
         private static void WidenElevatedBend(List<Vector3> edge, Vector3 node, Vector3 grade)
