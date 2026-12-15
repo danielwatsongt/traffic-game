@@ -210,6 +210,11 @@ namespace Commute.Gameplay
                 MakeSurfaceCollider("Welded sidewalk collision", sidewalkVertices, sidewalkTriangles, PlayerCar.SidewalkLayer);
             if (vergeTriangles.Count > 0)
                 MakeSurfaceCollider("Graded roadside collision", vergeVertices, vergeTriangles, 8);
+            if (city.IsFreewayRevolution)
+            {
+                Physics.SyncTransforms();
+                BuildFarms();
+            }
             Debug.Log($"COMMUTE junction and collider build {stageTimer.ElapsedMilliseconds} ms");
             yield return "Placing traffic signs and scenery";
             stageTimer.Restart();
@@ -805,7 +810,7 @@ namespace Commute.Gameplay
             for (int i = first; i < deck.Length - 1 - last; i++)
             {
                 if (CrossingOpening(street, i)) continue;
-                if (side > 0 && city.StreetWorks?[street] == StreetTreatment.FarmFence &&
+                if (city.StreetWorks?[street] == StreetTreatment.FarmFence &&
                     FarmAccess(street, i)) continue;
                 if (city.IsFreewayRevolution && street.Class == RoadClass.Ramp &&
                     deck[i].Y - city.GroundAt(deck[i].X, deck[i].Z) < 2.6f &&
@@ -1202,6 +1207,8 @@ namespace Commute.Gameplay
 
         public void Dispose()
         {
+            DisposeFarmModels();
+            foreach (var material in farmSurfaces) Object.Destroy(material);
             foreach (var mesh in meshes) Object.Destroy(mesh);
             foreach (var texture in textures) Object.Destroy(texture);
             Object.Destroy(signBlue);

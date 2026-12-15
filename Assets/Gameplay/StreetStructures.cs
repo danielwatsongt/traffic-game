@@ -149,25 +149,21 @@ namespace Commute.Gameplay
 
                 if (FarmAccess(street, i))
                 {
-                    var a = Unity(City.DeckPoint(street, i, street.HalfPavement)) + Vector3.up * City.RoadHeight;
-                    var b = Unity(City.DeckPoint(street, i + 1, street.HalfPavement)) + Vector3.up * City.RoadHeight;
-                    var c = FieldPoint(i, 17);
-                    var e = FieldPoint(i + 1, 17);
-                    var triangles = new List<int>();
-                    Quad(triangles, 1, 0, 3, 2);
-                    Surface("Farm access", new[] { a, c, b, e }, triangles, Grass, true, verge: true);
+                    // The public road sits above the fields. Fit both aprons to
+                    // the deck so the facing gates are physically reachable.
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        float edge = side * street.HalfPavement;
+                        var a = Unity(City.DeckPoint(street, i, edge)) + Vector3.up * City.RoadHeight;
+                        var b = Unity(City.DeckPoint(street, i + 1, edge)) + Vector3.up * City.RoadHeight;
+                        var c = FieldPoint(i, 17 * side);
+                        var e = FieldPoint(i + 1, 17 * side);
+                        var triangles = new List<int>();
+                        if (side > 0) Quad(triangles, 1, 0, 3, 2);
+                        else Quad(triangles, 0, 1, 2, 3);
+                        Surface("Farm access", new[] { a, c, b, e }, triangles, FarmDirt, true, verge: true);
+                    }
                     continue;
-                }
-                if (i < 26 || i % 30 < 3) continue;
-                var post = FieldPoint(i, 13);
-                var next = FieldPoint(i + 1, 13);
-                if (!ClearOfRoads(roads, post, 3, 2)) continue;
-                Box("Field fence post", post + Vector3.up * .6f, new Vector3(.22f, 1.5f, .22f), roof);
-                for (int j = 0; j < 2; j++)
-                {
-                    var bar = Box("Field fence", (post + next) * .5f + Vector3.up * (.5f + j * .55f),
-                        new Vector3(.14f, .21f, Vector3.Distance(next, post) + .08f), roof);
-                    bar.transform.rotation = Quaternion.LookRotation(next - post);
                 }
             }
         }

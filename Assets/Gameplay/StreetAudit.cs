@@ -14,7 +14,8 @@ namespace Commute.Gameplay
             Physics.SyncTransforms();
             var objects = root.GetComponentsInChildren<Collider>();
             var names = new[] { "Curbside car", "Driveway car", "Rock cut", "Bridge parapet",
-                "Underpass abutment", "Streetfront shops", "Planter", "Patio wall", "Field fence" };
+                "Underpass abutment", "Streetfront shops", "Planter", "Patio wall", "Field fence",
+                "Pasture cow", "Barn", "Farmhouse", "Farm drive" };
             var counts = names.ToDictionary(name => name, name => objects.Count(c => c.enabled && c.name == name));
             int failures = counts.Values.Count(count => count == 0);
             var probe = new Collider[20];
@@ -57,6 +58,44 @@ namespace Commute.Gameplay
                 }
                 if (curbSamples == before) Failure($"missing curb coverage at {node}");
             }
+
+            // Follow three tyre lines across the opposed gates and both graded
+            // aprons. A high deck over bare terrain would otherwise pass a ray
+            // test even when there is a wheel-dropping step beside the road.
+            var farm = city.Streets.Single(s => city.StreetWorks[s] == StreetTreatment.FarmFence);
+            int middle = PastureGate(farm);
+            if (!FarmAccess(farm, middle)) Failure("WestFarm gates miss the road opening");
+            var gate = Unity(farm.Pavement[middle]) + Vector3.up * City.RoadHeight;
+            var across = Unity(City.Right(farm.Pavement, middle)).normalized;
+            var tangentToGate = Vector3.Cross(across, Vector3.up);
+            int gateSamples = 0;
+            for (int tyre = -1; tyre <= 1; tyre++)
+            {
+                float? previous = null;
+                for (int step = -80; step <= 80; step++)
+                {
+                    var p = gate + across * (step * .25f) + tangentToGate * tyre;
+                    if (!Physics.Raycast(p + Vector3.up * 4, Vector3.down, out var support, 10, PlayerCar.GroundLayers))
+                    {
+                        Failure($"WestFarm missing ground at {p}");
+                        continue;
+                    }
+                    if (previous.HasValue && Mathf.Abs(previous.Value - support.point.y) > .16f)
+                        Failure($"WestFarm abrupt step at {support.point}");
+                    previous = support.point.y;
+                    if (Physics.CheckSphere(support.point + Vector3.up * .68f, .42f,
+                        ~PlayerCar.GroundLayers, QueryTriggerInteraction.Ignore))
+                        Failure($"WestFarm gate obstructed at {support.point}");
+                    gateSamples++;
+                }
+            }
+            foreach (int side in new[] { -1, 1 })
+                if (!objects.Any(o => o.name == "Pasture cow" &&
+                    Vector3.Distance(o.transform.position, gate) < 180 &&
+                    Vector3.Dot(o.transform.position - gate, across) * side > 10))
+                    Failure($"WestFarm missing cattle on side {side}");
+            if (cropPlots < 2 || accessDrives < 2 || counts["Farm drive"] != accessDrives)
+                Failure("Missing farm fields or drive surfaces");
 
             foreach (var lane in roads.Lanes)
             {
@@ -171,7 +210,8 @@ namespace Commute.Gameplay
             string totals = string.Join(" ", counts.Select(p => $"{p.Key}={p.Value}"));
             Debug.Log($"COMMUTE street audit {totals} laneSamples={sections} parapetJoints={sides} " +
                 $"stackFreeway={freewaySamples} stackRamp={rampSamples} d1Rail={samples + 1} " +
-                $"d1Sweeps={sweeps} curbSamples={curbSamples} failures={failures}");
+                $"d1Sweeps={sweeps} curbSamples={curbSamples} cropPlots={cropPlots} " +
+                $"gateSamples={gateSamples} failures={failures}");
         }
     }
 }
