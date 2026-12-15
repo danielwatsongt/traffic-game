@@ -1,15 +1,21 @@
 # Sprint 3.4 · Windows review guide
 
-[As-built map](built.png) · [Compare all three maps](compare.html) · [Approved plan](plan.md) · [Execution record](execution.md) ? [Test results](evidence.md)
+[As-built map](built.png) · [Compare all three maps](compare.html) · [Approved plan](plan.md) · [Execution record](execution.md) · [Original results](evidence.md) · [Owner QA follow-up](owner-qa.md)
 
-Open compare.html from disk beside the three PNGs. Switch between Existing, Proposed and As built. Select a route to trace the seed-197 zero-traffic plan. Line thickness and the passing loop are exaggerated. The as-built survey uses the fitted rail paths and station centers. All 307 original street centerlines matched the approved base point for point. One change to the freeway shoulder at the southwest stack landing clears the outside lane where the descending ramp previously overlapped it.
+Open compare.html from disk beside the three PNGs. Switch between Existing, Proposed and As built. Select a route to trace the seed-197 zero-traffic commute. Line thickness and the passing loop are exaggerated. The as-built survey uses the fitted rail paths and station centers. All 307 streets remain. Six short merge-to-exit links now carry an extra outside lane. The southwest stack landing also has a tapered shoulder.
 
 ## Explore
 
-Launch Builds/Sprint34-Review/BeThereInFive.exe. Default window is 2564 × 990. Use F9 to check the Director is disabled for natural service checks. Use F3 to choose population or restart. R restarts outside the tuning and debug panels. Backspace requests recovery to a verified road location and incurs the ordinary penalty.
+Launch Builds/Sprint34-QA7/BeThereInFive.exe. Default window is 2564 × 990. Use F9 to check the Director is disabled for natural service checks. Use F3 to choose population or restart. R restarts outside the tuning and debug panels. Backspace requests recovery to a verified road location and incurs the ordinary penalty.
 
 | Try this | What to watch |
 |---|---|
+| WestFarm, road 149 west of D2 | Look for the red barn near X −2481, Z −31. Turn through either fence opening. The dirt drives line up across the road. Cows are stationary and the fields tolerate off-road driving. |
+| East Valley, road 35 | Look east near X 2341, Z −1447. Follow the tracks to the barn between the rows of grain. |
+| Leave Home via Mesa Loop, then take the west block | Cut the corners at J1, J2, J71 and J72. Try nudging a parked car into traffic, then restart to restore the original parking. |
+| J9 at 3,000 cars | Watch a full 80-second cycle. Check that all four approaches make progress and the arterial can use all three lanes around the bend. |
+| D1 to Cloverleaf A | Follow the outside lane into the distributor, or merge left and stay on A. The right lane should remain continuous through the former pinch. |
+| Pass, miss a turn, accept an offer | A pass in the intended direction should preserve guidance. A genuine automatic reroute shows RECALCULATING for 1.5 real seconds while the traffic map stays visible. F7 should give immediate forward guidance. |
 | Follow the freeway via D1 and D4 | See the Creekside cut overhead. There are no railway gates on either freeway. Check merges and stacked elevations. |
 | Take the arterial through freight | Watch H2 close across six lanes. Check the tail clears and the queue starts moving. L1 is shorter and more frequent. |
 | Drive Backroads | Try a pass on the Creekside descent, cross H3, then follow the guardrailed Narrows to the two Midtown crossings. Compare passing room with WestFarm. |

@@ -1,5 +1,7 @@
 # Evidence · Sprint 3.4
 
+This is the initial review build. See [owner QA results](owner-qa.md) for the subsequent traffic, routing, parking, farm and geometry changes on PR #88.
+
 Tested on Windows, Ryzen 9 5950X, RTX 3070 Ti, Unity 6000.6.12f1. The archived main control was 5964755. The preserved Sprint 3 review executable provided the player baseline. Results below separate simulation, physical drives and rendering. Logs are local under Logs in the epic worktree. These are automated observations, with human QA pending.
 
 ## Director disabled
