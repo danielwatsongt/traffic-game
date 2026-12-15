@@ -367,12 +367,13 @@ namespace Commute.Simulation
                 if (Network.Trips != null && (lane.Class == RoadClass.Arterial || Network.IsRampTurnLane(lane)) && remaining < 260 &&
                     car.RouteIndex < car.Route.Length)
                     exitLane = Network.LaneForPocket(lane, Network.Lanes[car.Route[car.RouteIndex]]).Id;
-                if (!car.SurfaceCommitted && remaining > 40 && car.Along > 20 && Tick - car.ChangeTick > 42 &&
+                if (!car.SurfaceCommitted && !IncidentHold(car) && remaining > 40 && car.Along > 20 && Tick - car.ChangeTick > 42 &&
                     exitLane != lane.Id && (Tick + car.Id) % 11 == 0)
                     TryLaneChange(car, lane, desired, acceleration, exitLane);
                 if (car.PreviousLane >= 0)
                     acceleration = Math.Min(acceleration, Acceleration(car, car.PreviousLane, desired));
 
+                acceleration = IncidentAcceleration(car, acceleration);
                 car.TargetSpeed = desired;
                 car.LastAcceleration = acceleration;
             }
@@ -635,6 +636,7 @@ namespace Commute.Simulation
                 var cars = occupancy[id];
                 var position = lane.At(car.Along, out var heading);
                 float along = other.Project(position, out var parallel);
+                if (!mandatory && IncidentRestricts(id, along)) continue;
                 other.At(along, out var otherHeading);
                 if (other.Length - along < clearance ||
                     Vector3.DistanceSquared(position, parallel) > lane.Width * lane.Width * 1.21f ||
