@@ -96,6 +96,21 @@ namespace Commute.Gameplay
                     Failure($"WestFarm missing cattle on side {side}");
             if (cropPlots < 2 || accessDrives < 2 || counts["Farm drive"] != accessDrives)
                 Failure("Missing farm fields or drive surfaces");
+            int driveFaces = 0;
+            foreach (var drive in objects.OfType<MeshCollider>().Where(c => c.name == "Farm drive"))
+            {
+                var vertices = drive.sharedMesh.vertices;
+                var faces = drive.sharedMesh.triangles;
+                for (int i = 0; i < faces.Length; i += 3)
+                {
+                    var p = vertices[faces[i]];
+                    var ab = vertices[faces[i + 1]] - p;
+                    var ac = vertices[faces[i + 2]] - p;
+                    if (Vector3.Cross(ab, ac).y <= 0) Failure($"Folded farm drive at {p}");
+                    driveFaces++;
+                }
+            }
+            if (driveFaces == 0) Failure("No farm drive collision triangles");
 
             foreach (var lane in roads.Lanes)
             {
@@ -211,7 +226,7 @@ namespace Commute.Gameplay
             Debug.Log($"COMMUTE street audit {totals} laneSamples={sections} parapetJoints={sides} " +
                 $"stackFreeway={freewaySamples} stackRamp={rampSamples} d1Rail={samples + 1} " +
                 $"d1Sweeps={sweeps} curbSamples={curbSamples} cropPlots={cropPlots} " +
-                $"gateSamples={gateSamples} failures={failures}");
+                $"gateSamples={gateSamples} driveFaces={driveFaces} failures={failures}");
         }
     }
 }

@@ -66,16 +66,41 @@ namespace Commute.Gameplay
 
         // Grade a single loose-surface track to the ground. Only the two
         // wheel paths use the lighter dirt, with no collider seams between them.
+        private static List<Vector3> DriveCenterline(Vector3[] points)
+        {
+            var center = new List<Vector3> { points[0] };
+            void Straight(Vector3 end)
+            {
+                var start = center[^1];
+                int count = Mathf.CeilToInt(Vector3.Distance(start, end) / 1.5f);
+                for (int j = 1; j <= count; j++)
+                    center.Add(Vector3.Lerp(start, end, j / (float)count));
+            }
+            // Round the turn before offsetting both verges. An abrupt 90 degree
+            // join folds the inside edge back across the previous section.
+            for (int i = 1; i < points.Length - 1; i++)
+            {
+                var corner = points[i];
+                var incoming = points[i - 1] - corner;
+                var outgoing = points[i + 1] - corner;
+                float trim = Mathf.Min(6, incoming.magnitude * .45f, outgoing.magnitude * .45f);
+                var a = corner + incoming.normalized * trim;
+                var b = corner + outgoing.normalized * trim;
+                Straight(a);
+                for (int n = 1; n <= 8; n++)
+                {
+                    float t = n / 8f;
+                    center.Add(Vector3.Lerp(Vector3.Lerp(a, corner, t), Vector3.Lerp(corner, b, t), t));
+                }
+            }
+            Straight(points[^1]);
+            return center;
+        }
+
         private void DirtLane(params Vector3[] points)
         {
             wheelRuts ??= FieldMaterial("Wheel tracks", new Color(.69f, .52f, .34f));
-            var center = new List<Vector3> { points[0] };
-            for (int i = 1; i < points.Length; i++)
-            {
-                int count = Mathf.CeilToInt(Vector3.Distance(points[i - 1], points[i]) / 1.5f);
-                for (int j = 1; j <= count; j++)
-                    center.Add(Vector3.Lerp(points[i - 1], points[i], j / (float)count));
-            }
+            var center = DriveCenterline(points);
             if (center.Count < 2) return;
             var offsets = new[] { -2.25f, -1.2f, -.58f, .58f, 1.2f, 2.25f };
             var strip = new Vector3[center.Count * offsets.Length];

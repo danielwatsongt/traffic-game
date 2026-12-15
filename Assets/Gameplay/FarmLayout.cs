@@ -52,7 +52,7 @@ namespace Commute.Gameplay
                                 FarmCow(cow, Quaternion.Euler(0, random.Next(360), 0), random.Next(12));
                         }
                     }
-                    DirtLane(At(0, -17), At(0, -72), At(-8, -89), At(-58, -89));
+                    DirtLane(At(0, -16.7f), At(0, -72), At(-8, -89), At(-58, -89));
                     CropPlot(At(-163, 70), Quaternion.LookRotation(right), 110, 88, 0);
                     CropPlot(At(-154, -68), Quaternion.LookRotation(-right), 96, 96, 1);
                 }
@@ -71,7 +71,7 @@ namespace Commute.Gameplay
                     FarmBarn(barn, Quaternion.LookRotation(-bank * right));
                 if (ClearOfRoads(roads, house, 8, 9) && ReserveFrontage(house, 8))
                     FarmHouse(house, Quaternion.LookRotation(-along));
-                DirtLane(At(0, west ? 17 : -8), At(0, bank * yard), At(13, bank * yard));
+                DirtLane(At(0, west ? 16.7f : -road.HalfPavement - 2.45f), At(0, bank * yard), At(13, bank * yard));
                 DirtLane(At(0, bank * (yard - 5)), At(-18, bank * yard), At(-18, bank * (yard + 8)));
             }
         }

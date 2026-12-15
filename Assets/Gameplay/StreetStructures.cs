@@ -127,6 +127,12 @@ namespace Commute.Gameplay
         private void FieldEdge(City.Street street, bool farm)
         {
             var points = street.Pavement;
+            if (!farm)
+            {
+                // East Valley has a sidewalk. Follow the residential driveway
+                // profile across it where the track meets the public road.
+                driveways[(street, -1)] = new() { (Unity(points[points.Length / 2]), 5f) };
+            }
             var random = new System.Random(unchecked(city.WorldSeed.Value * 71 + street.From));
             Vector3 FieldPoint(int i, float width)
             {
