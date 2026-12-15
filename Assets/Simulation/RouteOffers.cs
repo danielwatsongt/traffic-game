@@ -60,8 +60,16 @@ namespace Commute.Simulation
             this.leadTime = Math.Max(0, leadTime);
         }
 
+        internal double LastNow { get; private set; }
+
+        internal void Withdraw()
+        {
+            if (Pending != null) Close(LastNow, "Withdrawn");
+        }
+
         public void Update(double now, float speed)
         {
+            LastNow = now;
             if (Pending != null)
             {
                 Revalidate(now, speed, "Withdrawn");
@@ -73,7 +81,14 @@ namespace Commute.Simulation
                 navigation.Status != NavigationStatus.EnRoute) return;
             searchedReport = report;
 
-            var route = navigation.FindFastestRoute();
+            Propose(navigation.FindFastestRoute(), now, speed);
+        }
+
+        internal void Propose(PlayerRoute route, double now, float speed)
+        {
+            if (Pending != null || now < nextOfferAt || expiry <= 0 || navigation.Status != NavigationStatus.EnRoute) return;
+            var report = navigation.ReportedTraffic;
+            if (report == null) return;
             // Allow time to respond before the lead-time guard starts withdrawing the card.
             float openingLead = leadTime + Math.Min(2, expiry);
             if (!Compare(route, speed, openingLead, out int divergence, out float currentEta, out float alternativeEta))

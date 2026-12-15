@@ -440,6 +440,17 @@ namespace Commute.Simulation
             for (int i = 0; i < plans.Length; i++) SetPlan(i, null);
         }
 
+        internal void RefreshReport()
+        {
+            if (ActualTraffic == null) return;
+            var report = reporting.Report(ActualTraffic);
+            if (report == null || !report.HasSameSource(ActualTraffic) || report.SourceTick > ActualTraffic.SourceTick)
+                throw new InvalidOperationException("The reporting provider returned an incompatible traffic sample.");
+            ReportedTraffic = report;
+            DisplayedEta = null;
+            Publish();
+        }
+
         private void Publish()
         {
             var route = ActiveRoute;

@@ -23,6 +23,7 @@ namespace Commute.Simulation
         {
             public int Origin, Destination, Corridor, Limit, Count, LastId, NextAttempt;
             public bool Attempt;
+            public int AcceptUntil;
         }
 
         private void RecordDemandTrip(Driver car, int source)
@@ -62,7 +63,7 @@ namespace Commute.Simulation
             var b = demandBias;
             if (b == null) return;
             b.Attempt = false;
-            if (InitialFill || Tick < b.NextAttempt || b.Count >= b.Limit ||
+            if (InitialFill || Tick >= b.AcceptUntil || Tick < b.NextAttempt || b.Count >= b.Limit ||
                 source == b.Origin && destination == b.Destination ||
                 !OriginHidden(b.Origin) || !HasDemandRoom(b.Corridor)) return;
             b.NextAttempt = Tick + 20;
@@ -107,18 +108,24 @@ namespace Commute.Simulation
             if (origin < 0) return null;
             blocker = null;
             var bias = new DemandBias { Origin = origin, Destination = destination,
-                Corridor = corridor, Limit = 2 + (int)(4 * c.Severity) };
+                Corridor = corridor, AcceptUntil = Tick + 240, Limit = 2 + (int)(4 * c.Severity) };
             string Describe() => $"Trips {origin} to {destination}, {bias.Count}/{bias.Limit} diverted" +
                 (bias.Count == 0 ? "" : $", latest NPC #{bias.LastId}");
+            int recorded = 0;
             Intervention effect = null;
             EffectState Advance(DirectorContext context)
             {
+                if (bias.Count != recorded)
+                {
+                    if (recorded == 0) bias.AcceptUntil = Tick + effect.Duration;
+                    recorded = bias.Count;
+                    effect.Detail = Describe();
+                    return EffectState.Active;
+                }
                 if (Target <= 0 || !OriginHidden(origin) || !HasDemandRoom(corridor) ||
                     bias.Count >= bias.Limit) return EffectState.Finished;
                 demandBias = bias;
-                if (bias.Count == 0) return EffectState.Pending;
-                effect.Detail = Describe();
-                return EffectState.Active;
+                return bias.Count == 0 ? EffectState.Pending : EffectState.Active;
             }
             effect = new Intervention($"Junction {Network.Lanes[corridor].To}, lane {corridor}",
                 Describe(), 240 + (int)(200 * c.Severity), Advance,
