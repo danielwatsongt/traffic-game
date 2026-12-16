@@ -7,7 +7,7 @@ using Commute.Simulation;
 internal static class DirectorReview
 {
     private readonly record struct Pose(int Lane, float Along, float Speed);
-    private readonly record struct Sample(int Lane, int Exit, Vector3 Position);
+    private readonly record struct Sample(int Lane, int Exit, Vector3 Position, int Relocations);
     private readonly record struct Fingerprint(ulong Physical, ulong Guidance, ulong Decisions);
 
     public static int Run(RoadNetwork graph, string[] args)
@@ -168,11 +168,15 @@ internal static class DirectorReview
                         throw new InvalidOperationException($"Nonfinite car {car.Id} tick {i + 1}");
                     if (prior.TryGetValue(car.Id, out var prev))
                     {
-                        if (Vector3.DistanceSquared(position, prev.Position) > 2.6f * 2.6f) jumps++;
-                        if (prev.Lane != car.Lane && prev.Exit != car.Lane &&
+                        bool hidden = car.Relocations == prev.Relocations + 1 && car.Character != null &&
+                            sim.VisibilityCenter is Vector3 viewer &&
+                            Vector3.Distance(viewer, prev.Position) > graph.VisibilityDistance &&
+                            Vector3.Distance(viewer, position) > graph.VisibilityDistance;
+                        if (!hidden && Vector3.DistanceSquared(position, prev.Position) > 2.6f * 2.6f) jumps++;
+                        if (!hidden && prev.Lane != car.Lane && prev.Exit != car.Lane &&
                             !(car.PreviousLane == prev.Lane && graph.LaneChanges[prev.Lane].Contains(car.Lane))) illegal++;
                     }
-                    prior[car.Id] = new Sample(car.Lane, car.InJunction ? car.Next : -1, position);
+                    prior[car.Id] = new Sample(car.Lane, car.InJunction ? car.Next : -1, position, car.Relocations);
                     Mix(ref physical, car.Id);
                     Mix(ref physical, (int)car.Kind);
                     Mix(ref physical, car.SplitLane);

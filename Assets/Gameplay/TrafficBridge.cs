@@ -25,7 +25,9 @@ namespace Commute.Gameplay
             public Maneuver Maneuver;
             public int IncidentStationaryTicks;
             public bool ImpactOnConnector;
-            public Renderer PatrolLeft, PatrolRight;
+            public Renderer PatrolLeft, PatrolRight, SignalLeft, SignalRight;
+            public AudioSource Engine;
+            public float Curb;
             public int FootprintStart, FootprintEnd, LaneAtImpact;
         }
 
@@ -89,6 +91,7 @@ namespace Commute.Gameplay
             traffic = model; player = car; geometry = world;
             this.observeOnly = observeOnly;
             geometry.ResetParkedCars();
+            traffic.FleetEvent = message => Debug.Log("FLEET " + message);
             traffic.TripEnded = car => Record("TripCompleted", car,
                 CityGeometry.Unity(traffic.Network.Lanes[car.Lane].Points[^1]));
         }
@@ -115,6 +118,7 @@ namespace Commute.Gameplay
             foreach (var pool in pools.Values) foreach (var view in pool) Release(view);
             foreach (var paint in fleetPaint.Values) UnityEngine.Object.Destroy(paint);
             if (rolling != null) UnityEngine.Object.Destroy(rolling);
+            if (revClip != null) UnityEngine.Object.Destroy(revClip);
             views.Clear();
             pools.Clear();
             fleetPaint.Clear();
@@ -355,12 +359,14 @@ namespace Commute.Gameplay
                     bool collisions = !observeOnly && distance < colliderRange;
                     if (view.Body.detectCollisions != collisions) view.Body.detectCollisions = collisions;
                 }
+                if (car.Character?.Style == DrivingStyle.Aggressive && distance < 170) TryCurb(view, ref position, rotation);
                 seen.Add(car.Id);
                 view.PreviousTarget = view.Target;
                 view.Target = position;
                 view.TargetTime = time;
                 view.Rotation = rotation;
                 view.Velocity = forward * car.Speed;
+                if (car.Character != null) UpdatePersonality(view);
                 if (car.Kind == VehicleKind.Police)
                 {
                     bool flash = car.Maneuver.Length != 0;
@@ -420,6 +426,7 @@ namespace Commute.Gameplay
                 body.linearDamping = .47f;
                 body.angularDamping = 1.8f;
                 view = new View { Body = body };
+                if (car.Character != null) AttachCharacter(view, car);
                 if (car.Kind == VehicleKind.Police)
                 {
                     view.PatrolLeft = obj.transform.Find("Police left").GetComponent<Renderer>();
@@ -438,6 +445,7 @@ namespace Commute.Gameplay
                 };
             }
             view.Car = car;
+            view.Curb = 0;
             view.IncidentStationaryTicks = 0;
             view.Target = view.PreviousTarget = position;
             view.Rotation = rotation;
@@ -527,6 +535,7 @@ namespace Commute.Gameplay
         private void EnterPhysics(View view)
         {
             var body = view.Body;
+            view.Curb = 0;
             body.isKinematic = false;
             body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
             body.linearVelocity = Vector3.ClampMagnitude(view.Motion, view.Velocity.magnitude + 1);

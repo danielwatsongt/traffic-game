@@ -56,6 +56,9 @@ namespace Commute.Simulation
         internal float SplitEnd;
         internal Driver SplitLead;
         public NamedDriver Character;
+        public bool Revving, Encountered;
+        public int Indicator, Relocations;
+        internal int ChallengeUntil, ReactionUntil;
         public bool Motorcycle => Kind == VehicleKind.Bike || Kind == VehicleKind.Police;
         public float Length => Motorcycle ? 2.1f : Kind == VehicleKind.Truck ? 5f : Traffic.CarLength;
         public float Width => Motorcycle ? .76f : Kind == VehicleKind.Truck ? 2.08f : 1.85f;
@@ -341,6 +344,7 @@ namespace Commute.Simulation
                 var lane = Network.Lanes[car.Lane];
                 float desired = FreewayApproachSpeed(lane, lane.Length - car.Along) * car.Desired;
                 desired *= car.Pace;
+                if (car.Character != null) desired = Personality(car, lane, desired);
                 if (car.Splitting) desired = Math.Min(desired, RiderSpeed(car));
                 if (car.Id == SlowDriver) desired *= .65f;
                 if (car.Id == FastDriver) desired *= 1.12f;
@@ -411,12 +415,15 @@ namespace Commute.Simulation
                 if (Network.Trips != null && (lane.Class == RoadClass.Arterial || Network.IsRampTurnLane(lane)) && remaining < 260 &&
                     car.RouteIndex < car.Route.Length)
                     exitLane = Network.LaneForPocket(lane, Network.Lanes[car.Route[car.RouteIndex]]).Id;
+                if (car.Character?.Style == DrivingStyle.Indecisive && lane.Freeway && remaining > 95)
+                    exitLane = -1;
                 if (!car.Splitting && float.IsPositiveInfinity(car.FleetLimit) && !car.SurfaceCommitted && !IncidentHold(car) && remaining > 40 && car.Along > 20 && Tick - car.ChangeTick > 42 &&
                     exitLane != lane.Id && (Tick + car.Id) % 11 == 0)
                     TryLaneChange(car, lane, desired, acceleration, exitLane);
                 if (car.PreviousLane >= 0)
                     acceleration = Math.Min(acceleration, Acceleration(car, car.PreviousLane, desired));
 
+                if (car.Character != null && desired <= 0) acceleration = Math.Min(acceleration, Math.Max(-5, -car.Speed / Dt));
                 acceleration = IncidentAcceleration(car, acceleration);
                 if (Rail != null && railApproach[car.Lane] is { } approach && approach.MustStop(car))
                 {
@@ -697,6 +704,8 @@ namespace Commute.Simulation
             float proximity = targetGap / Math.Max(.25f, gap);
             float power = surface ? 2.7f : road == RoadClass.Freeway || road == RoadClass.Ramp ? 2.25f : 2f;
             if (car.Motorcycle) power *= 1.48f;
+            if (car.Character?.Style == DrivingStyle.Aggressive || car.Character?.Style == DrivingStyle.Rider)
+                power *= 1.21f;
             if (car.Kind == VehicleKind.Truck) power *= .64f;
             return Math.Clamp(power * (1 - ratio * ratio * ratio * ratio - proximity * proximity), car.Motorcycle ? -9 : -8, power);
         }
@@ -738,6 +747,7 @@ namespace Commute.Simulation
                 Leader(car, id, out float frontGap, out float frontSpeed, along);
                 if (frontGap < 8 + car.Speed * .35f) continue;
                 float incentive = car.IncentiveLane == id ? car.LaneIncentive : 0;
+                if (car.Character != null) incentive += PersonalIncentive(car, lane, other);
                 if (!mandatory && incentive > 0)
                 {
                     bool nearPlayer = false;
@@ -1429,7 +1439,7 @@ namespace Commute.Simulation
                 Headway = 1.03f + spacing * .75f, FollowingGapVariation = Network.Trips == null ? 0 : 2 * spacing - 1,
                 Courtesy = courtesy, LaneOffset = Network.Trips == null ? 0 : .22f * (2 * courtesy - 1) };
             Drivers.Add(car);
-            if (Fleet.Enabled) AssignVehicle(car);
+            if (Fleet.Enabled && !NaturalDriver(car)) AssignVehicle(car);
             RecordDemandTrip(car, source);
             var cars = occupancy[car.Lane];
             cars.Insert(Ahead(car.Lane, along), car);

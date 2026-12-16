@@ -6,6 +6,7 @@ internal static class InfrastructureReview
     public static int Run(RoadNetwork graph, int seed, int density, int seconds, bool pressure)
     {
         var sim = new Traffic(graph, seed, density);
+        sim.ConfigureFleet(seed);
         var service = sim.Rail;
         var gates = graph.Rail.Crossings;
         var watches = gates.Select(_ => new Watch()).ToArray();
@@ -60,7 +61,7 @@ internal static class InfrastructureReview
                     foreach (var car in sim.OnLane(b.Lane))
                     {
                         if (car.Lane != b.Lane || car.Displaced || car.InJunction) continue;
-                        if (gate.Occupied && car.Along > b.Start - Traffic.CarLength / 2 && car.Along < b.End + Traffic.CarLength / 2)
+                        if (gate.Occupied && car.Along > b.Start - car.Length / 2 && car.Along < b.End + car.Length / 2)
                         {
                             if (violations++ < 3) Console.WriteLine($"CONFLICT tick {tick} {gates[i].Id} {car.Id} lane {b.Lane}");
                         }

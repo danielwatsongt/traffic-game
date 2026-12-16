@@ -28,6 +28,86 @@ namespace Commute.Gameplay
             return paint;
         }
 
+        private AudioClip revClip;
+        private void AttachCharacter(View view, Driver car)
+        {
+            var style = car.Character.Style;
+            if (style == DrivingStyle.Indecisive)
+            {
+                view.SignalLeft = view.Body.transform.Find("Left flasher").GetComponent<Renderer>();
+                view.SignalRight = view.Body.transform.Find("Right flasher").GetComponent<Renderer>();
+            }
+            if (style != DrivingStyle.Aggressive && style != DrivingStyle.Rider) return;
+            if (revClip == null)
+            {
+                const int frequency = 16000;
+                var samples = new float[frequency];
+                float phase = 0;
+                for (int i = 0; i < samples.Length; i++)
+                {
+                    float envelope = Mathf.Sin(i * Mathf.PI / frequency);
+                    phase += (55 + 46 * envelope) * (2 * Mathf.PI / frequency);
+                    samples[i] = envelope * (.51f * Mathf.Sin(phase) + .26f * Mathf.Sin(2 * phase) +
+                        .15f * Mathf.Sin(5 * phase));
+                }
+                revClip = AudioClip.Create("Rev", frequency, 1, frequency, false);
+                revClip.SetData(samples, 0);
+            }
+            view.Engine = view.Body.gameObject.AddComponent<AudioSource>();
+            view.Engine.playOnAwake = false;
+            view.Engine.spatialBlend = 1;
+            view.Engine.volume = .24f;
+            view.Engine.minDistance = 6;
+            view.Engine.maxDistance = 55;
+            view.Engine.pitch = car.Motorcycle ? 2.15f : .86f;
+            view.Engine.clip = revClip;
+        }
+
+        private void UpdatePersonality(View view)
+        {
+            if (view.SignalLeft != null)
+            {
+                view.SignalLeft.enabled = view.Car.Indicator < 0 && traffic.Tick % 14 < 7;
+                view.SignalRight.enabled = view.Car.Indicator > 0 && traffic.Tick % 14 < 7;
+            }
+            if (view.Engine != null && view.Car.Revving && !view.Engine.isPlaying &&
+                (view.Body.position - Center).sqrMagnitude < 55 * 55) view.Engine.Play();
+        }
+
+        // Only the outside wheels mount a low, supported bevel. The simulated
+        // truck keeps its lane and longitudinal gap so it cannot pass through a
+        // queue. Test the physical sidewalk, furniture and occupied parking first.
+        private void TryCurb(View view, ref Vector3 position, Quaternion rotation)
+        {
+            var car = view.Car;
+            var lane = traffic.Network.Lanes[car.Lane];
+            float target = 0;
+            float rise = 0;
+            if (!car.InJunction && car.PreviousLane < 0 && lane.Class is RoadClass.Local or RoadClass.Collector &&
+                lane.ChicaneCenter < 0 && car.Along > 18 && lane.Length - car.Along > 38 &&
+                traffic.Network.OutsideLane[lane.Id] == lane.Id && car.Speed < 8 &&
+                (car.BrakeReason.Length != 0 || car.StoppedTicks > 0 || view.Curb > 0))
+            {
+                var right = rotation * Vector3.right;
+                var forward = rotation * Vector3.forward;
+                float edge = lane.Width * .5f + traffic.Network.Constraints(lane.Id, car.Along).Shoulder;
+                float offset = edge - .53f;
+                var wheel = position + right * (edge + .38f);
+                if (offset < 2.5f && Physics.Raycast(wheel + Vector3.up, Vector3.down, out var hit, 2.1f,
+                    1 << PlayerCar.SidewalkLayer) && Mathf.Abs(hit.point.y - position.y + .54f) < .23f &&
+                    ProxySpaceClear(position + right * offset, rotation, view.Body) &&
+                    ProxySpaceClear(position + right * offset + forward * 4, rotation, view.Body) &&
+                    ProxySpaceClear(position + right * offset + forward * 8, rotation, view.Body))
+                {
+                    target = offset;
+                    rise = Mathf.Max(0, hit.point.y - position.y + .54f);
+                }
+            }
+            view.Curb = Mathf.MoveTowards(view.Curb, target, Traffic.Dt * Mathf.Min(1.2f, car.Speed * .5f));
+            if (view.Curb <= 0) return;
+            position += rotation * Vector3.right * view.Curb + Vector3.up * rise * .5f;
+        }
+
         private void DressVehicle(GameObject vehicle, Driver car)
         {
             if (car.Character == null && car.Kind == VehicleKind.Car)
@@ -88,6 +168,11 @@ namespace Commute.Gameplay
                         cabin.localPosition = new Vector3(0, .76f, .11f);
                         cabin.localScale = new Vector3(.94f, .62f, .37f);
                         Part("Bed", 0, .51f, -.28f, .81f, .04f, .37f, dark);
+                    }
+                    if (style == DrivingStyle.Indecisive)
+                    {
+                        Part("Left flasher", -.38f, .27f, -.505f, .17f, .15f, .016f, Paint(0xff9914));
+                        Part("Right flasher", .38f, .27f, -.505f, .17f, .15f, .016f, Paint(0xff9914));
                     }
                     if (style == DrivingStyle.Distracted || style == DrivingStyle.Indecisive)
                     {

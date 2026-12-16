@@ -12,7 +12,14 @@ internal static class FleetChecks
         {
             c.Ahead = new[] { c.Lane };
             var leg = new PlayerRouteLeg(c.Lane, c.Lane, PlayerRouteLeg.NoChanges);
-            c.Corridor.SetRoute(new PlayerRoute(c.Traffic.Network, new[] { leg }, c.Along, -1));
+            var graph = c.Traffic.Network;
+            var path = new List<PlayerRouteLeg> { leg };
+            if (graph.Lanes[c.Lane].Length > 1400 && graph.LegalMovements[c.Lane].Length > 0)
+            {
+                int exit = graph.LegalMovements[c.Lane][0];
+                path.Add(new PlayerRouteLeg(exit, exit, PlayerRouteLeg.NoChanges));
+            }
+            c.Corridor.SetRoute(new PlayerRoute(graph, path, c.Along, -1));
             c.Corridor.Update(c, c.Traffic.Observe());
             return true;
         }
@@ -31,6 +38,8 @@ internal static class FleetChecks
     public static int Run(RoadNetwork graph)
     {
         Require(graph.Trips != null, "Use --sprint-2");
+        Characters(graph);
+        Personalities();
         Collection(graph);
         foreach (int density in new[] { 1, 5, 10 })
             Require(Patrol(density, false) == Patrol(density, false), "Patrol replay");
@@ -74,6 +83,121 @@ internal static class FleetChecks
     private static void Require(bool value, string failure)
     {
         if (!value) throw new InvalidOperationException(failure);
+    }
+
+    private static void Personalities()
+    {
+        var graph = Straight(false);
+        var profiles = Roster.Ordinary.ToDictionary(driver => driver.Id);
+        Driver Cast(Traffic t, string name, float at, float speed = 0)
+        {
+            var actor = Add(t, 0, at, speed);
+            var p = profiles[name];
+            actor.Character = p;
+            actor.Desired = p.Pace;
+            actor.Headway = p.Headway;
+            actor.Kind = p.Kind;
+            return actor;
+        }
+        var traffic = new Traffic(graph, 197, 0);
+        var kevin = Cast(traffic, "kevin", 110, 6);
+        Add(traffic, 1, 107, 9);
+        var linda = Cast(traffic, "linda", 420);
+        traffic.Step(Empty);
+        Require(kevin.Maneuver == "Contesting overtake" && kevin.TargetSpeed > 16, "Kevin competition");
+        int flash = linda.Indicator;
+        for (int i = 0; i < 75; i++) traffic.Step(Empty);
+        Require(flash != 0 && linda.Indicator == -flash, "Linda indecision");
+
+        foreach (string name in new[] { "gary", "barbara", "chad" })
+        {
+            var t = new Traffic(graph, 197, 0);
+            var lane = graph.Lanes[0];
+            while (t.SignalFor(lane) != SignalAspect.Red) t.Step(Empty);
+            var actor = Cast(t, name, lane.Length - 2.25f);
+            var follower = Add(t, 0, lane.Length - 10);
+            bool revved = false, delayed = false, yellow = false;
+            for (int i = 0; i < 960; i++)
+            {
+                t.Step(Empty);
+                revved |= actor.Revving;
+                delayed |= t.Green(lane) && actor.Speed < .01f;
+                yellow |= t.SignalFor(lane) == SignalAspect.Amber && actor.InJunction && !follower.InJunction;
+            }
+            if (name == "gary") Require(delayed && yellow, "Gary late departure");
+            if (name == "barbara") Require(delayed && actor.Speed < lane.Speed, "Barbara hesitation");
+            if (name == "chad") Require(revved && actor.Headway < 1, "Chad revs");
+        }
+        var queue = new Traffic(graph, 197, 0);
+        queue.ConfigureFleet(197);
+        var derek = Cast(queue, "derek", 170);
+        Add(queue, 0, 185);
+        Add(queue, 0, 197);
+        var block = new[] { new Obstacle(0, 206, 212, 0) };
+        for (int i = 0; i < 260; i++) queue.Step(block);
+        Require(queue.FilterPasses > 0 && derek.Along > 195, $"Derek overtaking {derek.Along} {queue.FilterStarts}");
+        Console.WriteLine("PASS six ordinary driving policies");
+    }
+
+    private static void Characters(RoadNetwork graph)
+    {
+        var city = new Traffic(graph, 197, 3000);
+        city.ConfigureFleet(197);
+        city.Fleet.Police = false;
+        for (int i = 0; i < 600; i++) city.Step(Empty);
+        Require(city.Character("zach") == null, "No natural Zach");
+        foreach (var profile in Roster.Ordinary)
+        {
+            Require(city.Drivers.Count(c => c.Character == profile) == 1, $"Natural {profile.Name}");
+            string first = Deployment(graph, profile);
+            Require(first == Deployment(graph, profile), $"{profile.Name} replay");
+        }
+        var lot = new Traffic(graph, 197, 1000);
+        lot.ConfigureFleet(197);
+        Require(lot.TryParkKevin() && !lot.TryParkKevin(), "Kevin parking reservation");
+        for (int i = 0; i < 150; i++) lot.Step(Empty);
+        Require(lot.Character("kevin") == null, "Parked Kevin duplicated");
+        Console.WriteLine("PASS six natural identities, solo deployment, hidden relocation, budget, parking and replay");
+    }
+
+    private static string Deployment(RoadNetwork graph, NamedDriver profile)
+    {
+        var t = new Traffic(graph, 197, 1) { VisibilityCenter = graph.Nodes[graph.Home] };
+        t.ConfigureFleet(197);
+        t.Fleet.CollectionDay = false;
+        t.Fleet.Characters = false;
+        t.Step(Empty);
+        t.Fleet.Characters = true;
+        t.Target = 2;
+        var d = Trigger(t, profile.Id);
+        Require(!d.Powers.Any(x => x.Id == "zach"), "Campaign driver registered");
+        Require(t.TryDeploy(profile, 0, 25, graph.Work) == null, "Visible spawn");
+        var candidates = graph.Lanes.Where(l => l.Freeway && l.Length > 1500 && !l.Auxiliary &&
+            graph.LegalMovements[l.Id].Length > 0 && graph.Lanes[graph.LegalMovements[l.Id][0]].Length > 95)
+            .OrderByDescending(l => l.Length).ToArray();
+        int lane = candidates[0].Id;
+        t.VisibilityCenter = graph.Lanes[lane].At(0, out _);
+        float before = d.Balance;
+        d.Step(t, lane, 0, 24, 600);
+        Require(d.Starts == 1 && d.Balance < before && d.Reserved == 0, $"Deployment {profile.Name} {d.LastReason}");
+        var actor = t.Character(profile.Id);
+        Require(actor != null && actor.Character == profile && actor.Kind == profile.Kind &&
+            t.TryDeploy(profile, lane, 15, graph.Work) == null, "Duplicate identity");
+        d.Command("Clear");
+        Require(d.Powers.Single(x => x.Id == profile.Id).ReadyAt > 0, "Character cooldown");
+        var second = Trigger(t, profile.Id);
+        int other = candidates.First(l => l.Road != graph.Lanes[lane].Road &&
+            Vector3.Distance(l.Points[0], graph.Lanes[actor.Lane].At(actor.Along, out _)) > 1600).Id;
+        t.VisibilityCenter = graph.Lanes[other].At(0, out _);
+        t.Step(Empty);
+        second.Step(t, other, 0, 24, 600);
+        Require(second.Starts == 1 && actor.Relocations == 1 && t.Character(profile.Id) == actor,
+            $"Hidden relocation {profile.Name} {second.LastReason}");
+        t.VisibilityCenter = graph.Lanes[actor.Lane].At(actor.Along, out _);
+        t.Step(Empty);
+        second.Step(t, other, 0, 24, 600);
+        Require(actor.Encountered && t.CharacterEncounters == 1, $"Physical encounter {profile.Name}");
+        return d.Export() + second.Export();
     }
 
     private static int Patrol(int density, bool natural, bool cancel = false)
