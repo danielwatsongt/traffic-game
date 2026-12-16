@@ -54,6 +54,7 @@ namespace Commute.Simulation
     public sealed partial class Traffic
     {
         public readonly FleetSettings Fleet = new();
+        public string FleetSummary => $"Trucks {TrucksDispatched} | stops {StopsServiced} | routes {RoutesServiced} | missed {MissedCollections}";
         private Random fleetRandom;
         private readonly Dictionary<string, Driver> named = new();
         public Driver Character(string id) => named.TryGetValue(id, out var car) ? car : null;
@@ -162,6 +163,7 @@ namespace Commute.Simulation
     {
         public static void Register(GodDirector director)
         {
+            director.Register(new CollectionPower());
         }
     }
 }
