@@ -54,7 +54,7 @@ namespace Commute.Simulation
     public sealed partial class Traffic
     {
         public readonly FleetSettings Fleet = new();
-        public string FleetSummary => $"Trucks {TrucksDispatched} | stops {StopsServiced} | routes {RoutesServiced} | missed {MissedCollections}";
+        public string FleetSummary => $"Bikes {Bikes} ({Filtering} filtering, {FilterPasses} passes) | trucks {TrucksDispatched} | stops {StopsServiced} | routes {RoutesServiced} | missed {MissedCollections}";
         private Random fleetRandom;
         private readonly Dictionary<string, Driver> named = new();
         public Driver Character(string id) => named.TryGetValue(id, out var car) ? car : null;
@@ -94,7 +94,7 @@ namespace Commute.Simulation
         private bool SpawnClear(Lane lane, float along, bool debugPursuit = false)
         {
             if (along < 7 || along > lane.Length - 40 || lane.Auxiliary || lane.LeftPocket ||
-                RailExclusion(lane.Id, along, 12) || lane.ChicaneCenter >= 0) return false;
+                RailExclusion(lane.Id, along, 12) || SplitReserved(lane.Id, along, 15) || lane.ChicaneCenter >= 0) return false;
             var point = lane.At(along, out _);
             if (!debugPursuit && VisibilityCenter is Vector3 center &&
                 Vector3.DistanceSquared(center, point) <= RetirementRange * RetirementRange ||
@@ -164,6 +164,7 @@ namespace Commute.Simulation
         public static void Register(GodDirector director)
         {
             director.Register(new CollectionPower());
+            director.Register(new FilteringPower());
         }
     }
 }
