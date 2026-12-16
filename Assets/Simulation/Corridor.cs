@@ -85,6 +85,7 @@ namespace Commute.Simulation
         private readonly List<PlayerRouteLeg> legs = new(32);
         public IReadOnlyList<PlayerRouteLeg> Legs => legs;
         public bool Confirmed { get; internal set; }
+        internal bool HasPlan { get; private set; }
         private float along, speed;
         // Site fixtures and authored sensors may publish only a sequence of lane IDs.
         internal void FromLaneSequence(DirectorContext c)
@@ -100,6 +101,7 @@ namespace Commute.Simulation
         }
         internal void SetRoute(PlayerRoute route)
         {
+            HasPlan = route != null;
             legs.Clear();
             if (route == null) return;
             foreach (var leg in route.Legs)

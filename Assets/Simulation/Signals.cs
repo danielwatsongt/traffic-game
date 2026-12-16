@@ -59,7 +59,7 @@ namespace Commute.Simulation
             float seconds = 0, best = float.MaxValue;
             int amount = 20 + (int)(60 * context.Severity);
             var route = context.Corridor;
-            bool planned = route.Confirmed;
+            bool planned = route.Confirmed && route.HasPlan;
             int count = planned ? route.Legs.Count : context.Ahead.Length;
             for (int i = 0; i < count; i++)
             {

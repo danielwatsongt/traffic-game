@@ -354,7 +354,11 @@ namespace Commute.Simulation
             if (!stopped && Enabled && Intensity != 0)
             {
                 foreach (var sensor in sensors) if (sensor.Observe(c)) edges.Add(sensor);
-                if (primary is not CommuteSensor && c.Ahead.Length > 0) c.Corridor.FromLaneSequence(c);
+                if (primary is not CommuteSensor && !c.Corridor.HasPlan)
+                {
+                    if (c.Ahead.Length > 0) c.Corridor.FromLaneSequence(c);
+                    else c.Corridor.Confirmed = false;
+                }
             }
             for (int i = active.Count - 1; i >= 0; i--) Advance(active[i]);
             if (stopped || !Enabled || Intensity == 0) return;
