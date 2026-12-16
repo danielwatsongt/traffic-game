@@ -54,10 +54,9 @@ namespace Commute.Simulation
         internal int ClearTick;
     }
 
-    // The clock is advanced exclusively by Traffic. Dispatch has no player,
-    // camera, visibility, or Director inputs. The only external interlock is
-    // road traffic committed before the warning.
-    public sealed class RailService
+    // Traffic owns the clock. Timetable, F10 and Director requests use the
+    // same service origins and block interlocks.
+    public sealed partial class RailService
     {
         private const int PassingStation = 1, NorthEnd = 3;
         private const float OffMap = 1800, LightLength = 32, FollowingGap = 700;
@@ -129,6 +128,7 @@ namespace Commute.Simulation
         public void Step(int tick, bool[] occupied = null)
         {
             Tick = tick;
+            UpdateOrders();
             if (manualFreight != 0 || tick >= freightDue) TryDispatch();
             for (int i = 0; i < 2; i++) TryDepart(Trains[i]);
             for (int i = 0; i < Gates.Length; i++)
@@ -151,13 +151,21 @@ namespace Commute.Simulation
 
         private void TryDispatch()
         {
-            RailTrain free = null;
             int direction = manualFreight != 0 ? manualFreight : -lastFreightDirection;
             // At short requested headways, route two trains through in the
             // same direction before reversing the line. Leave enough time for
             // queues to discharge between trains even at maximum line speed.
             if (manualFreight == 0 && Settings.FreightHeadway < 300 && consecutiveFreights == 1)
                 direction = lastFreightDirection;
+            var free = FreightSlot(direction);
+            if (free == null) return;
+            Dispatch(free, direction, false);
+            manualFreight = 0;
+        }
+
+        private RailTrain FreightSlot(int direction)
+        {
+            RailTrain free = null;
             for (int i = 2; i < Trains.Length; i++)
             {
                 var t = Trains[i];
@@ -166,22 +174,25 @@ namespace Commute.Simulation
                 {
                     // Opposing authority is not transferable until the tail has
                     // left the far portal. Followers reserve a moving block.
-                    if (t.Direction != direction) return;
+                    if (t.Direction != direction) return null;
                     float travel = direction > 0 ? t.Tail : layout.FreightLength - t.Tail;
-                    if (travel < -OffMap + FollowingGap + 500) return;
+                    if (travel < -OffMap + FollowingGap + 500) return null;
                 }
             }
-            if (free == null) return;
-            Dispatch(free, direction, false);
-            manualFreight = 0;
+            return free;
         }
 
-        private void Dispatch(RailTrain t, int direction, bool initial)
+        private void Dispatch(RailTrain t, int direction, bool initial, float length = 0)
         {
             float min = Math.Clamp(Settings.FreightMinLength, 100, 900);
             float max = Math.Clamp(Settings.FreightMaxLength, min, 900);
             t.Length = min + (float)random.NextDouble() * (max - min);
             t.Cruise = 16 + 5 * (float)random.NextDouble();
+            if (length > 0)
+            {
+                t.Length = length;
+                t.Cruise = DispatchSpeed;
+            }
             t.Speed = initial ? t.Cruise : 30;
             consecutiveFreights = lastFreightDirection == direction ? consecutiveFreights + 1 : 1;
             t.Direction = lastFreightDirection = direction;
@@ -194,13 +205,14 @@ namespace Commute.Simulation
             freightDue = Tick + Ticks(interval * (.9f + .2f * (float)random.NextDouble()));
         }
 
-        private void TryDepart(RailTrain t)
+        private void TryDepart(RailTrain t, bool priority = false)
         {
             if (t.Station < 0 || Tick < t.ReadyTick) return;
+            if (OrderFor(t) is { } order && Tick < order.Resume) return;
             if (t.Station == 0 || t.Station == NorthEnd)
             {
                 bool north = t.Station == 0;
-                if (Tick < (north ? northDue : southDue)) return;
+                if (!priority && Tick < (north ? northDue : southDue)) return;
                 t.Direction = north ? 1 : -1;
                 int next = Tick + Ticks(Math.Clamp(Settings.LightHeadway, 90, 600));
                 if (north) northDue = next;
@@ -244,15 +256,14 @@ namespace Commute.Simulation
 
         private static float Acceleration(RailTrain t) => t.Light ? 1.35f : .65f;
 
-        private static float ArrivalTime(RailTrain t, float distance)
+        private float ArrivalTime(RailTrain t, float distance)
         {
             if (distance <= 0) return 0;
-            float a = Acceleration(t);
-            float ramp = Math.Max(0, (t.Cruise - t.Speed) / a);
-            float run = ramp * (t.Cruise + t.Speed) * .5f;
-            return distance < run
-                ? (MathF.Sqrt(t.Speed * t.Speed + 2 * a * distance) - t.Speed) / a
-                : ramp + (distance - run) / t.Cruise;
+            var order = OrderFor(t);
+            if (order != null && order.Kind == RailAction.Stall)
+                return ViaStop(t, distance, order);
+            if (order == null && t.Speed > t.Cruise) return distance / t.Cruise;
+            return RunningTime(t, distance, t.Speed, order?.Limit ?? t.Cruise);
         }
 
         private void UpdateGate(int index, bool roadOccupied)
@@ -322,6 +333,9 @@ namespace Commute.Simulation
             float station = t.Light ? (layout.Stations[t.Destination] - t.Center) * t.Direction : float.PositiveInfinity;
             float stop = station;
             float limit = t.Cruise;
+            var order = OrderFor(t);
+            if (order != null && order.Kind == RailAction.Stall)
+                stop = Math.Min(stop, order.ToStop);
             for (int i = 0; i < Gates.Length; i++)
             {
                 var x = layout.Crossings[i];
@@ -351,6 +365,9 @@ namespace Commute.Simulation
 
             // Trapezoidal integration. Solve for the largest next speed that
             // still leaves a full service-braking stop after this tick.
+            if (order?.Limit != null) limit = order.Limit.Value;
+            // A slower order or release from express never steps the speed.
+            limit = Math.Max(limit, t.Speed - brake * Dt);
             float half = .5f * brake * Dt;
             float safe = MathF.Sqrt(Math.Max(0, half * half + 2 * brake * (stop - .5f * t.Speed * Dt))) - half;
             float speed = Math.Max(0, Math.Min(safe, Math.Min(limit, t.Speed + Acceleration(t) * Dt)));
