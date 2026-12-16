@@ -169,6 +169,13 @@ namespace Commute.Presentation
             if (validateDrive && Environment.GetCommandLineArgs().Contains("-commute-reverse"))
                 (city.Home, city.Work) = (city.Work, city.Home);
             graph = city.Bake();
+            if (!pathRequested && !args.Contains("-commute-reverse"))
+            {
+                int capacity = int.TryParse(Argument("-commute-bays"), out int bays) ? bays : 10;
+                graph.Workplace = Workplace.Find(city, graph, capacity);
+                if (int.TryParse(Argument("-commute-occupied"), out int occupied)) parkingOccupancy = occupied;
+                doublePark = args.Contains("-commute-double-park");
+            }
             debugWorldSeed = legacy ? "fixed Sprint 0" : worldSeed.ToString();
             debugJunctions = Enumerable.Range(0, graph.Nodes.Length).Where(graph.IsJunction).ToArray();
             int[] movement = pathRequested && graph.Trips != null && movementIndex >= 0 &&
@@ -214,10 +221,14 @@ namespace Commute.Presentation
             destination = CityGeometry.Unity(last == null ? graph.Nodes[graph.Work] :
                 last.At(Mathf.Min(last.Length - 4, 125), out _));
 
-            var marker = world.Box("Work destination", destination + Vector3.up * 4 +
-                new Vector3(9, 0, 10), new Vector3(1.3f, 8, 1.3f), world.Paint);
-            marker.name = "WORK";
-            Destroy(marker.GetComponent<Collider>());
+            if (graph.Workplace != null) destination = CityGeometry.Unity(graph.Workplace.World(0, 8));
+            else
+            {
+                var marker = world.Box("Work destination", destination + Vector3.up * 4 +
+                    new Vector3(9, 0, 10), new Vector3(1.3f, 8, 1.3f), world.Paint);
+                marker.name = "WORK";
+                Destroy(marker.GetComponent<Collider>());
+            }
             var sun = new GameObject("Daylight");
             sun.transform.SetParent(transform, false);
             var light = sun.AddComponent<Light>();
@@ -339,6 +350,7 @@ namespace Commute.Presentation
                 testing ? Quaternion.LookRotation(Vector3.right) : commuteRotation, world.Paint, world.Dark);
             player.transform.SetParent(transform, true);
             bridge = new TrafficBridge(traffic, player, world, auditTicks > 0);
+            ResetLot();
         }
 
         private void FinishCommuteSetup(bool validation = false)
@@ -430,10 +442,11 @@ namespace Commute.Presentation
                 {
                     if (run.Arrival < 0)
                     {
-                        run.Step(Traffic.Dt, (player.Body.position - destination).sqrMagnitude < 21 * 21, player.Speed);
+                        run.Step(Traffic.Dt, StepLot(), player.Speed);
                         if (run.Arrival >= 0)
                         {
                             gps.MarkArrived();
+                            bridge.StopPursuit();
                             routeOffers.ClearInvalidOffer(Time.unscaledTimeAsDouble);
                         }
                     }
@@ -554,6 +567,8 @@ namespace Commute.Presentation
                     Mouse.current.position.ReadValue()));
                 inspectedNpc = picked == inspectedNpc ? -1 : picked;
             }
+            if (debug && !testing && run.Arrival < 0 && key?.pKey.wasPressedThisFrame == true)
+                bridge.StartPursuit(view);
             RailClock(key?.f11Key.isPressed == true);
             if (key?.mKey.wasPressedThisFrame == true) mapLarge = !mapLarge;
             if (key?.digit1Key.wasPressedThisFrame == true) SelectRoute(0);
@@ -730,13 +745,14 @@ namespace Commute.Presentation
                 player.Tuning && !showGod && !showRail, debug || diagnostics || showGod || showRail);
             var matrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(layout.UiScale, layout.UiScale, 1));
-            bool recalculating = Recalculating;
-            if (!testing && !recalculating && routeOffers.Pending is { } offer)
+            string local = LocalGuidance();
+            bool recalculating = local == null && Recalculating;
+            if (!testing && local == null && !recalculating && routeOffers.Pending is { } offer)
             {
                 var response = navigationHud.DrawOffer(layout.Offer, offer);
                 if (response.HasValue) RespondToOffer(offer, response.Value);
             }
-            navigationHud.Draw(layout, gps, testing, RouteLabels, routeChoice, SelectRoute, recalculating);
+            navigationHud.Draw(layout, gps, testing, RouteLabels, routeChoice, SelectRoute, recalculating, local);
             if (navigationMap.Draw(layout.Map, gps, mapLarge, player.Body.position, player.transform.forward,
                 destination, recalculating))
                 mapLarge = !mapLarge;
@@ -765,7 +781,7 @@ namespace Commute.Presentation
             GUILayout.EndHorizontal();
             if (Time.unscaledTime < recoveryNotice) GUILayout.Label(recentRecovery);
             if (!testing && run.Arrival >= 0)
-                GUILayout.Label("Arrived at work   " + Clock(run.Arrival) + "   " +
+                GUILayout.Label((traffic.Lot == null ? "Arrived at work   " : "Parked at work   ") + Clock(run.Arrival) + "   " +
                     (run.Arrival <= deadline ? "On time" : Clock(run.Arrival - deadline) + " late") + "   R restart");
             GUILayout.EndArea();
         }
@@ -852,6 +868,11 @@ namespace Commute.Presentation
             GUILayout.BeginArea(new Rect(bounds.x + 10, bounds.y + 6, bounds.width - 20, bounds.height - 12));
             trafficDebugScroll = GUILayout.BeginScrollView(trafficDebugScroll);
             GUILayout.Label(worldSummary);
+            GUILayout.Label(bridge.PursuitStatus);
+            bridge.PursuitSeconds = Slider("Pursuit seconds", bridge.PursuitSeconds, 1, 120);
+            GUILayout.Label(traffic.FleetSummary);
+            FleetPanel(traffic.Fleet);
+            ParkingPanel();
             GUILayout.Label(connectivitySummary);
             GUILayout.Space(6);
             GUILayout.Label("TRAFFIC DIAGNOSTICS   tick " + traffic.Tick + "   NPCs " + traffic.Active);
@@ -860,6 +881,7 @@ namespace Commute.Presentation
             if (nearby != null)
             {
                 GUILayout.Label($"NPC {nearby.Id} to {nearby.Destination} via lane {nearby.Next}");
+                if (!string.IsNullOrEmpty(nearby.Maneuver)) GUILayout.Label(nearby.Maneuver);
                 GUILayout.Label(nearby.StoppedTicks == 0 ? nearby.Decision :
                     $"{nearby.StopReason} ({nearby.StoppedTicks * Traffic.Dt:F1}s), blocker {nearby.BlockingId}");
             }

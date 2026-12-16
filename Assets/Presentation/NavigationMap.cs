@@ -420,7 +420,26 @@ namespace Commute.Presentation
                     lane = change.ToLane;
                     along = change.TargetAlong;
                 }
-                LanePath(graph.Lanes[lane], along, graph.Lanes[lane].Length);
+                var workplace = graph.Workplace;
+                if (workplace != null && i == route.Legs.Count - 1 && graph.Lanes[lane].To == graph.Work)
+                {
+                    if (graph.Lanes[lane].Road == workplace.Approach.Road)
+                    {
+                        float entry = graph.Lanes[lane].Project(workplace.Origin, out var turn);
+                        if (entry > along)
+                        {
+                            LanePath(graph.Lanes[lane], along, entry);
+                            Segment(turn, workplace.World(0, 9));
+                            continue;
+                        }
+                    }
+                    LanePath(graph.Lanes[lane], along, graph.Lanes[lane].Length);
+                    var link = graph.Movement(lane, workplace.Approach.Id);
+                    LanePath(link, 0, link.Length);
+                    LanePath(workplace.Approach, 0, workplace.Along);
+                    Segment(workplace.Origin, workplace.World(0, 9));
+                }
+                else LanePath(graph.Lanes[lane], along, graph.Lanes[lane].Length);
             }
 
             void Segment(N3 from, N3 to) => Line(from, to, radius, color, pixels);

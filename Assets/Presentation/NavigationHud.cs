@@ -77,11 +77,18 @@ namespace Commute.Presentation
         }
 
         public void Draw(NavigationHudLayout layout, Navigation navigation, bool testing,
-            string[] routeLabels, int choice, Action<int> select, bool recalculating)
+            string[] routeLabels, int choice, Action<int> select, bool recalculating, string local = null)
         {
             EnsureStyles();
             Fill(layout.Panel, Shell, 12);
-            if (recalculating)
+            if (local != null)
+            {
+                Fill(layout.Guidance, Surface, 8);
+                var area = layout.Guidance;
+                GUI.Label(new Rect(area.x + 14, area.y + 12, area.width - 28, 20), "WORK   /   EMPLOYEE PARKING", caption);
+                GUI.Label(new Rect(area.x + 14, area.y + 42, area.width - 28, area.height - 48), local, road);
+            }
+            else if (recalculating)
             {
                 Fill(layout.Guidance, Surface, 8);
                 GUI.Label(layout.Guidance, "RECALCULATING", button);

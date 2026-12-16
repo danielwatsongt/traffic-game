@@ -13,6 +13,8 @@ namespace Commute.Simulation
             IncidentPowers.Register(Director);
             Director.Register(new SignalPower());
             FleetPowers.Register(Director);
+            Director.Register(new ParkingPower());
+            RailPowers.Register(Director);
             Director.Register(new CrossingPower(false));
             Director.Register(new CrossingPower(true));
             Reporting = new DirectorReporting(Director);

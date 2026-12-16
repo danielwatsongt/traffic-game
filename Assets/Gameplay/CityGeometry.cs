@@ -102,6 +102,7 @@ namespace Commute.Gameplay
             }
             foreach (string stage in Ground()) yield return stage;
             CrossingFrontage();
+            BuildWorkplace();
             var stageTimer = System.Diagnostics.Stopwatch.StartNew();
             if (city.IsFreewayRevolution)
             {
@@ -1350,6 +1351,7 @@ namespace Commute.Gameplay
         private readonly Dictionary<(int x, int z), List<(Vector3 center, float radius)>> parcels = new();
         private bool ReserveFrontage(Vector3 center, float radius)
         {
+            if (roads.Workplace?.Reserved(Numeric(center), radius) == true) return false;
             if (city.Rail != null && city.Rail.Intersects(Numeric(center), radius)) return false;
             foreach (var site in city.DevelopmentReserves)
             {
