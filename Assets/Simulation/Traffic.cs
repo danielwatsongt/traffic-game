@@ -280,6 +280,7 @@ namespace Commute.Simulation
             {
                 if (Tick == 1) DispatchService();
                 StepService();
+                StepBreak();
                 StepRiders();
             }
 
@@ -431,7 +432,10 @@ namespace Commute.Simulation
                 float crossingStop = Math.Min(car.FleetLimit, CrossingStop(car, Network.Lanes[car.Lane]));
                 if (crossingStop < float.PositiveInfinity)
                 {
-                    float speed = MathF.Sqrt(7 * Math.Max(0, crossingStop - car.Along) + .175f * .175f) - .175f;
+                    float decel = rollingBreak?.Officer == car && crossingStop == car.FleetLimit ?
+                        rollingBreak.Braking : 3.5f;
+                    float step = decel * Dt;
+                    float speed = MathF.Sqrt(2 * decel * Math.Max(0, crossingStop - car.Along) + step * step) - step;
                     float braking = Math.Max(-8, (speed - car.Speed) / Dt);
                     if (braking < acceleration)
                     {
@@ -1225,6 +1229,7 @@ namespace Commute.Simulation
                 return;
             }
             position = LanePose(lane, car.Along, car.LaneOffset, out forward);
+            if (rollingBreak?.Officer == car) Sweep(rollingBreak, ref position, ref forward);
             if (car.Splitting) SplitPose(car, ref position, ref forward);
             if (car.PreviousLane < 0) return;
             var old = Network.Lanes[car.PreviousLane];
@@ -1254,6 +1259,7 @@ namespace Commute.Simulation
         public void Displace(Driver car)
         {
             if (car.InJunction) crossings[Network.Lanes[car.Lane].To].Remove(car);
+            if (rollingBreak?.Officer == car) FinishBreak();
             if (car.Splitting) EndSplit(car);
             car.Displaced = true;
             car.InJunction = false;

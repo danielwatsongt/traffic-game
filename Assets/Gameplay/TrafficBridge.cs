@@ -25,6 +25,7 @@ namespace Commute.Gameplay
             public Maneuver Maneuver;
             public int IncidentStationaryTicks;
             public bool ImpactOnConnector;
+            public Renderer PatrolLeft, PatrolRight;
             public int FootprintStart, FootprintEnd, LaneAtImpact;
         }
 
@@ -360,6 +361,12 @@ namespace Commute.Gameplay
                 view.TargetTime = time;
                 view.Rotation = rotation;
                 view.Velocity = forward * car.Speed;
+                if (car.Kind == VehicleKind.Police)
+                {
+                    bool flash = car.Maneuver.Length != 0;
+                    view.PatrolLeft.enabled = flash && traffic.Tick % 8 < 4;
+                    view.PatrolRight.enabled = flash && traffic.Tick % 8 >= 4;
+                }
             }
             retired.Clear();
             foreach (var pair in views)
@@ -413,6 +420,11 @@ namespace Commute.Gameplay
                 body.linearDamping = .47f;
                 body.angularDamping = 1.8f;
                 view = new View { Body = body };
+                if (car.Kind == VehicleKind.Police)
+                {
+                    view.PatrolLeft = obj.transform.Find("Police left").GetComponent<Renderer>();
+                    view.PatrolRight = obj.transform.Find("Police right").GetComponent<Renderer>();
+                }
                 var created = view;
                 obj.AddComponent<TrafficCollisionRelay>().OnContact = other =>
                 {

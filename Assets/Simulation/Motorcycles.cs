@@ -22,6 +22,14 @@ namespace Commute.Simulation
 
         private void AssignVehicle(Driver car)
         {
+            var lane = Network.Lanes[car.Lane];
+            if (Fleet.Police && lane.Freeway && !lane.Auxiliary && !lane.Distributor &&
+                (Fleet.PoliceRoad < 0 || Fleet.PoliceRoad == lane.Road) && fleetRandom.NextDouble() < .018)
+            {
+                car.Kind = VehicleKind.Police;
+                car.LaneOffset = 0;
+                return;
+            }
             if (!Fleet.Motorcycles || fleetRandom.NextDouble() >= Fleet.MotorcycleShare) return;
             car.Kind = VehicleKind.Bike;
             car.LaneOffset = 0;
@@ -43,7 +51,7 @@ namespace Commute.Simulation
                 bike.ChangeTick > 0 && Tick - bike.ChangeTick < 100) return -1;
             var lane = Network.Lanes[bike.Lane];
             float end = lane.Length - 24;
-            if (end - bike.Along < 35 || !SplitStreet(lane)) return -1;
+            if (end - bike.Along < 35 || BreakLane(lane.Id) || !SplitStreet(lane)) return -1;
             int index = Ahead(bike.Lane, bike.Along);
             if (index >= occupancy[bike.Lane].Count) return -1;
             var leader = occupancy[bike.Lane][index];
@@ -228,6 +236,7 @@ namespace Commute.Simulation
 
         private bool SplitReserved(int lane, float at, float distance)
         {
+            if (BreakLane(lane)) return true;
             if (!splitLanes.TryGetValue(lane, out var bike)) return false;
             float along = bike.Along * Network.Lanes[lane].Length / Network.Lanes[bike.Lane].Length;
             return at + distance >= along - 14 && at <= along + 100;

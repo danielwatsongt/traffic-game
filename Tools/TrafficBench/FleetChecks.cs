@@ -32,6 +32,11 @@ internal static class FleetChecks
     {
         Require(graph.Trips != null, "Use --sprint-2");
         Collection(graph);
+        foreach (int density in new[] { 1, 5, 10 })
+            Require(Patrol(density, false) == Patrol(density, false), "Patrol replay");
+        Patrol(3, true);
+        Patrol(2, false, true);
+        Console.WriteLine("PASS police sweep, queue, recovery, cancellation, replay");
         foreach (bool freeway in new[] { true, false })
         {
             Require(Bike(freeway, false) == Bike(freeway, false), "Filter replay");
@@ -69,6 +74,44 @@ internal static class FleetChecks
     private static void Require(bool value, string failure)
     {
         if (!value) throw new InvalidOperationException(failure);
+    }
+
+    private static int Patrol(int density, bool natural, bool cancel = false)
+    {
+        var t = new Traffic(Straight(true), 197, 0);
+        t.ConfigureFleet(197);
+        t.Fleet.PoliceChance = 1;
+        t.Fleet.PoliceHoldTicks = 120;
+        if (natural) for (int i = 0; i < 398; i++) t.Step(Empty);
+        var officer = Add(t, 0, 225, 20);
+        officer.Kind = VehicleKind.Police;
+        for (int i = 0; i < density; i++)
+        {
+            Add(t, 0, 188 - i * 17, 15);
+            Add(t, 1, 188 - i * 17, 15);
+        }
+        var d = natural ? null : Trigger(t, "police");
+        float lateral = 0, speed = officer.Speed, releaseSpeed = 0;
+        int hash = 0;
+        for (int i = 0; i < 550; i++)
+        {
+            t.Step(Empty);
+            if (i == 55 && cancel) d.Command("Enable", "", 0);
+            d?.Step(t, 0, 100, 20, 600);
+            t.Pose(officer, out var position, out _);
+            lateral = Math.Max(lateral, position.Z);
+            hash = unchecked(31 * hash + position.GetHashCode());
+            if (officer.Maneuver.Length > 0) Require((speed - officer.Speed) / Traffic.Dt < 3.2f, $"Instant patrol brake {i} {speed} -> {officer.Speed} {officer.Maneuver} {officer.BrakeReason}");
+            speed = officer.Speed;
+            if (t.Breaks > 0 && officer.Maneuver == "") releaseSpeed = Math.Max(releaseSpeed, speed);
+            if (officer.Maneuver == "Patrol hold")
+                Require(t.Drivers.All(x => x.Along <= officer.Along), "Bypass");
+        }
+        Require(t.Breaks == 1 && (d == null || d.Starts == 1 && d.Active.Count == 0 && d.Reserved == 0),
+            "Patrol activation and drain " + d?.LastReason);
+        Require(lateral > (cancel ? 1 : 3) && officer.Maneuver == "" && releaseSpeed > 4, "Patrol sweep/release");
+        Require(cancel || t.PeakBreakQueue >= 2, "Queue on both lanes");
+        return hash;
     }
 
     private static void Collection(RoadNetwork g)
