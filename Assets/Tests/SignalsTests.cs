@@ -66,8 +66,13 @@ namespace Commute.Tests
             int boundary = 460 + (cancelBefore ? 0 : approach == 0 ? -56 : 56);
             for (int phase = 0; phase < 960; phase++)
             {
-                Assert.That(traffic.Green(lanes[0]), Is.EqualTo(phase < boundary));
-                Assert.That(traffic.Green(lanes[1]), Is.EqualTo(phase >= boundary + 31 && phase < 920));
+                int amber = (int)Math.Round(traffic.AmberSeconds(lanes[0]) / Traffic.Dt);
+                Assert.That(traffic.Green(lanes[0]), Is.EqualTo(phase < boundary - amber));
+                Assert.That(traffic.SignalFor(lanes[0]) == SignalAspect.Amber,
+                    Is.EqualTo(phase >= boundary - amber && phase < boundary));
+                Assert.That(traffic.Green(lanes[1]), Is.EqualTo(phase >= boundary + 31 && phase < 920 - amber));
+                Assert.That(traffic.SignalFor(lanes[1]) == SignalAspect.Amber,
+                    Is.EqualTo(phase >= 920 - amber && phase < 920));
                 Advance(traffic, d, approach);
             }
             Assert.That(d.Active.Count, Is.Zero);

@@ -47,6 +47,8 @@ namespace Commute.Simulation
         public bool InJunction, Displaced;
         public float TargetSpeed;
         public VehicleKind Kind;
+        public string Maneuver = "";
+        internal float FleetLimit = float.PositiveInfinity;
         public NamedDriver Character;
         public bool Motorcycle => Kind == VehicleKind.Bike || Kind == VehicleKind.Police;
         public float Length => Motorcycle ? 2.1f : Kind == VehicleKind.Truck ? 5f : Traffic.CarLength;
@@ -268,6 +270,11 @@ namespace Commute.Simulation
             if (Tick % 200 == 0) routes.Clear();
             if (Rail != null) StepRail();
             StepCrossings();
+            if (Fleet.Enabled)
+            {
+                if (Tick == 1) DispatchService();
+                StepService();
+            }
 
             foreach (var claims in surfaceClaims) claims.Clear();
             surfaceCandidates.Clear();
@@ -395,7 +402,7 @@ namespace Commute.Simulation
                 if (Network.Trips != null && (lane.Class == RoadClass.Arterial || Network.IsRampTurnLane(lane)) && remaining < 260 &&
                     car.RouteIndex < car.Route.Length)
                     exitLane = Network.LaneForPocket(lane, Network.Lanes[car.Route[car.RouteIndex]]).Id;
-                if (!car.SurfaceCommitted && !IncidentHold(car) && remaining > 40 && car.Along > 20 && Tick - car.ChangeTick > 42 &&
+                if (float.IsPositiveInfinity(car.FleetLimit) && !car.SurfaceCommitted && !IncidentHold(car) && remaining > 40 && car.Along > 20 && Tick - car.ChangeTick > 42 &&
                     exitLane != lane.Id && (Tick + car.Id) % 11 == 0)
                     TryLaneChange(car, lane, desired, acceleration, exitLane);
                 if (car.PreviousLane >= 0)
@@ -413,15 +420,15 @@ namespace Commute.Simulation
                         car.BrakeReason = approach.Reason;
                     }
                 }
-                float crossingStop = CrossingStop(car, Network.Lanes[car.Lane]);
+                float crossingStop = Math.Min(car.FleetLimit, CrossingStop(car, Network.Lanes[car.Lane]));
                 if (crossingStop < float.PositiveInfinity)
                 {
-                    float speed = MathF.Sqrt(7 * Math.Max(0, crossingStop - car.Along));
+                    float speed = MathF.Sqrt(7 * Math.Max(0, crossingStop - car.Along) + .175f * .175f) - .175f;
                     float braking = Math.Max(-8, (speed - car.Speed) / Dt);
                     if (braking < acceleration)
                     {
                         acceleration = braking;
-                        car.BrakeReason = "Occupied crossing";
+                        car.BrakeReason = crossingStop == car.FleetLimit ? car.Maneuver : "Occupied crossing";
                     }
                 }
                 car.TargetSpeed = desired;
@@ -466,7 +473,7 @@ namespace Commute.Simulation
                 var rail = Rail == null ? null : railApproach[car.Lane];
                 bool yieldingRail = rail != null && rail.MustStop(car);
                 if (yieldingRail) limit = Math.Min(limit, rail.Binding.Stop);
-                float crossingStop = CrossingStop(car, lane);
+                float crossingStop = Math.Min(car.FleetLimit, CrossingStop(car, lane));
                 limit = Math.Min(limit, crossingStop);
                 float next = Math.Min(limit, car.Along + car.Speed * Dt);
                 bool yieldingChicane = false;
@@ -502,7 +509,7 @@ namespace Commute.Simulation
                 car.StopReason = car.StoppedTicks == 0 ? "" : gap < 4 ?
                     (blocker < 0 ? "Physical obstacle" : "Following gap") :
                     yieldingRail && rail.Binding.Stop - next <= .1f ? rail.Reason :
-                    crossingStop - next <= .1f ? "Occupied crossing" :
+                    crossingStop - next <= .1f ? (crossingStop == car.FleetLimit ? car.Maneuver : "Occupied crossing") :
                     yieldingChicane ? "Yielding at shared pavement" :
                     freewayPort && car.Next >= 0 ? FreewayStopReason(car, lane) :
                     !cleared ? car.Next < 0 ? "Waiting for route" : AdmissionBlock(car, lane) : "Starting";
