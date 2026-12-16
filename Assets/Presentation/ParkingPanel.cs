@@ -58,6 +58,34 @@ namespace Commute.Presentation
             return $"Employee parking   {Math.Abs(p.X):F0} m\nEnter on the {side} when clear.";
         }
 
+        private bool showWalkers;
+        private void CrossingPanel()
+        {
+            if (traffic.Walkers.Count == 0) return;
+            if (GUILayout.Button(showWalkers ? "Hide crossings" : "Crossings and farm gates")) showWalkers = !showWalkers;
+            if (!showWalkers) return;
+            GUILayout.Label($"Crossings {traffic.Walkers.Count}   {traffic.CrossingReport}");
+            traffic.FarmRadius = Slider("Cattle radius (m)", traffic.FarmRadius, 25, 800);
+            traffic.NaturalWalkers = GUILayout.Toggle(traffic.NaturalWalkers, "Natural crossings");
+            int selected = traffic.Walkers.FindIndex(w => w.Site.Road == traffic.FocusRoad);
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Previous")) selected = selected <= 0 ? traffic.Walkers.Count - 1 : selected - 1;
+            if (GUILayout.Button("Next")) selected = (selected + 1) % traffic.Walkers.Count;
+            if (GUILayout.Button("All sites")) selected = -1;
+            GUILayout.EndHorizontal();
+            traffic.FocusRoad = selected < 0 ? -1 : traffic.Walkers[selected].Site.Road;
+            if (selected < 0)
+                GUILayout.Label("Director can select any eligible site ahead.");
+            else
+            {
+                var w = traffic.Walkers[selected];
+                var site = w.Site;
+                string context = w.People ? $"Signal {site.Node}" : $"Gate {site.FarmDistance:F0} m";
+                GUILayout.Label($"{site.Kind} x{w.Count}  Road {site.Road}  {context}  {traffic.CrossingStatus(w)}");
+                if (GUILayout.Button("Request when on route")) director.Command("Trigger", w.People ? "pedestrians" : "animals");
+            }
+        }
+
         private void ParkingPanel()
         {
             var lot = traffic.Lot;

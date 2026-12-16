@@ -47,6 +47,7 @@ internal static class WorldChecks
         foreach (var kind in Enum.GetValues<CrossingKind>())
             Require(Crossing(graph, kind) == Crossing(graph, kind), "crossing replay");
         Queue(graph);
+        UnsafeCrossing(graph);
         Turning(graph);
         RivalQueue(graph.Workplace);
         Console.WriteLine("PASS workplace clearance, parking physics model, Solo exposure, geography, queues and reset");
@@ -162,6 +163,40 @@ internal static class WorldChecks
             Require(competing && lot.Waiting == null && lot.Arrivals >= 2 && lot.Departures > 0,
                 "second arrival must queue then compete");
         }
+    }
+
+    private static void UnsafeCrossing(RoadNetwork graph)
+    {
+        var t = new Traffic(graph, 197, 0);
+        var deer = t.Walkers.First(x => x.Site.Kind == CrossingKind.Deer);
+        t.FocusRoad = deer.Site.Road;
+        t.FarmRadius = deer.Site.FarmDistance + 1;
+        deer.Next = 1;
+        int lane = deer.Site.Lanes[0];
+        float along = Math.Max(0, deer.Site.Stations[0] - 100);
+        var director = new GodDirector(197, new Approach());
+        director.Register(new CrossingPower(false));
+        director.Begin(0);
+        director.Command("ClearSolo", "animals");
+        director.Command("Trigger", "animals");
+        for (int tick = 0; tick < 50; tick++)
+        {
+            t.Step(Empty);
+            director.Step(t, lane, along, 10, 900);
+        }
+        Require(deer.Serial == 0 && !deer.Reserved && director.Starts == 0 && director.Reserved == 0,
+            "debug cannot override rural radius");
+        director.Command("Enable", value: 0);
+        t.FarmRadius = 0;
+        t.PhysicalFootprints.Add(new PhysicalFootprint(deer.Site.Point(3), Vector3.UnitZ, true));
+        deer.Next = t.Tick + 1;
+        t.Step(Empty);
+        Require(!deer.Walking, "off-road corner cutting ignored");
+        t.PhysicalFootprints.Clear();
+        t.Step(new[] { new Obstacle(lane, deer.Site.Stations[0] - 32, deer.Site.Stations[0] - 28, 24, null, true) });
+        Require(!deer.Walking, "late braking hazard");
+        t.Step(Empty);
+        Require(deer.Walking && !deer.Directed, "natural deer crossing did not recover");
     }
 
     private static void Turning(RoadNetwork graph)

@@ -68,6 +68,7 @@ namespace Commute.Presentation
         private CommuteDriveValidation driveValidation;
         private bool manualDrive;
         private int auditTicks, auditNode, nextAuditReport, auditFrames;
+        private int lastAuditEvent;
         private Vector3 auditCameraPosition, auditCameraTarget;
         private string auditCaptures;
         private double auditStart;
@@ -362,6 +363,7 @@ namespace Commute.Presentation
         {
             if (!testing) bridge.WarmUp(600, finishWhenFilled: graph.Trips != null && !validation);
             simulationStartTick = traffic.Tick;
+            lastAuditEvent = 0;
             world.ResetWalkers(traffic);
             railway?.PhysicsStep(traffic, player, 0, auditTicks > 0 || testing);
             director.Begin(simulationStartTick);
@@ -455,9 +457,16 @@ namespace Commute.Presentation
                             routeOffers.ClearInvalidOffer(Time.unscaledTimeAsDouble);
                         }
                     }
-                    int lane = gps.DirectorLane;
+                    int lane = traffic.Lot?.Exposed == true ? -1 : gps.DirectorLane;
                     float along = lane < 0 ? 0 : graph.Lanes[lane].Length - gps.Remaining;
                     director.Step(traffic, lane, along, observedSpeed, deadline - run.Elapsed, gps, routeOffers, run.Arrival >= 0);
+                    if (driveValidation != null && lastAuditEvent < director.Sequence)
+                    {
+                        foreach (var e in director.Events)
+                            if (e.Sequence > lastAuditEvent && e.Kind != "Opportunity")
+                                Debug.Log("DRIVE director " + e);
+                        lastAuditEvent = director.Sequence;
+                    }
                     if ((driveValidation != null || probe) && director.Enabled)
                         routeOffers.Update((traffic.Tick - simulationStartTick) * (double)Traffic.Dt, observedSpeed);
                 }
@@ -583,7 +592,7 @@ namespace Commute.Presentation
             if (key?.rKey.wasPressedThisFrame == true && !debug && !player.Tuning) Restart(testing, demand);
             if (!testing)
             {
-                if (!Recalculating && routeOffers.Pending is { } offer)
+                if (!Recalculating && LocalGuidance() == null && routeOffers.Pending is { } offer)
                 {
                     if (key?.f8Key.wasPressedThisFrame == true) RespondToOffer(offer, false);
                     else if (key?.f7Key.wasPressedThisFrame == true) RespondToOffer(offer, true);
@@ -890,11 +899,7 @@ namespace Commute.Presentation
                 GUILayout.Label(nearby.StoppedTicks == 0 ? nearby.Decision :
                     $"{nearby.StopReason} ({nearby.StoppedTicks * Traffic.Dt:F1}s), blocker {nearby.BlockingId}");
             }
-            if (graph.Crosswalks != null)
-            {
-                GUILayout.Label($"Crossings {traffic.Walkers.Count}   {traffic.CrossingReport}");
-                traffic.FarmRadius = Slider("Cattle radius (m)", traffic.FarmRadius, 25, 800);
-            }
+            CrossingPanel();
             paused = GUILayout.Toggle(paused, "Pause traffic");
             if (GUILayout.Button("Step traffic tick")) { paused = true; step = true; }
             timeScale = Slider("Tick speed", timeScale, .25f, 3);

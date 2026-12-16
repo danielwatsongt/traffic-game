@@ -58,6 +58,21 @@ namespace Commute.Simulation
         public readonly List<FootTraffic> Walkers = new();
         public float FarmRadius = CrossingLayout.DefaultRadius;
         public string CrossingReport = "Waiting for a safe crossing";
+        public int FocusRoad = -1;
+        public bool NaturalWalkers = true;
+
+        public string CrossingStatus(FootTraffic w)
+        {
+            if (!w.Site.Eligible(FarmRadius))
+                return w.People ? "No signal" : w.Site.Kind == CrossingKind.Herd ?
+                    "Outside cattle radius" : "Inside cattle radius";
+            if (w.Walking) return w.People ? (w.WalkSignal ? "Walk" : "Clearing") :
+                w.Occupied(Tick) ? "On road" : "Approach or clearing";
+            if (w.Reserved) return $"Reserved in {Math.Max(0, w.Scheduled - Tick) * Dt:F1}s";
+            if (!NaturalWalkers) return "Natural events paused";
+            if (Tick < w.Next) return $"Next in {(w.Next - Tick) * Dt:F1}s";
+            return w.People ? "Wait for compatible signal and clear path" : "Wait for safe approach";
+        }
         private Random walkerRandom;
         private FootTraffic[] walkerLanes;
         private float[] walkerStop;
@@ -102,6 +117,14 @@ namespace Commute.Simulation
 
         private bool ClearToStart(FootTraffic walk)
         {
+            // Include riders on the verge, an off-road player and displaced
+            // bodies. Lane projections alone miss a car cutting the corner.
+            foreach (var body in PhysicalFootprints)
+            {
+                var delta = body.Position - walk.Site.Center;
+                float across = Math.Clamp(Vector3.Dot(delta, walk.Site.Across), -walk.Start, walk.Start);
+                if (Vector3.DistanceSquared(walk.Site.Point(across), body.Position) < 3.5f * 3.5f) return false;
+            }
             foreach (int id in walk.Site.Lanes)
             {
                 float stop = walkerStop[id];
@@ -157,7 +180,7 @@ namespace Commute.Simulation
                     w.Window = Tick;
                     w.Delay = w.Reserved || w.Regular ? 0 : walkerRandom.Next(0, 33);
                 }
-                if (Tick < (w.Reserved ? w.Scheduled : w.Next)) continue;
+                if (!w.Reserved && !NaturalWalkers || Tick < (w.Reserved ? w.Scheduled : w.Next)) continue;
                 if (!w.Site.Eligible(FarmRadius))
                 {
                     CrossingReport = $"Road {w.Site.Road} rejected at cattle radius {FarmRadius:F0} m";
@@ -208,7 +231,8 @@ namespace Commute.Simulation
                 float speed = id == c.Lane ? Math.Max(lane.Speed, c.Speed) : lane.Speed;
                 float arrival = seconds + (lane.Length - along) / speed;
                 var w = walkerLanes?[id];
-                if (w != null && w.People == people && !w.Reserved && !w.Walking && w.Site.Eligible(FarmRadius) &&
+                if (w != null && (FocusRoad < 0 || FocusRoad == w.Site.Road) &&
+                    w.People == people && !w.Reserved && !w.Walking && w.Site.Eligible(FarmRadius) &&
                     (w.Serial == 0 || Tick - w.Started > w.Duration + 400))
                 {
                     float eta = seconds + (walkerStop[id] + 5.5f - along) / speed;

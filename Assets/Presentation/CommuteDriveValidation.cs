@@ -14,6 +14,7 @@ namespace Commute.Presentation
     {
         private readonly RoadNetwork graph;
         private readonly Traffic traffic;
+        private readonly bool ignoreLights = Environment.GetCommandLineArgs().Contains("-commute-ignore-lights");
         private readonly PlayerCar car;
         private readonly CommuteRun run;
         private readonly int choice;
@@ -389,7 +390,7 @@ namespace Commute.Presentation
             {
                 var lane = current.Lane;
                 float left = lane.Length - lane.Project(CityGeometry.Numeric(position), out _);
-                if (left > 3.8f && left < 90 && graph.Controls[lane.To] == Control.Signal)
+                if (!ignoreLights && left > 3.8f && left < 90 && graph.Controls[lane.To] == Control.Signal)
                 {
                     int next = at + 1;
                     while (next < path.Count && path[next].Lane == lane) next++;
