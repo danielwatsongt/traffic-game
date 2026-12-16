@@ -236,7 +236,7 @@ namespace Commute.Gameplay
             var playerPosition = player.Body.position + Vector3.up * .45f;
             var rotation = Quaternion.LookRotation(direction);
             return Aligned(body.position, body.rotation, ideal, direction) &&
-                !PlayerOccupiesRecoverySpace(playerPosition - body.position, body.rotation) &&
+                !PlayerOccupiesRecoverySpace(playerPosition - body.position, body.rotation, view.Car) &&
                 !PlayerOccupiesRecoverySpace(playerPosition - ideal, rotation, view.Car) &&
                 RecoveryPathClear(body, ideal, rotation);
         }

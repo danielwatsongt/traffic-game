@@ -69,11 +69,37 @@ internal static class SignalChecks
         Dilemma(23, false, false);
         Dilemma(23, true, true);
         Dilemma(36, true, false);
+        FreewayTransition();
         Check(RunReservation(graph, "") == RunReservation(graph, ""), "replay");
         foreach (var reason in new[] { "departed", "blocked", "competing", "lost road" })
             RunReservation(graph, reason);
         Console.WriteLine("PASS signal amber, GPS warning, dilemma zone, Gary, parallel approach, cancellation, delayed latch, exposure, replay");
         return 0;
+    }
+
+    // The owner trace stored opportunities, not a full physical replay.
+    // Reuse the observed road transition and clock with zero ambient traffic.
+    private static void FreewayTransition()
+    {
+        var graph = City.FreewayRevolution(197).Bake();
+        var traffic = new Traffic(graph, 197, 0);
+        var gps = new Navigation(graph);
+        var director = new GodDirector(197, new CommuteSensor());
+        director.Register(new SignalPower());
+        while (traffic.Tick < 279 + 5346) traffic.Step(Empty);
+        director.Begin(279);
+        director.Command("Intensity", "", 100);
+        director.Command("Solo", "signal");
+        for (int tick = 5347; tick <= 5410; tick++)
+        {
+            traffic.Step(Empty);
+            int lane = tick < 5401 ? 507 : 511;
+            float along = tick < 5401 ? 103 : (tick - 5400) * 1.4f;
+            gps.Update(traffic, lane, graph.Lanes[lane].Length - along, 1);
+            director.Step(traffic, gps.DirectorLane, along, 29, 630, gps);
+            if (tick >= 5350) Check(director.Reserved > 0, $"Freeway reservation lost at {tick}");
+        }
+        Check(director.Events.Count(e => e.Kind == "Reserved") == 1, "unexpected rebooking");
     }
 
     private sealed class Sensor : IDirectorSensor
