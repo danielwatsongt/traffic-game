@@ -16,7 +16,9 @@ namespace Commute.Simulation
             private readonly bool rolling;
             public RoadEvent(bool rolling) : base(rolling ? "restriction" : "stall",
                 rolling ? "Rolling lane restriction" : "Stalled vehicle", "vehicle",
-                rolling ? 12 : 16, rolling ? 600 : 800, rolling ? .33f : .24f) => this.rolling = rolling;
+                rolling ? 12 : 16, rolling ? 600 : 800, rolling ? .55f : .42f) => this.rolling = rolling;
+
+            public override float Fit(DirectorContext c) => 1.65f;
 
             public override Intervention Propose(DirectorContext c, out string blocker) =>
                 c.Traffic.ProposeIncident(c, rolling, out blocker);
@@ -78,6 +80,8 @@ namespace Commute.Simulation
             float sight = 25 + 1.5f * c.Speed + c.Speed * c.Speed / 8;
             float distance = -c.Along;
             int lastRoad = -1;
+            RoadHold best = null;
+            float bestScore = float.NegativeInfinity;
             foreach (int id in c.Ahead)
             {
                 var lane = Network.Lanes[id];
@@ -95,10 +99,11 @@ namespace Commute.Simulation
 
                 foreach (var car in occupancy[id])
                 {
-                    if (car.Lane != id || car.Speed < 4 || car.Along < 60 ||
+                    if (car.Lane != id || car.Speed < 4 || car.Along < 60 || car.Kind != VehicleKind.Car ||
+                        car.Character != null ||
                         approach + car.Along < sight || car.Along + approach > 1050) continue;
                     float braking = car.Speed * car.Speed / (2 * IncidentBraking);
-                    if (RailExclusion(id, car.Along, braking)) continue;
+                    if (RailExclusion(id, car.Along, braking + (rolling ? 65 : 0))) continue;
                     if (lane.Length - car.Along < braking + 45 + (rolling ? 25 : 0)) continue;
                     float at = car.Along - 30;
                     var location = lane.At(at, out var heading);
@@ -110,11 +115,21 @@ namespace Commute.Simulation
                     var hold = new RoadHold { Car = car, Lane = id, Generation = car.TripGeneration,
                         Bypass = bypass, Limit = rolling ? 3 - c.Severity : 0 };
                     if (!hold.Valid || Spillback(hold)) continue;
-                    blocker = null;
-                    return ScheduleHold(hold, c.Severity);
+                    // Price arrival at the stopped position, including the traffic already
+                    // ahead. A nearer slow player may be a worse target than a fast approach.
+                    if (!c.Corridor.TryArrival(id, car.Along + braking, out var eta)) continue;
+                    float lead = eta.Likely - (car.Speed - hold.Limit) / IncidentBraking;
+                    if (lead < -2 || lead > 9 + 10 * c.Severity) continue;
+                    float constraint = Network.Constraints(id, car.Along + braking).Constraint;
+                    float score = 6 * constraint - Math.Abs(lead - 5) - .2f * Math.Max(0, eta.Late - eta.Likely);
+                    if (score <= bestScore) continue;
+                    bestScore = score;
+                    best = hold;
                 }
             }
-            return null;
+            if (best == null) return null;
+            blocker = null;
+            return ScheduleHold(best, c.Severity);
         }
 
         private bool Spillback(RoadHold hold)
@@ -133,27 +148,42 @@ namespace Commute.Simulation
         {
             var lane = Network.Lanes[hold.Lane];
             var car = hold.Car;
-            int ticks = (int)Math.Ceiling(((car.Speed - hold.Limit) / IncidentBraking + 4 + 4 * severity) / Dt);
+            int holdTicks = (int)((9 + 12 * severity) / Dt);
+            int ticks = (int)Math.Ceiling((car.Speed - hold.Limit) / IncidentBraking / Dt) + holdTicks + 20;
+            int settledAt = -1, lost = 0;
             string detail = $"road {lane.Road}, lane {hold.Lane}, bypass {hold.Bypass}";
             Intervention effect = null;
             EffectState Advance(DirectorContext context)
             {
                 if (!hold.Valid || !BypassOpen(hold.Bypass) || Spillback(hold) ||
-                    lane.Length - car.Along < 40)
+                    lane.Length - car.Along < 40 || RailExclusion(hold.Lane, car.Along, 12))
                 {
                     effect.Detail = detail + ", releasing for clearance";
                     return EffectState.Finished;
                 }
+                bool relevant = context.Corridor.Confirmed && context.Corridor.Contains(hold.Lane);
+                lost = relevant ? 0 : lost + 1;
+                if (lost > (context.Corridor.Confirmed ? 20 : 60))
+                {
+                    effect.Detail = detail + ", left predicted corridor";
+                    return EffectState.Finished;
+                }
+                if (hold.Settled && Tick - settledAt >= holdTicks) return EffectState.Finished;
                 roadHold = hold;
+                effect.TargetAlong = car.Along;
                 if (!hold.Settled && car.Speed <= hold.Limit + .05f)
                 {
                     hold.Settled = true;
+                    settledAt = Tick;
                     effect.Detail = detail + (hold.Limit > 0 ? ", rolling restriction" : ", stalled");
                 }
                 return EffectState.Active;
             }
             effect = new Intervention($"NPC #{car.Id}", detail + ", slowing", ticks, Advance,
-                () => { if (roadHold == hold) roadHold = null; });
+                () => { if (roadHold == hold) roadHold = null; })
+            {
+                TargetLane = hold.Lane, TargetAlong = car.Along, Effective = () => hold.Settled
+            };
             return effect;
         }
     }
