@@ -1,0 +1,158 @@
+using Commute.Simulation;
+using System.Numerics;
+
+internal static class WorldChecks
+{
+    private static readonly Obstacle[] Empty = Array.Empty<Obstacle>();
+    private static void Require(bool value, string message)
+    {
+        if (!value) throw new InvalidOperationException("World fixture: " + message);
+    }
+
+    public static int Run(City city, RoadNetwork graph)
+    {
+        Require(graph.Crosswalks != null, "use --sprint-2");
+        foreach (int seed in new[] { 0, 197, 311 })
+        {
+            var world = City.FreewayRevolution(seed);
+            var network = world.Bake();
+            var sites = network.Crosswalks;
+            Require(sites.CattleGates.Length == 1, "arable site is not cattle");
+            foreach (var kind in Enum.GetValues<CrossingKind>())
+                Require(sites.Sites.Any(s => s.Kind == kind), $"missing {kind}");
+            foreach (var s in sites.Sites.Where(s => s.Kind != CrossingKind.Pedestrian))
+            {
+                var road = world.Streets[s.Road];
+                Require(CrossingLayout.Rural(world, road, s.Center), "illegal crossing");
+                Require(s.Eligible(s.FarmDistance) == (s.Kind == CrossingKind.Herd), "boundary");
+                Require(!s.Eligible(s.FarmDistance + (s.Kind == CrossingKind.Herd ? -1 : 1)), "radius exclusion");
+                Require(!CrossingLayout.Rural(world, road, network.Nodes[network.Work]), "urban substitution");
+                foreach (var excluded in world.Streets.Where(r => r.Freeway || r.Class == RoadClass.Ramp))
+                    Require(!CrossingLayout.Rural(world, excluded, s.Center), "ramp/freeway");
+            }
+            Require(CrossingLayout.Nearest(Vector3.Zero, new[] { Vector3.UnitX * 4, Vector3.UnitZ * 2 }) == 2,
+                "nearest farm wins overlap");
+            var site = network.Workplace = Workplace.Find(world, network);
+            Require(site != null && site.Approach.From == network.Work && !network.Rail.Intersects(site.World(20, 20), 65),
+                "legal workplace");
+            var routing = new PlayerRouting(network);
+            foreach (var pref in Enum.GetValues<RoutePreference>())
+            {
+                var route = routing.Search(null, network.Outgoing[network.Home][0], 0, -1, -1, pref, null);
+                Require(network.AllowsMovement(route.Legs[^1].DepartureLane, site.Approach.Id), "illegal driveway approach");
+            }
+        }
+        graph.Workplace = Workplace.Find(city, graph);
+        Parking(graph);
+        foreach (var kind in Enum.GetValues<CrossingKind>())
+            Require(Crossing(graph, kind) == Crossing(graph, kind), "crossing replay");
+        Queue(graph);
+        Console.WriteLine("PASS workplace clearance, parking physics model, Solo exposure, geography, queues and reset");
+        return 0;
+    }
+
+    private static void Parking(RoadNetwork graph)
+    {
+        var site = graph.Workplace;
+        var lot = new ParkingLot(site, 10, 0);
+        for (int i = 0; i < 40; i++) lot.Step(new Vector2(0, 6), Vector2.UnitY, 0);
+        Require(!lot.Parked && lot.Available == site.Capacity, "driveway is not a bay");
+        foreach (int direction in new[] { 1, -1 })
+        {
+            var p = site.Bay(0);
+            for (int i = 0; i < 30; i++) lot.Step(p, Vector2.UnitX, 0);
+            Require(!lot.Parked, "angle");
+            for (int i = 0; i < 30; i++) lot.Step(p, Vector2.UnitY, 3);
+            Require(!lot.Parked, "speed");
+            for (int i = 0; i < 15; i++) lot.Step(p, Vector2.UnitY * direction, 0);
+            Require(!lot.Parked, "dwell");
+            for (int i = 0; i < 15; i++) lot.Step(p, Vector2.UnitY * direction, 0);
+            Require(lot.Parked, "valid parking");
+        }
+        lot = new ParkingLot(site, 10, site.Capacity, true);
+        Require(lot.Cars.Count == site.Capacity - 1 && lot.Available == 0, "straddling");
+        for (int tick = 0; tick < 560 && lot.Available == 0; tick++) lot.Step(new Vector2(1, 7), Vector2.UnitY, 0);
+        Require(lot.Available > 0, "full lot release");
+        lot = new ParkingLot(site, 10, 1);
+        var displaced = lot.Cars[0];
+        displaced.Displaced = true;
+        displaced.Position = (site.Bay(1) + site.Bay(2)) * .5f;
+        lot.Measure();
+        Require(lot.Occupants[1] == displaced.Id && lot.Occupants[2] == displaced.Id, "physics reconciliation");
+        var t = new Traffic(graph, 197, 0);
+        lot = t.Lot = new ParkingLot(site, 197, site.Capacity - 1) { Mode = ParkingMode.Race };
+        var director = new DirectorSuite(197).Director;
+        director.Command("ClearSolo", "parking");
+        director.Begin(0);
+        director.Command("Trigger", "parking");
+        int free = lot.FreeBay();
+        for (int tick = 0; tick < 480; tick++)
+        {
+            t.Step(Empty);
+            lot.Step(lot.Reservation >= 0 ? site.Bay(free) : new Vector2(1, 10), Vector2.UnitY, 0);
+            director.Step(t, -1, 0, 0, 800);
+            if (lot.Parked) break;
+        }
+        Require(lot.Parked && lot.PlayerBay == free, "rival cannot claim a bay by intent");
+        Require(director.Powers.Single(p => p.Id == "parking").Encounters == 1, "parking encounter");
+        Require(new ParkingLot(site, 197, 0).Reservation < 0, "reset");
+    }
+
+    private sealed class Approach : IDirectorSensor
+    {
+        public bool Observe(DirectorContext c) { c.Ahead = new[] { c.Lane }; return true; }
+    }
+
+    private static (int, int, int) Crossing(RoadNetwork graph, CrossingKind kind)
+    {
+        var t = new Traffic(graph, 197, 0);
+        bool people = kind == CrossingKind.Pedestrian;
+        var w = t.Walkers.First(x => x.Site.Kind == kind && (!people || x.Site.HalfWidth < 7));
+        int id = w.Site.Lanes.First(l => !people || graph.Lanes[l].To == w.Site.Node);
+        float station = w.Site.Stations[Array.IndexOf(w.Site.Lanes, id)];
+        w.Next = int.MaxValue;
+        var d = new GodDirector(197, new Approach());
+        var power = new CrossingPower(people);
+        d.Register(power);
+        d.Begin(0);
+        d.Command("ClearSolo", power.Id);
+        d.Command("Trigger", power.Id);
+        float last = w.Offset(0, 0);
+        for (int i = 0; i < 4000; i++)
+        {
+            t.Step(Empty);
+            float along = station - (w.Walking ? 10 : Math.Min(90, station));
+            d.Step(t, id, along, 8, 800);
+            Require(Math.Abs(last - w.Offset(0, t.Tick)) < .35f, "discontinuous movement");
+            last = w.Offset(0, t.Tick);
+            if (w.Walking && people && w.Started == t.Tick)
+                Require(t.Green(graph.Lanes[w.Site.WalkSignal]) && w.Slow, "crosswalk phase");
+            if (power.Encounters == 1 && d.Enabled) d.Command("Enable", value: 0);
+            if (w.Serial > 0 && !w.Walking && d.Active.Count == 0) break;
+        }
+        Require(power.Encounters == 1 && power.Holds == 1 && d.Reserved == 0 && !w.Walking,
+            $"{kind} solo exposure and drain {d.LastReason}");
+        return (w.Started, w.Duration, w.Count);
+    }
+
+    private static void Queue(RoadNetwork graph)
+    {
+        var t = new Traffic(graph, 197, 0);
+        var w = t.Walkers.First(a => a.Site.Kind == CrossingKind.Herd);
+        int id = w.Site.Lanes[0];
+        var lane = graph.Lanes[id];
+        int next = graph.LegalMovements[id].First(n => graph.Lanes[n].To != lane.From);
+        var car = new Driver { Id = 1, Lane = id, Along = w.Site.Stations[0] - 70, Desired = 1,
+            Speed = 10, Next = next, Headway = 1.2f, Destination = graph.Lanes[next].To, Route = new[] { next } };
+        t.Drivers.Add(car);
+        w.Next = 1;
+        bool held = false;
+        for (int i = 0; i < 1450 && car.Along < w.Site.Stations[0] + 5; i++)
+        {
+            t.Step(Empty);
+            if (w.Walking && car.StoppedTicks > 10) held = true;
+            Require(!w.Walking || car.Along < w.Site.Stations[0], "crossing overrun");
+        }
+        Require(held && !w.Walking && car.Along > w.Site.Stations[0], "yield and discharge");
+    }
+}

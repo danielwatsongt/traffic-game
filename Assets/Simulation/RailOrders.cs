@@ -12,7 +12,7 @@ namespace Commute.Simulation
         {
             internal RailAction Kind;
             internal RailTrain Train;
-            internal int Gate, Direction, Resume, Until;
+            internal int Gate, Direction, Resume, Until, Wait;
             internal float Length, Travel, StopNose;
             internal float? Limit;
             internal bool Committed, Restored;

@@ -20,7 +20,8 @@ namespace Commute.Simulation
         public CrossingSite Site;
         public int Count, Serial, Side = 1, Started, Duration, Next, Scheduled;
         public float Speed;
-        public bool Walking, Reserved, WalkSignal, Slow;
+        public bool Walking, Reserved, WalkSignal, Slow, Regular, Directed;
+        internal int Window = -1, Delay;
         internal bool PriorGreen;
         public bool People => Site.Kind == CrossingKind.Pedestrian;
         public float Start => People ? Site.HalfWidth + 1 : 15;
@@ -32,6 +33,16 @@ namespace Commute.Simulation
             if (!Walking) return Side * from;
             float distance = Math.Clamp((tick - Started) * Speed * Traffic.Dt, 0, 2 * Start + (Count - 1) * Spacing);
             return Side * (from - distance);
+        }
+
+        public bool Holding(int tick)
+        {
+            if (!Walking) return false;
+            // A herd can be well inside the pasture while forming up. Release
+            // the queue once the last animal clears, not at the far pen.
+            float progress = (tick - Started) * Speed * Traffic.Dt;
+            return progress >= Start - Site.HalfWidth - 10 &&
+                progress <= Start + (Count - 1) * Spacing + Site.HalfWidth + 2;
         }
 
         public bool Occupied(int tick)
@@ -58,12 +69,16 @@ namespace Commute.Simulation
             walkerRandom = new Random(seed ^ 0x112ad5);
             walkerLanes = new FootTraffic[Network.Lanes.Length];
             walkerStop = new float[walkerLanes.Length];
+            FootTraffic regular = null;
             foreach (var site in Network.Crosswalks.Sites)
             {
                 var w = new FootTraffic { Site = site, Next = walkerRandom.Next(100, 1600),
                     Count = site.Kind == CrossingKind.Herd ? walkerRandom.Next(4, 9) :
                         site.Kind == CrossingKind.Deer ? walkerRandom.Next(1, 4) : 1 };
                 Walkers.Add(w);
+                if (w.People && (regular == null ||
+                    Vector3.DistanceSquared(site.Center, Network.Nodes[Network.Work]) <
+                    Vector3.DistanceSquared(regular.Site.Center, Network.Nodes[Network.Work]))) regular = w;
                 for (int i = 0; i < site.Lanes.Length; i++)
                 {
                     int lane = site.Lanes[i];
@@ -71,6 +86,7 @@ namespace Commute.Simulation
                     walkerStop[lane] = site.Stations[i] - 5.5f;
                 }
             }
+            if (regular != null) regular.Regular = true;
         }
 
         private bool CrossingExclusion(int lane, float along, float advance) =>
@@ -78,7 +94,7 @@ namespace Commute.Simulation
             along + advance >= walkerStop[lane] - 4 && along <= walkerStop[lane] + 12;
 
         private float CrossingStop(Driver car, Lane lane) =>
-            walkerLanes != null && walkerLanes[lane.Id] is { Walking: true } &&
+            walkerLanes != null && walkerLanes[lane.Id] is { Walking: true } w && w.Holding(Tick) &&
             car.Along <= walkerStop[lane.Id] ? walkerStop[lane.Id] : float.PositiveInfinity;
 
         private bool CrossingBlocked(Driver car, Lane approach) =>
@@ -121,7 +137,14 @@ namespace Commute.Simulation
             {
                 if (w.Walking)
                 {
-                    if (Tick - w.Started < w.Duration) continue;
+                    if (Tick - w.Started < w.Duration)
+                    {
+                        // Flash clearance after the first two seconds. Nobody new
+                        // may enter the crosswalk while this walker finishes.
+                        w.WalkSignal = w.People && Tick - w.Started < 40 &&
+                            Green(Network.Lanes[w.Site.WalkSignal]);
+                        continue;
+                    }
                     w.Walking = w.WalkSignal = false;
                     w.Side *= -1;
                     w.Next = Tick + walkerRandom.Next(950, 3800);
@@ -130,6 +153,11 @@ namespace Commute.Simulation
                 bool green = w.People && Green(Network.Lanes[w.Site.WalkSignal]);
                 bool change = green && !w.PriorGreen;
                 w.PriorGreen = green;
+                if (change)
+                {
+                    w.Window = Tick;
+                    w.Delay = w.Reserved || w.Regular ? 0 : walkerRandom.Next(0, 33);
+                }
                 if (Tick < (w.Reserved ? w.Scheduled : w.Next)) continue;
                 if (!w.Site.Eligible(FarmRadius))
                 {
@@ -137,8 +165,23 @@ namespace Commute.Simulation
                     w.Next = Tick + 350;
                     continue;
                 }
-                if (w.People && !change || !ClearToStart(w)) continue;
-                w.Slow = w.People && (w.Reserved || walkerRandom.Next(3) == 0);
+                if (w.People)
+                {
+                    if (!green || Tick != w.Window + w.Delay) continue;
+                    var lane = Network.Lanes[w.Site.WalkSignal];
+                    int left = SignalWindow(lane, signalShift[lane.To]).end - SignalPhase(lane.To);
+                    // Leave an explicit clearance margin before all-red. A
+                    // directed adjustment cannot speed the walker through.
+                    if (left < 5 + 2 * w.Start / (1.02f * Dt)) continue;
+                    bool conflict = false;
+                    foreach (int id in w.Site.Lanes)
+                        if (Network.Lanes[id].To == w.Site.Node && SignalFor(Network.Lanes[id]) != SignalAspect.Red)
+                            conflict = true;
+                    if (conflict) continue;
+                }
+                if (!ClearToStart(w)) continue;
+                w.Directed = w.Reserved;
+                w.Slow = w.People && (w.Reserved || w.Regular || walkerRandom.Next(3) == 0);
                 w.Speed = w.People ? (w.Slow ? 1.02f : 1.5f + walkerRandom.Next(6) * .1f) :
                     w.Site.Kind == CrossingKind.Herd ? 1.25f + walkerRandom.Next(4) * .1f : 3 + walkerRandom.Next(4);
                 w.Duration = (int)Math.Ceiling((2 * w.Start + (w.Count - 1) * w.Spacing) / (w.Speed * Dt));
@@ -177,6 +220,23 @@ namespace Commute.Simulation
                         int serial = w.Serial;
                         float approach = people ? 5 : w.Site.Kind == CrossingKind.Deer ? 4 : 12;
                         int due = Tick + (int)(Math.Max(0, eta - approach) / Dt);
+                        if (people)
+                        {
+                            var parallel = Network.Lanes[w.Site.WalkSignal];
+                            int node = w.Site.Node;
+                            var phase = SignalWindow(parallel, signalShift[node]);
+                            int start = phase.start + (protectedLeftPhase[node, MajorSignalApproach(parallel) ? 0 : 1] ? 50 : 0);
+                            int wait = start - SignalPhase(node);
+                            if (wait <= 1) wait += SignalCycle(node);
+                            // Reserve only real walk windows that overlap arrival.
+                            if (wait * Dt > eta + 5 || wait * Dt + 2 * w.Start < eta - 2)
+                            {
+                                seconds = arrival;
+                                blocker = $"Road {lane.Road} walk in {wait * Dt:F1}s misses arrival {eta:F1}s";
+                                continue;
+                            }
+                            due = Tick + wait - 1;
+                        }
                         var effect = new Intervention($"Road {lane.Road}", $"{w.Site.Kind} arrival {eta:F1}s",
                             1400, null, () => w.Reserved = false)
                         {
@@ -188,11 +248,18 @@ namespace Commute.Simulation
                         {
                             if (w.Serial != serial)
                             {
+                                if (!w.Directed) return EffectState.Failed;
                                 effect.Detail = CrossingReportFor(w);
                                 return w.Walking ? EffectState.Active : EffectState.Finished;
                             }
-                            if (!w.Site.Eligible(FarmRadius) || context.Lane < 0 ||
-                                context.Ahead.Length != 0 && Array.IndexOf(context.Ahead, id) < 0) return EffectState.Failed;
+                            if (!w.Site.Eligible(FarmRadius) ||
+                                context.Corridor.Confirmed && !context.Corridor.Contains(id) ||
+                                context.Lane == id && context.Along > walkerStop[id] + 5.5f) return EffectState.Failed;
+                            if (context.Lane < 0 || context.Ahead.Length == 0)
+                            {
+                                w.Reserved = false;
+                                return EffectState.Pending;
+                            }
                             w.Reserved = true;
                             w.Scheduled = due;
                             return EffectState.Pending;

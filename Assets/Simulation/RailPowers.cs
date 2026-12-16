@@ -66,7 +66,7 @@ namespace Commute.Simulation
                         };
                         break;
                     }
-                    float error = Math.Abs(offer.Travel - band.Likely) -
+                    float error = Math.Abs(offer.Wait * Dt + offer.Travel - band.Likely) -
                         6 * c.Traffic.Network.Constraints(b.Lane, b.Stop).Constraint;
                     if (error < score) { best = offer; score = error; site = b; }
                     break;
@@ -162,21 +162,29 @@ namespace Commute.Simulation
                 float portal = (OffMap - ramp * (30 + DispatchSpeed) * .5f) / 30 + ramp;
                 float distance = (dir > 0 ? x.Along : layout.FreightLength - x.Along) - x.HalfWidth;
                 float arrival = portal + distance / DispatchSpeed;
+                float latest = 75;
                 if (lead.Active)
                 {
                     float remaining = (x.Along - lead.Tail) * dir + x.HalfWidth;
                     if (kind == RailAction.Double && remaining <= 0) continue;
                     float clears = ArrivalTime(lead, remaining);
                     arrival = Math.Max(arrival, clears + FollowingGap / lead.Cruise);
-                    if (kind == RailAction.Double && arrival - clears > 75) continue;
+                    if (kind == RailAction.Double)
+                    {
+                        latest = 75 + clears - arrival;
+                        if (latest < 0) continue;
+                    }
                 }
                 float min = Math.Clamp(Settings.FreightMinLength, 100, 900);
                 float max = Math.Clamp(Settings.FreightMaxLength, min, 900);
                 float length = kind == RailAction.Long ? 900 : (min + max) * .5f;
-                if (arrival > 330 || arrival > band.Late + 13 ||
-                    arrival + (length + 2 * x.HalfWidth) / DispatchSpeed + 2 < band.Fast) continue;
+                if (arrival > 330 || arrival > band.Late + 13) continue;
+                // Leave some of the closure behind the predicted encounter.
+                // Hold the proposal, never a visible train, while there is slack.
+                float desired = Math.Min(latest - 1, band.Likely - arrival - length / (DispatchSpeed * 3));
+                if (latest + arrival + length / DispatchSpeed < band.Fast) continue;
                 return new Order { Kind = kind, Train = free, Gate = gate, Direction = dir,
-                    Travel = arrival, Length = length };
+                    Travel = arrival, Length = length, Wait = Ticks(Math.Max(0, desired)) };
             }
             return null;
         }
@@ -190,21 +198,51 @@ namespace Commute.Simulation
             string description = $"{(x.Light ? "Light" : "Freight")} #{train.Id} " +
                 $"{(order.Direction > 0 ? "north" : "south")}, arrival in {order.Travel:F1}s";
             int duration = Ticks(order.Travel + (x.Light ? 50 : 100));
-            var effect = new Intervention(label, description, duration, null, () => ReleaseOrder(order))
+            var effect = new Intervention(label, $"{description}, dispatch wait {order.Wait * Dt:F1}s",
+                duration, null, () => ReleaseOrder(order))
             {
+                Timeout = order.Wait + Ticks(12),
                 TargetLane = site.Lane, TargetAlong = site.Stop,
                 Effective = () => gate.Closed && gate.TrainId == train.Id
             };
 
             bool encountered = false, stopped = false;
+            int missing = 0, due = Tick + order.Wait;
             effect.Advance = c =>
             {
                 if (!order.Committed)
                 {
-                    if (!LineAvailable(x.Light)) return EffectState.Failed;
+                    if ((x.Light ? lightOrder : freightOrder) != order && !LineAvailable(x.Light))
+                        return EffectState.Failed;
                     if (order.Length > 0)
                     {
-                        if (FreightSlot(order.Direction) != train) return EffectState.Failed;
+                        if (manualFreight != 0 || FreightSlot(order.Direction) != train)
+                        {
+                            effect.Detail = "Freight slot no longer available";
+                            return EffectState.Failed;
+                        }
+                        if (!c.Corridor.TryArrival(site.Lane, site.Stop, out var band))
+                        {
+                            if (++missing < 40) return EffectState.Pending;
+                            effect.Detail = "Left crossing approach";
+                            return EffectState.Failed;
+                        }
+                        missing = 0;
+                        if (Tick < due && band.Likely > order.Travel + order.Length / (DispatchSpeed * 3))
+                        {
+                            freightOrder = order;
+                            return EffectState.Pending;
+                        }
+                        var current = FreightPlan(order.Kind, order.Gate, band);
+                        if (current == null || current.Direction != order.Direction ||
+                            current.Travel + current.Length / DispatchSpeed + 3 < band.Fast)
+                        {
+                            effect.Detail = "Missed dispatch window";
+                            return EffectState.Failed;
+                        }
+                        order.Travel = current.Travel;
+                        order.Length = current.Length;
+                        description = $"Freight #{train.Id}, arrival in {order.Travel:F1}s";
                         Dispatch(train, order.Direction, false, order.Length);
                     }
                     else if (order.Kind == RailAction.Timing)

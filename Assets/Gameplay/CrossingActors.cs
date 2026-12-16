@@ -69,7 +69,7 @@ namespace Commute.Gameplay
                     bool farmer = w.Site.Kind == CrossingKind.Herd && i == 0;
                     bool person = w.People || farmer;
                     bool cow = !person && w.Site.Kind == CrossingKind.Herd;
-                    var actor = new GameObject(farmer ? "Farmer" : w.Site.Kind.ToString());
+                    var actor = new GameObject(farmer ? "Farmer" : w.Regular ? "Pat / morning walk" : w.Site.Kind.ToString());
                     actor.transform.SetParent(crossingRoot);
                     var view = new WalkerView { Walk = w, Index = i };
                     Transform Part(Vector3 local, Vector3 size, Material material)
@@ -84,7 +84,13 @@ namespace Commute.Gameplay
                         person ? (farmer ? Paint : Stripe) : cow ? white : roof);
                     Part(new Vector3(0, 1.54f, person ? 0 : cow ? 1.04f : .75f),
                         person ? Vector3.one * .32f : new Vector3(.42f, .56f, .42f), cow ? Dark : roof);
-                    if (person) Part(Vector3.up * 1.73f, new Vector3(.53f, .11f, .54f), farmer ? Stripe : Paint);
+                    if (person)
+                    {
+                        Part(Vector3.up * 1.73f, new Vector3(.53f, .11f, .54f), farmer ? Stripe : w.Regular ? red : Paint);
+                        for (int arm = -1; arm <= 1; arm += 2)
+                            Part(new Vector3(.31f * arm, 1.02f, .02f), new Vector3(.12f, .61f, .14f), farmer ? Paint : Stripe);
+                        if (w.Regular) Part(new Vector3(.39f, .61f, .04f), new Vector3(.23f, .42f, .32f), red);
+                    }
                     else if (cow) Part(Vector3.up * 1.05f, new Vector3(.80f, .60f, .66f), Dark);
                     else Part(new Vector3(0, 1.23f, .62f), new Vector3(.28f, .56f, .28f), roof);
                     view.Legs = new Transform[person ? 2 : 4];
@@ -122,7 +128,7 @@ namespace Commute.Gameplay
             foreach (var view in actors)
             {
                 var w = view.Walk;
-                if (!reset && !w.Walking && tick > w.Started + w.Duration + 2) continue;
+                if (!reset && !w.Walking && tick > w.Started + w.Duration + 80) continue;
                 float across = w.Offset(view.Index, tick);
                 var point = Unity(w.Site.Point(across));
                 if (Mathf.Abs(across) > w.Site.HalfWidth)
@@ -139,7 +145,7 @@ namespace Commute.Gameplay
                     view.Body.MovePosition(point);
                     view.Body.MoveRotation(Quaternion.RotateTowards(view.Body.rotation, facing, 3));
                 }
-                if (view.Lamp) view.Lamp.sharedMaterial = w.WalkSignal ? green : red;
+                if (view.Lamp) view.Lamp.sharedMaterial = w.WalkSignal ? green : w.Walking ? Stripe : red;
                 float swing = w.Walking ? Mathf.Sin(across * 4) * 21 : 0;
                 for (int i = 0; i < view.Legs.Length; i++)
                     view.Legs[i].localRotation = Quaternion.Euler(i == 0 || i == 3 ? swing : -swing, 0, 0);
