@@ -145,7 +145,8 @@ namespace Commute.Presentation
                 ? trafficSeed : nextSeed;
             string driveRoute = Argument("-commute-drive");
             bool pathRequested = int.TryParse(Argument("-commute-movement"), out int movementIndex);
-            bool validateDrive = int.TryParse(driveRoute, out int selected) || pathRequested;
+            bool lotDrive = args.Contains("-commute-lot-drive");
+            bool validateDrive = int.TryParse(driveRoute, out int selected) || pathRequested || lotDrive;
             if (int.TryParse(Argument("-commute-audit"), out int seconds))
                 auditTicks = Mathf.Clamp(seconds, 5, 3600) * 20 + 600;
             bool audit = auditTicks > 0;
@@ -215,7 +216,12 @@ namespace Commute.Presentation
             deadline = city.IsFreewayRevolution ? RegionalCommuteDeadline : CommuteRun.Deadline;
 
             var first = graph.Lanes[movement?[0] ?? graph.Route(graph.Home, graph.Work, lane => lane.Length / lane.Speed)[0]];
-            var start = first.At(movement == null ? 13 : Mathf.Max(3, first.Length - 220), out var heading);
+            if (lotDrive && graph.Workplace is { } site)
+                first = graph.Incoming[graph.Work].Select(id => graph.Lanes[id])
+                    .First(lane => lane.Road != site.Approach.Road && graph.AllowsMovement(lane.Id, site.Approach.Id)
+                        && lane.Class == RoadClass.Collector);
+            var start = first.At(lotDrive ? Mathf.Max(3, first.Length - 70) :
+                movement == null ? 13 : Mathf.Max(3, first.Length - 220), out var heading);
             commuteStart = CityGeometry.Unity(start) + Vector3.up * .92f;
             commuteRotation = Quaternion.LookRotation(CityGeometry.Unity(heading));
             var last = movement == null ? null : graph.Lanes[movement[^1]];

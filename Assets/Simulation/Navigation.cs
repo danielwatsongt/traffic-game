@@ -190,7 +190,8 @@ namespace Commute.Simulation
                 plans[index] is { } path ? RouteGuidance.Describe(path).upcoming : null;
             if (!maneuver.HasValue) return "Finding a route";
             var next = maneuver.Value;
-            if (next.Kind == ManeuverKind.Arrival) return "Work ahead - slow into arrival area";
+            if (next.Kind == ManeuverKind.Arrival) return graph.Workplace == null
+                ? "Work ahead - slow into arrival area" : "Work ahead - follow signs for employee parking";
             string side = next.Arrow is ManeuverArrow.Left or ManeuverArrow.SlightLeft ? "left" : "right";
             string instruction = next.Kind switch
             {

@@ -119,7 +119,8 @@ namespace Commute.Simulation
                 int lane = car.Lane, generation = car.TripGeneration, start = c.Tick;
                 int previous = former?.Lane ?? -1, formerTrip = former?.TripGeneration ?? -1;
                 float severity = c.Severity;
-                int duration = mode == Mode.Hesitate ? 80 : 105 + (int)(severity * 165);
+                int duration = mode == Mode.Hesitate ? 80 : mode == Mode.Change
+                    ? 90 + (int)(severity * 95) : 105 + (int)(severity * 165);
                 string detail = $"road {c.Traffic.Network.Lanes[lane].Road}, lane {lane}";
                 if (former != null) detail += $", old lane {previous} NPC #{former.Id} recovers";
                 if (destination >= 0) detail += $" toward lane {destination} if clear";

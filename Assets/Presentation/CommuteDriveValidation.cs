@@ -243,8 +243,26 @@ namespace Commute.Presentation
         private void FindBay()
         {
             var lot = traffic.Lot;
-            if (lotEntrance < 0 || selectedBay >= 0 || !lot.Exposed) return;
-            int bay = lot.FreeBay();
+            if (lotEntrance < 0 || !lot.Exposed || lot.Player.Y < 16) return;
+            // Choose at the aisle rather than the driveway. A rival already
+            // manoeuvring through it can take the last slot before we arrive.
+            if (selectedBay >= 0)
+            {
+                if (lot.Occupants[selectedBay] == 0 || lot.Player.Y > 27) return;
+                Debug.Log($"DRIVE lost bay={selectedBay + 1} at {lot.Player} t={elapsed:F1}");
+                selectedBay = -1;
+                path.RemoveRange(lotEntrance + 1, path.Count - lotEntrance - 1);
+                at = Mathf.Min(at, lotEntrance - 1);
+            }
+            if (lot.Moving != null && lot.Phase != LotPhase.Leaving && lot.Player.Y < 20) return;
+            int bay = -1;
+            for (int i = 0; i < lot.Site.Capacity; i++)
+            {
+                if (lot.Occupants[i] != 0 || lot.Site.BayX(i) < lot.Player.X + 5.5f) continue;
+                if (lot.Reservation == i && lot.Moving != null && lot.Moving.Position.X > lot.Player.X - 3) continue;
+                bay = i;
+                break;
+            }
             if (bay < 0) return;
             selectedBay = bay;
             float x = lot.Site.BayX(bay);
@@ -261,7 +279,7 @@ namespace Commute.Presentation
                 Point(x - 6 + 6 * Mathf.Sin(t), 32 - 6 * Mathf.Cos(t));
             }
             Point(x, 33); Point(x, 34); Point(x, Workplace.Row);
-            Debug.Log($"DRIVE lot bay={bay + 1} t={elapsed:F2}");
+            Debug.Log($"DRIVE lot bay={bay + 1} t={elapsed:F2} phase={lot.Phase} available={lot.Available}");
         }
 
         public void Step(Navigation gps, Action<bool> map, Func<bool> recover, float dt)
@@ -363,9 +381,16 @@ namespace Commute.Presentation
             }
 
             Vector3 course = path[Mathf.Min(path.Count - 1, at + 1)].Position - current.Position;
-            if (!curbExercise && CanDriveOut(position, course, Mathf.Sqrt(close))) return;
-
             bool inLot = lotEntrance >= 0 && at >= lotEntrance - 13;
+            if (!inLot && !curbExercise && CanDriveOut(position, course, Mathf.Sqrt(close))) return;
+            if (inLot && elapsed >= nextLog)
+            {
+                var lot = traffic.Lot;
+                Debug.Log($"DRIVE parking t={elapsed:F1} local={lot.Player} heading={lot.Heading} " +
+                    $"target={selectedBay + 1} held={lot.Held:F2} free={lot.Available} " +
+                    $"mode={lot.Active} phase={lot.Phase} intent={lot.Reservation + 1} " +
+                    $"car={lot.Moving?.Position} waiting={lot.WaitTicks}");
+            }
             float lookAhead = inLot ? 2.6f : curbExercise ? 5.5f : current.Crossing
                 ? Mathf.Clamp(3.2f + car.Speed * .43f, 3.8f, 10)
                 : Mathf.Clamp(5 + car.Speed * .60f, 5, 20);
