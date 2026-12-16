@@ -157,7 +157,14 @@ namespace Commute.Simulation
                     return EffectState.Active;
                 }
 
-                return new Intervention($"NPC #{car.Id}", detail, duration, Advance, Restore);
+                var effect = new Intervention($"NPC #{car.Id}", detail, duration, Advance, Restore)
+                    { TargetLane = lane, TargetAlong = car.Along };
+                effect.Advance = frame =>
+                {
+                    effect.TargetAlong = car.Along;
+                    return Advance(frame);
+                };
+                return effect;
             }
         }
     }

@@ -15,6 +15,7 @@ namespace Commute.Simulation
         public float Along, Speed, Remaining, Eta = float.NaN, Severity;
         public float Slack => Remaining - Eta;
         public int[] Ahead = Array.Empty<int>();
+        public readonly Corridor Corridor = new();
         public string Reason = "waiting for a road";
         public bool Choice;
     }
@@ -31,6 +32,10 @@ namespace Commute.Simulation
     {
         public string Target, Detail;
         public int Duration, Timeout = 80;
+        public int TargetLane = -1;
+        public float TargetAlong;
+        public Func<bool> Effective;
+        public Func<bool> Exposed;
         public Func<DirectorContext, EffectState> Advance;
         public Action Cancel;
         public Func<bool> Drained;
@@ -51,6 +56,8 @@ namespace Commute.Simulation
         public int ReadyAt { get; internal set; }
         public string Status { get; internal set; } = "Awaiting opportunity";
         public int Starts { get; internal set; }
+        public int Reservations, Holds, Encounters, Misses, Cancelled;
+        public float EncounterSeconds, SpeedDeficitMeters;
         protected DirectorPower(string id, string name, string group, int cost, int cooldown,
             float chance, IDirectorSensor sensor = null)
         {
@@ -79,6 +86,9 @@ namespace Commute.Simulation
         public int Until, Cost, Charge;
         public string Reason;
         public bool Pending = true, Releasing;
+        public int EffectiveTicks, ExposureTicks, InitialQueue, PeakQueue;
+        public float SpeedDeficit, InitialSpeed;
+        public bool Passed, Bypassed;
     }
 
     public sealed class GodDirector
@@ -214,6 +224,14 @@ namespace Commute.Simulation
             if (!run.Releasing)
             {
                 run.Releasing = true;
+                if (run.Pending) run.Power.Cancelled++;
+                else
+                {
+                    if (run.ExposureTicks == 0) run.Power.Misses++;
+                    Log("Outcome", $"{run.Power.Id} hold={run.EffectiveTicks * Traffic.Dt:F2}s " +
+                        $"exposure={run.ExposureTicks * Traffic.Dt:F2}s peakQueueDelta={run.PeakQueue - run.InitialQueue} " +
+                        $"speedDeficit={run.SpeedDeficit:F1}m bypass={run.Bypassed}");
+                }
                 if (run.Pending) Reserved -= run.Charge;
                 run.Effect.Cancel();
                 if (run.Pending) run.Charge = 0;
@@ -230,6 +248,56 @@ namespace Commute.Simulation
 
         private static string Describe(RunningPower r) =>
             $"{r.Power.Name} • {r.Effect.Target} • {r.Effect.Detail} • {r.Charge}/{r.Cost} pts • {r.Effect.Duration * Traffic.Dt:F1}s";
+
+        private int Queue(int lane)
+        {
+            if (lane < 0) return 0;
+            int count = 0;
+            foreach (var car in Context.Traffic.OnLane(lane))
+                if (car.Speed < 1) count++;
+            return count;
+        }
+
+        // Exposure describes proximity to a live effect. Only paired drives can attribute delay.
+        private void Measure(RunningPower run)
+        {
+            var e = run.Effect;
+            var c = Context;
+            int queued = Queue(e.TargetLane);
+            run.PeakQueue = Math.Max(run.PeakQueue, queued);
+            if (!(e.Effective?.Invoke() ?? true)) return;
+            if (++run.EffectiveTicks == 1)
+            {
+                run.Power.Holds++;
+                Log("Effective", run.Power.Id + " " + e.Target);
+            }
+            bool exposed = e.Exposed?.Invoke() ?? false;
+            if (e.TargetLane >= 0 && c.Lane >= 0)
+            {
+                var target = c.Traffic.Network.Lanes[e.TargetLane];
+                var lane = c.Traffic.Network.Lanes[c.Lane];
+                if (target.Road == lane.Road && target.From == lane.From)
+                {
+                    float gap = e.TargetAlong - c.Along * target.Length / lane.Length;
+                    if (!run.Passed && gap < -6)
+                    {
+                        run.Passed = true;
+                        run.Bypassed = c.Lane != target.Id;
+                    }
+                    exposed |= gap >= -6 && gap <= 20 + Math.Min(140, queued * 7) + c.Speed * 1.5f;
+                }
+            }
+            if (!exposed) return;
+            if (++run.ExposureTicks == 1)
+            {
+                run.Power.Encounters++;
+                Log("Exposed", $"{run.Power.Id} lane={c.Lane} speed={c.Speed:F1}");
+            }
+            run.Power.EncounterSeconds += Traffic.Dt;
+            float deficit = Math.Max(0, run.InitialSpeed - c.Speed) * Traffic.Dt;
+            run.SpeedDeficit += deficit;
+            run.Power.SpeedDeficitMeters += deficit;
+        }
 
         private void Advance(RunningPower run)
         {
@@ -256,6 +324,7 @@ namespace Commute.Simulation
                 Log("Started", Describe(run) + " • " + run.Reason, true);
             }
             else if (!run.Pending && before != effect.Detail) Log("Changed", Describe(run), true);
+            if (!run.Pending) Measure(run);
         }
 
         private uint Draw(string id, int salt)
@@ -281,13 +350,14 @@ namespace Commute.Simulation
             c.Traffic = traffic; c.Gps = gps; c.Offers = offers;
             c.Lane = lane; c.Along = along; c.Speed = speed; c.Remaining = remaining;
             if (arrived && !stopped) { stopped = true; Clear(); }
+            edges.Clear();
+            if (!stopped && Enabled && Intensity != 0)
+                foreach (var sensor in sensors) if (sensor.Observe(c)) edges.Add(sensor);
             for (int i = active.Count - 1; i >= 0; i--) Advance(active[i]);
             if (stopped || !Enabled || Intensity == 0) return;
             units = Math.Min(Capacity * 2000, units + RegenUnits);
             if (Trigger != null && Tick >= triggerUntil)
             { Log("Timeout", Trigger + " " + LastReason); Trigger = null; }
-            edges.Clear();
-            foreach (var sensor in sensors) if (sensor.Observe(c)) edges.Add(sensor);
             if (edges.Count == 0) return;
             Opportunities++;
             c.Opportunity = Opportunities;
@@ -311,6 +381,10 @@ namespace Commute.Simulation
                 else if (proposal.Duration <= 0 || proposal.Timeout <= 0 || string.IsNullOrEmpty(proposal.Target))
                     block = "Invalid proposal";
                 else if (active.Exists(r => r.Effect.Target == proposal.Target)) block = "Target busy";
+                else if (proposal.TargetLane >= 0 && active.Exists(r =>
+                    r.Effect.TargetLane == proposal.TargetLane &&
+                    Math.Abs(r.Effect.TargetAlong - proposal.TargetAlong) < 45 &&
+                    p.Id != "demand" && r.Power.Id != "demand")) block = "Overlapping restriction";
                 else if (!IgnoreRelief && protectedUntil.TryGetValue(proposal.Target, out int until) && Tick < until)
                     block = "Recent target";
                 int cost = p.Cost + (int)(p.Cost * c.Severity / 2) + (proposal?.Duration ?? 0) / 240;
@@ -324,6 +398,8 @@ namespace Commute.Simulation
                 }
                 p.Status = "Outranked";
                 float score = (manual ? 100 : 0) + Math.Clamp(p.Fit(c), 0, 3) + Draw(p.Id, 2) % 1000 / 1000f;
+                if (proposal.TargetLane >= 0)
+                    score += traffic.Network.Constraints(proposal.TargetLane, proposal.TargetAlong).Constraint;
                 if (score <= best) continue;
                 best = score;
                 winner = new RunningPower { Power = p, Effect = proposal, Reason = c.Reason, Charge = Unlimited ? 0 : cost,
@@ -333,6 +409,9 @@ namespace Commute.Simulation
             if (winner == null) return;
             if (Trigger == winner.Power.Id || Trigger == "*") Trigger = null;
             active.Add(winner);
+            winner.Power.Reservations++;
+            winner.InitialQueue = winner.PeakQueue = Queue(winner.Effect.TargetLane);
+            winner.InitialSpeed = c.Speed;
             Reserved += winner.Charge;
             LastReason = winner.Power.Status = "Pending " + winner.Power.Name;
             Log("Reserved", Describe(winner));

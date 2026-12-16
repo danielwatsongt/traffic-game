@@ -21,6 +21,7 @@ namespace Commute.Simulation
 
         public bool Observe(DirectorContext c)
         {
+            c.Corridor.Confirmed = false;
             var network = c.Traffic.Network;
             // Losing the road or re-enabling after a gap is a new match, never a lane switch.
             if (c.Tick != lastTick + 1 || (uint)c.Lane >= (uint)network.Lanes.Length)
@@ -111,7 +112,9 @@ namespace Commute.Simulation
                 var route = routing.Search(sample, c.Lane, station, -1, -1, preference, null);
                 cachedEta = route == null ? float.NaN : routing.Estimate(sample, route);
                 cachedAhead = Lookahead(route);
+                c.Corridor.SetRoute(route);
             }
+            c.Corridor.Update(c, sample);
             c.Ahead = cachedAhead;
             c.Eta = cachedEta;
             if (reason == null) return false;

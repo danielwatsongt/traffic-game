@@ -66,7 +66,7 @@ namespace Commute.Simulation
     public enum RoadClass { Unclassified, Local, Collector, Arterial, Freeway, Ramp, Circulating }
     public enum Control { Yield, Stop, Signal, Merge, Priority, Roundabout }
 
-    public sealed class RoadNetwork
+    public sealed partial class RoadNetwork
     {
         private const int TileSize = 100;
         private readonly Dictionary<(int, int), List<int>> tiles = new();
@@ -134,6 +134,7 @@ namespace Commute.Simulation
         // Sampled, arc-length parameterized movement between two actual lane mouths.
         public Lane Movement(int incoming, int outgoing) => movements[(incoming, outgoing)];
 
+        public CrossingLayout Crosswalks { get; internal set; }
         public RailLayout Rail { get; internal set; }
 
         public RoadNetwork(Vector3[] nodes, Lane[] lanes, Control[] controls, int home, int work, Vector3[][] edges = null, RegionalTrips trips = null)
