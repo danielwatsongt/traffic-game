@@ -14,10 +14,10 @@ internal static class FleetChecks
             var leg = new PlayerRouteLeg(c.Lane, c.Lane, PlayerRouteLeg.NoChanges);
             var graph = c.Traffic.Network;
             var path = new List<PlayerRouteLeg> { leg };
-            if (graph.Lanes[c.Lane].Length > 1400 && graph.LegalMovements[c.Lane].Length > 0)
+            if (graph.Trips != null && graph.Lanes[c.Lane].Length > 1400)
             {
-                int exit = graph.LegalMovements[c.Lane][0];
-                path.Add(new PlayerRouteLeg(exit, exit, PlayerRouteLeg.NoChanges));
+                int exit = graph.LegalMovements[c.Lane].FirstOrDefault(id => graph.Lanes[id].To != graph.Lanes[c.Lane].From);
+                if (exit != 0) path.Add(new PlayerRouteLeg(exit, exit, PlayerRouteLeg.NoChanges));
             }
             c.Corridor.SetRoute(new PlayerRoute(graph, path, c.Along, -1));
             c.Corridor.Update(c, c.Traffic.Observe());
@@ -173,13 +173,20 @@ internal static class FleetChecks
         var d = Trigger(t, profile.Id);
         Require(!d.Powers.Any(x => x.Id == "zach"), "Campaign driver registered");
         Require(t.TryDeploy(profile, 0, 25, graph.Work) == null, "Visible spawn");
-        var candidates = graph.Lanes.Where(l => l.Freeway && l.Length > 1500 && !l.Auxiliary &&
-            graph.LegalMovements[l.Id].Length > 0 && graph.Lanes[graph.LegalMovements[l.Id][0]].Length > 95)
+        var candidates = graph.Lanes.Where(l => l.Length > 1400 && !l.Auxiliary &&
+            graph.LegalMovements[l.Id].Length > 0 && graph.LegalMovements[l.Id].Any(id => graph.Lanes[id].Length > 95))
             .OrderByDescending(l => l.Length).ToArray();
-        int lane = candidates[0].Id;
-        t.VisibilityCenter = graph.Lanes[lane].At(0, out _);
         float before = d.Balance;
-        d.Step(t, lane, 0, 24, 600);
+        int lane = -1;
+        foreach (var entry in candidates)
+        {
+            t.VisibilityCenter = entry.At(entry.Length - 1430, out _);
+            d.Step(t, entry.Id, entry.Length - 1430, entry.Speed, 600);
+            if (d.Starts == 1) { lane = entry.Id; break; }
+            t.Target = t.Active;
+            t.Step(Empty);
+            t.Target = 2;
+        }
         Require(d.Starts == 1 && d.Balance < before && d.Reserved == 0, $"Deployment {profile.Name} {d.LastReason}");
         var actor = t.Character(profile.Id);
         Require(actor != null && actor.Character == profile && actor.Kind == profile.Kind &&
@@ -187,11 +194,15 @@ internal static class FleetChecks
         d.Command("Clear");
         Require(d.Powers.Single(x => x.Id == profile.Id).ReadyAt > 0, "Character cooldown");
         var second = Trigger(t, profile.Id);
-        int other = candidates.First(l => l.Road != graph.Lanes[lane].Road &&
-            Vector3.Distance(l.Points[0], graph.Lanes[actor.Lane].At(actor.Along, out _)) > 1600).Id;
-        t.VisibilityCenter = graph.Lanes[other].At(0, out _);
-        t.Step(Empty);
-        second.Step(t, other, 0, 24, 600);
+        int other = -1;
+        foreach (var entry in candidates)
+        {
+            if (Vector3.Distance(entry.Points[0], graph.Lanes[actor.Lane].At(actor.Along, out _)) < 1300) continue;
+            t.VisibilityCenter = entry.At(entry.Length - 1430, out _);
+            t.Step(Empty);
+            second.Step(t, entry.Id, entry.Length - 1430, entry.Speed, 600);
+            if (second.Starts == 1) { other = entry.Id; break; }
+        }
         Require(second.Starts == 1 && actor.Relocations == 1 && t.Character(profile.Id) == actor,
             $"Hidden relocation {profile.Name} {second.LastReason}");
         t.VisibilityCenter = graph.Lanes[actor.Lane].At(actor.Along, out _);

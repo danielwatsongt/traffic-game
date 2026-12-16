@@ -640,6 +640,8 @@ namespace Commute.Simulation
                 speed = leader.ObservedSpeed;
                 blocker = leader.Id;
             }
+            if (rollingBreak?.Officer == car && lane == car.Lane)
+                SweepLeader(rollingBreak, ref gap, ref speed, ref blocker);
             var road = Network.Lanes[lane];
             if (road.Length - along < 100)
             {

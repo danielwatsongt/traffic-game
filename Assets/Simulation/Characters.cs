@@ -174,19 +174,12 @@ namespace Commute.Simulation
             {
                 var lane = Network.Lanes[leg.EntryLane];
                 if (lane.Length < 85 || Network.LegalMovements[lane.Id].Length == 0) continue;
-                // Start on a feeder rather than materializing directly in the
-                // player's lane. Pick a legal turn onto the projected corridor.
-                foreach (int incoming in Network.Incoming[lane.From])
-                {
-                    var feeder = Network.Lanes[incoming];
-                    if (feeder.From == lane.To || feeder.Length < 75 || !Network.AllowsMovement(incoming, lane.Id))
-                        continue;
-                    float along = Math.Max(15, feeder.Length - 190);
-                    if (!SpawnClear(feeder, along) || !c.Corridor.TryArrival(lane.Id, 30, out var band) ||
-                        band.Likely > 95 || band.Late < (feeder.Length - along) / feeder.Speed) continue;
-                    blocker = null;
-                    return CharacterAction(profile, actor, feeder, along, lane, true);
-                }
+                if (!c.Corridor.TryArrival(lane.Id, 30, out var band) || band.Likely > 105) continue;
+                float intercept = .45f * band.Fast + .55f * band.Likely - 4;
+                var plan = Intercept(lane, intercept, profile.Pace);
+                if (plan == null) continue;
+                blocker = null;
+                return CharacterAction(profile, actor, plan.Source, plan.Station, lane, plan.Route);
             }
             return null;
         }
@@ -207,25 +200,26 @@ namespace Commute.Simulation
                     arrival.Late < left / lane.Speed || arrival.Likely > left / Math.Max(3, actor.Speed) + 30)
                     continue;
                 blocker = null;
-                return CharacterAction(actor.Character, actor, lane, actor.Along, target, false);
+                return CharacterAction(actor.Character, actor, lane, actor.Along, target, null);
             }
             return null;
         }
 
         private Intervention CharacterAction(NamedDriver profile, Driver actor, Lane lane, float along,
-            Lane target, bool relocate)
+            Lane target, int[] path)
         {
+            bool relocate = path != null;
+            var route = path ?? new[] { target.Id };
             bool started = false;
             EffectState Send(DirectorContext c)
             {
                 if (started)
                 {
                     if (actor.Displaced || actor.Decision == "Arrived" ||
-                        actor.Lane != lane.Id && actor.Lane != target.Id) return EffectState.Finished;
+                        actor.Lane != lane.Id && Array.IndexOf(route, actor.Lane) < 0) return EffectState.Finished;
                     return EffectState.Active;
                 }
                 if (relocate && (!OutOfSight(actor) || !SpawnClear(lane, along))) return EffectState.Failed;
-                var route = new[] { target.Id };
                 if (actor == null)
                 {
                     if (!Available(profile) || !ReserveSlot()) return EffectState.Failed;
