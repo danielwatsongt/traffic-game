@@ -313,6 +313,7 @@ namespace Commute.Presentation
         private void BeginCommute()
         {
             traffic = new Traffic(graph, seed, testing ? 0 : demand) { CorridorDemand = corridorDemand };
+            if (!testing && graph.Trips != null) traffic.ConfigureFleet(seed);
             traffic.SpawnExclusion = auditTicks > 0 ? null : CityGeometry.Numeric(commuteStart);
             var suite = new DirectorSuite(seed);
             director = suite.Director;
@@ -344,6 +345,7 @@ namespace Commute.Presentation
         {
             if (!testing) bridge.WarmUp(600, finishWhenFilled: graph.Trips != null && !validation);
             simulationStartTick = traffic.Tick;
+            world.ResetWalkers(traffic);
             railway?.PhysicsStep(traffic, player, 0, auditTicks > 0 || testing);
             director.Begin(simulationStartTick);
             if (auditTicks > 0)
@@ -442,6 +444,7 @@ namespace Commute.Presentation
                         routeOffers.Update((traffic.Tick - simulationStartTick) * (double)Traffic.Dt, observedSpeed);
                 }
             }
+            world.MoveWalkers(traffic.Tick - 1 + Mathf.Clamp01(tickTime / Traffic.Dt));
             railway?.PhysicsStep(traffic, player, tickTime, auditTicks > 0 || testing);
         }
 
@@ -859,6 +862,11 @@ namespace Commute.Presentation
                 GUILayout.Label($"NPC {nearby.Id} to {nearby.Destination} via lane {nearby.Next}");
                 GUILayout.Label(nearby.StoppedTicks == 0 ? nearby.Decision :
                     $"{nearby.StopReason} ({nearby.StoppedTicks * Traffic.Dt:F1}s), blocker {nearby.BlockingId}");
+            }
+            if (graph.Crosswalks != null)
+            {
+                GUILayout.Label($"Crossings {traffic.Walkers.Count}   {traffic.CrossingReport}");
+                traffic.FarmRadius = Slider("Cattle radius (m)", traffic.FarmRadius, 25, 800);
             }
             paused = GUILayout.Toggle(paused, "Pause traffic");
             if (GUILayout.Button("Step traffic tick")) { paused = true; step = true; }

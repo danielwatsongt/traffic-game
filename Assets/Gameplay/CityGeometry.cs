@@ -38,7 +38,7 @@ namespace Commute.Gameplay
         public float GroundAt(float x, float z) => EarthHeight(x, z);
         public readonly Material Road, Stripe, Grass, Paint, Dark, Concrete;
         private readonly Material[] buildings;
-        private readonly Material green, red, signBlue, white, roof;
+        private readonly Material green, amber, red, signBlue, white, roof;
         private Material creek;
         private Font signFont;
         private Material signInk;
@@ -58,6 +58,7 @@ namespace Commute.Gameplay
             Dark = Tint(template, new Color(.10f, .16f, .19f));
             Concrete = Tint(template, new Color(.55f, .57f, .54f));
             green = Tint(template, new Color(.15f, .91f, .25f));
+            amber = Tint(template, new Color(1f, .68f, .025f));
             red = Tint(template, new Color(.93f, .13f, .08f));
             signBlue = Tint(template, new Color(.07f, .32f, .45f));
             white = Tint(template, new Color(.92f, .94f, .91f));
@@ -100,6 +101,7 @@ namespace Commute.Gameplay
                     elevatedSurfaceJunctions.Add(node);
             }
             foreach (string stage in Ground()) yield return stage;
+            CrossingFrontage();
             var stageTimer = System.Diagnostics.Stopwatch.StartNew();
             if (city.IsFreewayRevolution)
             {
@@ -311,7 +313,8 @@ namespace Commute.Gameplay
                 var aspect = model.SignalFor(lane);
                 if (currentSignals[i] == aspect) continue;
                 currentSignals[i] = aspect;
-                light.sharedMaterial = aspect == SignalAspect.Green ? green : red;
+                light.sharedMaterial = aspect == SignalAspect.Green ? green :
+                    aspect == SignalAspect.Amber ? amber : red;
                 if (arrow != null) arrow.enabled = aspect == SignalAspect.LeftArrow;
             }
         }
@@ -1225,6 +1228,7 @@ namespace Commute.Gameplay
             Object.Destroy(Dark);
             Object.Destroy(Concrete);
             Object.Destroy(green);
+            Object.Destroy(amber);
             Object.Destroy(red);
         }
 

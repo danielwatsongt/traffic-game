@@ -30,7 +30,7 @@ namespace Commute.Simulation
         public static int PastureGate(City.Street road) => (int)Math.Round((road.Pavement.Length - 1) * .79f);
 
         public static bool Rural(City city, City.Street road, Vector3 p) =>
-            !road.Freeway && !road.OneWay && !road.Distributor && !road.Structure &&
+            !road.Freeway && !road.OneWay && !road.Distributor &&
             road.Class is RoadClass.Local or RoadClass.Collector or RoadClass.Arterial &&
             city.LandUse(p.X, p.Z) == City.District.Rural;
 
@@ -50,7 +50,8 @@ namespace Commute.Simulation
             for (int id = 0; id < city.Streets.Count; id++)
             {
                 var r = city.Streets[id];
-                if (r.OneWay || r.Freeway || r.Distributor || r.Class == RoadClass.Ramp || r.Structure) continue;
+                if (r.OneWay || r.Freeway || r.Distributor || r.Class == RoadClass.Ramp ||
+                    r.Structure && city.StreetWorks[r] != StreetTreatment.FarmFence) continue;
                 var deck = r.Pavement;
                 CrossingSite Site(int i, CrossingKind kind)
                 {

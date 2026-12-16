@@ -6,7 +6,7 @@ namespace Commute.Gameplay
     public sealed partial class CityGeometry
     {
         private static int PastureGate(City.Street street) =>
-            Mathf.RoundToInt((street.Pavement.Length - 1) * .79f);
+            CrossingLayout.PastureGate(street);
 
         // A through stock lane at WestFarm and a smaller arable farm at
         // East Valley. Both use public road openings already in the layout.
