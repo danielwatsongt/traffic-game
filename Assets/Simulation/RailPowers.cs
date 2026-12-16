@@ -141,14 +141,18 @@ namespace Commute.Simulation
                         open = RunningTime(train, clear, train.Speed, target);
                     }
                 }
+                // A moving train or extra dwell must affect likely arrival.
+                // An early departure can catch fast vehicles in the brief
+                // opening before the natural timetable takes over.
+                bool departure = kind == RailAction.Timing;
                 if (order.Travel > 105 || order.Travel > band.Late + (x.Light ? 9 : 13) ||
-                    open + 2 < band.Fast) continue;
+                    (departure ? open + 2 < band.Fast : open + 4 < band.Likely)) continue;
                 return order;
             }
             return null;
         }
 
-        private Order FreightPlan(RailAction kind, int gate, ArrivalBand band)
+        private Order FreightPlan(RailAction kind, int gate, ArrivalBand band, bool reserved = false)
         {
             var x = layout.Crossings[gate];
             for (int dir = 1; dir >= -1; dir -= 2)
@@ -181,8 +185,10 @@ namespace Commute.Simulation
                 if (arrival > 330 || arrival > band.Late + 13) continue;
                 // Leave some of the closure behind the predicted encounter.
                 // Hold the proposal, never a visible train, while there is slack.
-                float desired = Math.Min(latest - 1, band.Likely - arrival - length / (DispatchSpeed * 3));
-                if (latest + arrival + length / DispatchSpeed < band.Fast) continue;
+                float desired = band.Likely - arrival - length / (DispatchSpeed * 3);
+                // Clamping long lead times to the maximum reservation caused
+                // H3 to reopen before arrival. Wait for a later observation.
+                if (!reserved && desired > latest) continue;
                 return new Order { Kind = kind, Train = free, Gate = gate, Direction = dir,
                     Travel = arrival, Length = length, Wait = Ticks(Math.Max(0, desired)) };
             }
@@ -233,7 +239,10 @@ namespace Commute.Simulation
                             freightOrder = order;
                             return EffectState.Pending;
                         }
-                        var current = FreightPlan(order.Kind, order.Gate, band);
+                        // A route cost refresh near the boundary can change
+                        // the central estimate. Revalidate physical feasibility
+                        // across the fast-to-late band without delaying again.
+                        var current = FreightPlan(order.Kind, order.Gate, band, reserved: true);
                         if (current == null || current.Direction != order.Direction ||
                             current.Travel + current.Length / DispatchSpeed + 3 < band.Fast)
                         {

@@ -16,6 +16,7 @@ internal static class RailPowerChecks
 
     public static int Run()
     {
+        if (Environment.GetCommandLineArgs().Contains("--survey")) return Survey();
         var graph = City.FreewayRevolution(197).Bake();
         var frames = Route(graph);
         var cases = new Scenario[] { new("timing", 500, 0), new("long", 500, 0), new("double", 400, 45),
@@ -26,14 +27,87 @@ internal static class RailPowerChecks
             Require(run == Trial(graph, frames, scenario, false, false), "replay " + scenario.Id);
             Trial(graph, frames, scenario, true, false);
         }
+        Combination(graph, frames);
         Console.WriteLine("PASS rail power replay, clearance, blocks, interlocks and disable");
         return 0;
     }
 
-    private static List<Pose> Route(RoadNetwork graph)
+    private static void Combination(RoadNetwork graph, List<Pose> frames)
+    {
+        var sim = new Traffic(graph, 197, 0);
+        var gps = new Navigation(graph);
+        var d = new GodDirector(197, new CommuteSensor());
+        RailPowers.Register(d);
+        for (int i = 0; i < 400; i++) sim.Step(Empty);
+        d.Begin(sim.Tick);
+        d.Command("Intensity", "", 100);
+        d.Command("Solo", "rail-stall");
+        bool both = false;
+        for (int tick = 0; tick < 3100; tick++)
+        {
+            // Change the observed approach after the first order, like moving
+            // a test vehicle to the next site. Both services run continuously.
+            if (tick == 200)
+            {
+                d.Command("Solo", "rail-dwell");
+                d.Command("Trigger", "rail-dwell");
+            }
+            var p = frames[(tick < 200 ? 105 : 195) * 20 + tick];
+            sim.Step(Empty);
+            gps.Update(sim, p.Lane, graph.Lanes[p.Lane].Length - p.Along, 0);
+            d.Step(sim, p.Lane, p.Along, p.Speed, 900, gps);
+            both |= d.Active.Count == 2;
+            foreach (var gate in sim.Rail.Gates)
+                Require(!gate.Occupied || gate.Protected, "combined gate protection");
+        }
+        Require(both && d.Starts == 2 && d.Active.Count == 0 && d.Reserved == 0 &&
+            d.Powers.Count(p => p.Holds > 0) == 2, "combined freight and light service");
+    }
+
+    private static int Survey()
+    {
+        foreach (int seed in new[] { 197, 311 })
+        foreach (var preference in new[] { RoutePreference.Arterial, RoutePreference.Freeway, RoutePreference.Backroads })
+        {
+            var graph = City.FreewayRevolution(seed).Bake();
+            var sim = new Traffic(graph, seed, 1000);
+            sim.ConfigureFleet(seed);
+            var suite = new DirectorSuite(seed);
+            var d = suite.Director;
+            var gps = new Navigation(graph, suite.Reporting);
+            var offers = new RouteOffers(gps);
+            var frames = Route(graph, preference, .82f);
+            for (int i = 0; i < 600; i++) sim.Step(Empty);
+            sim.InitialFill = false;
+            d.Begin(sim.Tick);
+            d.Command("Intensity", "", 100);
+            var sites = graph.Rail.Crossings.Where(x => x.Lanes.Any(b =>
+                frames.Any(p => p.Lane == b.Lane && Math.Abs(p.Along - b.Stop) < 1))).Select(x => x.Id);
+            foreach (var p in frames)
+            {
+                var lane = graph.Lanes[p.Lane];
+                sim.VisibilityCenter = lane.At(p.Along, out _);
+                sim.Step(Empty);
+                gps.Update(sim, p.Lane, lane.Length - p.Along, (int)preference);
+                d.Step(sim, p.Lane, p.Along, p.Speed, 900 - d.Tick * Traffic.Dt, gps, offers);
+                offers.Update(d.Tick * Traffic.Dt, p.Speed);
+            }
+            d.Command("Enable", "", 0);
+            var rail = d.Powers.Where(p => p.Id.StartsWith("rail-")).ToArray();
+            Console.WriteLine($"seed={seed} route={preference} seconds={frames.Count * Traffic.Dt:F1} " +
+                $"sites=[{string.Join(",", sites)}] reserved={rail.Sum(p => p.Reservations)} " +
+                $"started={rail.Sum(p => p.Starts)} exposed={rail.Sum(p => p.Encounters)}");
+            foreach (var e in d.Events.Where(e => e.Kind == "Outcome" && e.Text.StartsWith("rail-")))
+                Console.WriteLine(e);
+        }
+        return 0;
+    }
+
+    private static List<Pose> Route(RoadNetwork graph, RoutePreference choice = RoutePreference.Arterial,
+        float speedFactor = 1)
     {
         int first = graph.Route(graph.Home, graph.Work, l => l.Length / l.Speed)[0];
-        var route = new PlayerRouting(graph).Search(null, first, 0, -1, -1, RoutePreference.Arterial, null);
+        var route = new PlayerRouting(graph).Search(null, first, 0, -1, -1, choice, null);
         var frames = new List<Pose>();
         for (int i = 0; i < route.Legs.Count; i++)
         {
@@ -55,8 +129,9 @@ internal static class RailPowerChecks
 
         void Add(Lane lane, float start, float end)
         {
-            for (float x = start; x < end; x += lane.Speed * Traffic.Dt)
-                frames.Add(new Pose(lane.Id, x, lane.Speed));
+            float speed = lane.Speed * speedFactor;
+            for (float x = start; x < end; x += speed * Traffic.Dt)
+                frames.Add(new Pose(lane.Id, x, speed));
         }
     }
 
