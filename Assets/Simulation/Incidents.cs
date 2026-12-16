@@ -148,7 +148,7 @@ namespace Commute.Simulation
         {
             var lane = Network.Lanes[hold.Lane];
             var car = hold.Car;
-            int holdTicks = (int)((9 + 12 * severity) / Dt);
+            int holdTicks = (int)((4 + 14 * severity * severity) / Dt);
             int ticks = (int)Math.Ceiling((car.Speed - hold.Limit) / IncidentBraking / Dt) + holdTicks + 20;
             int settledAt = -1, lost = 0;
             string detail = $"road {lane.Road}, lane {hold.Lane}, bypass {hold.Bypass}";

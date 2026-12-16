@@ -352,7 +352,10 @@ namespace Commute.Simulation
             if (arrived && !stopped) { stopped = true; Clear(); }
             edges.Clear();
             if (!stopped && Enabled && Intensity != 0)
+            {
                 foreach (var sensor in sensors) if (sensor.Observe(c)) edges.Add(sensor);
+                if (primary is not CommuteSensor && c.Ahead.Length > 0) c.Corridor.FromLaneSequence(c);
+            }
             for (int i = active.Count - 1; i >= 0; i--) Advance(active[i]);
             if (stopped || !Enabled || Intensity == 0) return;
             units = Math.Min(Capacity * 2000, units + RegenUnits);
