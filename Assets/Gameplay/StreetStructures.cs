@@ -120,8 +120,7 @@ namespace Commute.Gameplay
 
         private static bool FarmAccess(City.Street street, int i)
         {
-            float fraction = (float)i / (street.Pavement.Length - 1);
-            return fraction > .76f && fraction < .81f;
+            return City.PastureOpening(street, i);
         }
 
         private void FieldEdge(City.Street street, bool farm)

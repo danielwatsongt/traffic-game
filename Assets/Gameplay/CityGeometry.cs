@@ -813,12 +813,8 @@ namespace Commute.Gameplay
             int last = generatedCity && terminalDecks.Contains(street.To) ? 0 : trim;
             for (int i = first; i < deck.Length - 1 - last; i++)
             {
-                if (CrossingOpening(street, i)) continue;
-                if (city.StreetWorks?[street] == StreetTreatment.FarmFence &&
-                    FarmAccess(street, i)) continue;
-                if (city.IsFreewayRevolution && street.Class == RoadClass.Ramp &&
-                    deck[i].Y - city.GroundAt(deck[i].X, deck[i].Z) < 2.6f &&
-                    deck[i + 1].Y - city.GroundAt(deck[i + 1].X, deck[i + 1].Z) < 2.6f) continue;
+                if (side != 0 && !city.SideBarrier(street, i)) continue;
+                if (side == 0 && CrossingOpening(street, i)) continue;
                 bool parapet = city.StreetWorks != null &&
                     StreetWorks.Parapet(city.StreetWorks[street], deck[i]);
                 GuardrailSegment(Unity(City.DeckPoint(street, i, side + (inset?[i] ?? 0))),

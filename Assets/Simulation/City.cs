@@ -306,8 +306,8 @@ namespace Commute.Simulation
                 return ConvexOutline(edge, origin);
             }).ToArray();
             var network = new RoadNetwork(junctions, lanes.ToArray(), Controls.ToArray(), Home, Work, JunctionEdges, Trips);
-            network.BindConstraints(this);
             if (IsFreewayRevolution) network.Rail = Rail = new RailLayout(this, network);
+            network.BindConstraints(this);
             if (IsFreewayRevolution) network.Crosswalks = new CrossingLayout(this, network);
             return network;
         }

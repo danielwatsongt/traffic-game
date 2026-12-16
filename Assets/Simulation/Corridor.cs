@@ -3,6 +3,32 @@ using System.Collections.Generic;
 
 namespace Commute.Simulation
 {
+    public sealed partial class City
+    {
+        public static bool PastureOpening(Street street, int segment)
+        {
+            float fraction = (float)segment / (street.Pavement.Length - 1);
+            return fraction > .76f && fraction < .81f;
+        }
+
+        // One source for generated side rails and the physical targeting survey.
+        public bool SideBarrier(Street street, int segment)
+        {
+            if (!street.Elevated && !(IsFreewayRevolution &&
+                (street.Freeway || street.Class == RoadClass.Ramp))) return false;
+            if (StreetWorks?[street] == StreetTreatment.FarmFence && PastureOpening(street, segment)) return false;
+            var a = street.Pavement[segment];
+            var b = street.Pavement[segment + 1];
+            if (IsFreewayRevolution && street.Class == RoadClass.Ramp &&
+                a.Y - GroundAt(a.X, a.Z) < GuardrailDrop && b.Y - GroundAt(b.X, b.Z) < GuardrailDrop) return false;
+            if (Rail != null)
+                foreach (var x in Rail.Crossings)
+                    if (Streets[x.Road] == street &&
+                        System.Numerics.Vector3.Distance((a + b) * .5f, x.Position) < x.HalfWidth + 6) return false;
+            return true;
+        }
+    }
+
     // A roadside treatment is evidence about likely escapes, never an exclusion zone.
     public readonly struct RoadConstraint
     {
@@ -18,10 +44,12 @@ namespace Commute.Simulation
             Grade = forward.Y;
             District = city.LandUse(point.X, point.Z);
             Treatment = city.StreetWorks?[road] ?? StreetTreatment.None;
-            Guarded = (road.Elevated || road.Structure) &&
-                point.Y - city.GroundAt(point.X, point.Z) >= City.GuardrailDrop;
+            int i = Array.BinarySearch(lane.Distances, at);
+            int segment = Math.Clamp(i < 0 ? ~i - 1 : i, 0, road.Pavement.Length - 2);
+            if (lane.From != road.From) segment = road.Pavement.Length - 2 - segment;
+            Guarded = city.SideBarrier(road, segment);
             Shoulder = road.HasParking ? 2.75f : road.Shoulder;
-            Opposing = !road.OneWay && !road.Shared;
+            Opposing = !road.OneWay && !road.Shared && road.Class != RoadClass.Freeway;
             Lanes = road.Lanes;
             Storage = (int)(lane.Length / 7);
             Exits = 0;
@@ -51,7 +79,7 @@ namespace Commute.Simulation
             roadside = new RoadConstraint[Lanes.Length][];
             foreach (var lane in Lanes)
             {
-                int count = Math.Max(1, (int)Math.Ceiling(lane.Length / 20));
+                int count = Math.Max(1, (int)Math.Ceiling(lane.Length / 5));
                 var sections = roadside[lane.Id] = new RoadConstraint[count];
                 for (int j = 0; j < count; j++)
                     sections[j] = new RoadConstraint(city, this, lane, lane.Length * (j + .5f) / count);

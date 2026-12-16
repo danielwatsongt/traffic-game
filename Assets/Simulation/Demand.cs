@@ -75,7 +75,9 @@ namespace Commute.Simulation
             for (int n = 0; n < b.Sources.Count; ++n)
             {
                 var feeder = b.Sources[b.Cursor++ % b.Sources.Count];
-                if (!OriginHidden(feeder.from) || Tick + feeder.lead / Dt > b.ArrivalTick + 180) continue;
+                float timeLeft = (b.ArrivalTick - Tick) * Dt;
+                if (!OriginHidden(feeder.from) || feeder.lead > timeLeft + 9 ||
+                    timeLeft > feeder.lead * 1.35f + 45) continue;
                 var route = GetRoute(feeder.from, feeder.to);
                 if (route.Length == 0 || !HasDemandRoom(route[0])) continue;
                 // Recheck the live OD route after every cache expiration.
@@ -159,7 +161,7 @@ namespace Commute.Simulation
             blocker = null;
             var target = Network.Lanes[bias.Corridor];
             int duration = Math.Clamp(bias.ArrivalTick - Tick + 180, 400, 4050);
-            bias.AcceptUntil = Tick + Math.Min(duration, 800);
+            bias.AcceptUntil = bias.ArrivalTick;
             int lost = 0;
             int Queue()
             {
@@ -172,13 +174,18 @@ namespace Commute.Simulation
             var effect = new Intervention($"Demand J{target.To}", Describe(), duration, null,
                 () => { if (demandBias == bias) demandBias = null; })
             {
-                Timeout = 240, TargetLane = bias.Corridor, TargetAlong = target.Length,
+                Timeout = Math.Min(1400, duration), TargetLane = bias.Corridor, TargetAlong = target.Length,
                 Effective = () => bias.Arrivals > 0 && Queue() > 0
             };
             effect.Advance = context =>
             {
                 lost = context.Corridor.Confirmed && context.Corridor.Contains(bias.Corridor) ? 0 : lost + 1;
                 if (Target <= 0 || lost > 80) return EffectState.Finished;
+                if (Tick % 20 == 0 && context.Corridor.TryArrival(bias.Corridor, target.Length, out var eta))
+                {
+                    int predicted = Tick + (int)(Math.Min(eta.Likely, eta.Fast * 1.3f + 12) / Dt);
+                    bias.ArrivalTick += Math.Clamp(predicted - bias.ArrivalTick, -80, 40);
+                }
                 demandBias = bias;
                 if (!DemandStorage(bias.Corridor)) bias.AcceptUntil = Tick;
                 for (int i = bias.Inbound.Count - 1; i >= 0; --i)

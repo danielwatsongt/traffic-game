@@ -25,7 +25,7 @@ namespace Commute.Simulation
                 c.PreviousLane >= 0 && c.Tick - c.ChangedAt < 100;
 
             public override float Fit(DirectorContext c) =>
-                mode == Mode.Pace && RecentChange(c) ? 2.4f : mode == Mode.Yield ? 1.65f : 1;
+                mode == Mode.Pace && RecentChange(c) ? 1.65f : mode == Mode.Yield ? .85f : 1;
 
             private static bool Valid(Driver car, int lane) =>
                 car.Kind == VehicleKind.Car && car.Character == null &&
@@ -100,6 +100,16 @@ namespace Commute.Simulation
                     }
                 }
                 if (driver == null) return null;
+                if (c.Corridor.TryArrival(driver.Lane, driver.Along, out var band))
+                {
+                    // Reject distant preferences which cannot affect the approaching driver.
+                    float reach = mode == Mode.Hesitate ? 4 : 9 + c.Severity * 5;
+                    if (band.Fast > reach || band.Likely > reach * 1.8f)
+                    {
+                        blocker = "Driver will leave before encounter";
+                        return null;
+                    }
+                }
                 blocker = null;
                 return Modify(c, driver, former, destination);
             }
@@ -109,7 +119,7 @@ namespace Commute.Simulation
                 int lane = car.Lane, generation = car.TripGeneration, start = c.Tick;
                 int previous = former?.Lane ?? -1, formerTrip = former?.TripGeneration ?? -1;
                 float severity = c.Severity;
-                int duration = mode == Mode.Hesitate ? 56 : 90 + (int)(severity * 95);
+                int duration = mode == Mode.Hesitate ? 80 : 105 + (int)(severity * 165);
                 string detail = $"road {c.Traffic.Network.Lanes[lane].Road}, lane {lane}";
                 if (former != null) detail += $", old lane {previous} NPC #{former.Id} recovers";
                 if (destination >= 0) detail += $" toward lane {destination} if clear";
