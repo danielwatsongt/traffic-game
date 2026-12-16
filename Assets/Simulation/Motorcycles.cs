@@ -100,6 +100,7 @@ namespace Commute.Simulation
         {
             splitLanes.Remove(car.Lane);
             splitLanes.Remove(car.SplitLane);
+            car.SplitLead = car.MergeYield = null;
             car.SplitLane = -1;
             car.SplitTick = car.SplitReturn = 0;
             car.FleetLimit = float.PositiveInfinity;
@@ -138,6 +139,27 @@ namespace Commute.Simulation
                 if (Math.Abs(delta) < PairLength(car, bike) + 1 + Math.Max(0, closing) * 1.6f) return false;
             }
             return true;
+        }
+
+        // Ask one follower with braking room to leave a merging slot. A rider
+        // waiting between two saturated queues might otherwise miss every
+        // discharge wave. Cars already abreast continue past normally.
+        private void RequestReentry(Driver bike)
+        {
+            var waiting = bike.MergeYield;
+            if (waiting != null && waiting.Lane == bike.Lane && !waiting.Displaced &&
+                !waiting.InJunction && waiting.Along < bike.Along && waiting.Decision != "Arrived") return;
+            bike.MergeYield = null;
+            var cars = occupancy[bike.Lane];
+            for (int i = Ahead(bike.Lane, bike.Along) - 1; i >= 0; i--)
+            {
+                var other = cars[i];
+                if (other == bike || other.Lane != bike.Lane || other.PreviousLane >= 0) continue;
+                float room = bike.Along - other.ObservedAlong - PairLength(other, bike);
+                if (room < 1.5f + other.ObservedSpeed * (.75f + other.ObservedSpeed / 6)) continue;
+                bike.MergeYield = other;
+                return;
+            }
         }
 
         private void StepRiders()
@@ -198,7 +220,11 @@ namespace Commute.Simulation
                         bike.Maneuver = "Merging back";
                         bike.FleetLimit = float.PositiveInfinity;
                     }
-                    else if (returnSoon) bike.Maneuver = "Waiting for re-entry";
+                    else if (returnSoon)
+                    {
+                        bike.Maneuver = "Waiting for re-entry";
+                        if (bike.StoppedTicks > 10) RequestReentry(bike);
+                    }
                 }
             }
         }

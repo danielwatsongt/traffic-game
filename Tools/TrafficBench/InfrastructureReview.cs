@@ -20,6 +20,7 @@ internal static class InfrastructureReview
             service.Request(false, 1);
         }
         int simultaneous = 0, violations = 0, maxStopped = 0, completed = 0;
+        int splitWait = 0, splitId = -1, splitLane = -1;
         var durations = new double[seconds * 20];
         for (int tick = 0; tick < durations.Length + 12000; tick++)
         {
@@ -82,6 +83,14 @@ internal static class InfrastructureReview
                 }
             }
             simultaneous = Math.Max(simultaneous, closed);
+            if (tick % 20 == 0)
+                foreach (var rider in sim.Drivers)
+                    if (rider.Splitting && rider.StoppedTicks > splitWait)
+                    {
+                        splitWait = rider.StoppedTicks;
+                        splitId = rider.Id;
+                        splitLane = rider.Lane;
+                    }
             if (tick % 12000 == 11999)
             {
                 var oldest = sim.Drivers.MaxBy(c => c.StoppedTicks);
@@ -91,6 +100,7 @@ internal static class InfrastructureReview
             }
         }
         Array.Sort(durations);
+        Console.WriteLine($"Longest sampled split stop {splitWait * Traffic.Dt:F1}s rider={splitId} lane={splitLane}");
         bool passed = violations == 0;
         for (int i = 0; i < gates.Length; i++)
         {

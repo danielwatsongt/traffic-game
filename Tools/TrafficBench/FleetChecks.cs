@@ -52,6 +52,7 @@ internal static class FleetChecks
             Bike(freeway, true);
         }
         Bike(false, false, true);
+        SaturatedReentry();
         Console.WriteLine("PASS collection, elevated freeway / surface filtering, merge fallback, solo and replay");
         foreach (int count in new[] { 1000, 3000, 5000 })
         foreach (bool mixed in new[] { false, true })
@@ -279,6 +280,27 @@ internal static class FleetChecks
             Headway = 1.5f, Route = new[] { 2 }, Destination = 2 };
         t.Drivers.Add(car);
         return car;
+    }
+
+    private static void SaturatedReentry()
+    {
+        // Regression for rider #3107 on lane 370 under 5k pressure, seed 311.
+        // A nose-to-tail discharge must leave room ahead of one safe follower.
+        var t = new Traffic(Straight(false), 311, 0);
+        t.ConfigureFleet(311);
+        var lane = t.Network.Lanes[0];
+        while (t.SignalFor(lane) != SignalAspect.Red) t.Step(Empty);
+        var bike = Add(t, 0, 610);
+        bike.Kind = VehicleKind.Bike;
+        for (int i = 0; i < 13; i++) Add(t, 0, 697.75f - i * 6.25f);
+        bool courtesy = false;
+        for (int i = 0; i < 2700; i++)
+        {
+            t.Step(Empty);
+            courtesy |= bike.MergeYield != null;
+            if (bike.InJunction || bike.Lane != 0) break;
+        }
+        Require(courtesy && !bike.Splitting && (bike.InJunction || bike.Lane != 0), $"Saturated queue re-entry courtesy={courtesy} starts={t.FilterStarts} pos={bike.Along} reason={bike.StopReason} mode={bike.Maneuver}");
     }
 
     private static int Bike(bool freeway, bool solo, bool narrow = false)

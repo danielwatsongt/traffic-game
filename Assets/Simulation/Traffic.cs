@@ -54,7 +54,7 @@ namespace Commute.Simulation
         internal int SplitTick, SplitReturn;
         internal bool Encouraged;
         internal float SplitEnd;
-        internal Driver SplitLead;
+        internal Driver SplitLead, MergeYield;
         public NamedDriver Character;
         public bool Revving, Encountered;
         public int Indicator, Relocations;
@@ -632,7 +632,7 @@ namespace Commute.Simulation
             float along = station ?? Station(car, lane);
             var cars = occupancy[lane];
             int next = Ahead(lane, along);
-            while (next < cars.Count && IsFiltering(cars[next])) next++;
+            while (next < cars.Count && IsFiltering(cars[next]) && cars[next].MergeYield != car) next++;
             if (next < cars.Count && !(lane == car.Lane && IsFiltering(car)))
             {
                 var leader = cars[next];
