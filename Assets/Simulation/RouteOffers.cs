@@ -46,6 +46,7 @@ namespace Commute.Simulation
         private int decisionSourceTick;
 
         public RouteOffer Pending { get; private set; }
+        internal string Rejection { get; private set; }
         public string Provenance => lastOffer == null ? "None" :
             $"{outcome} · {navigation.ReportingProviderName} · {lastOffer.Description}\n" +
             $"Report tick {lastOffer.OfferedSourceTick} at offer, {decisionSourceTick} latest";
@@ -88,6 +89,7 @@ namespace Commute.Simulation
 
         internal void Propose(PlayerRoute route, double now, float speed)
         {
+            Rejection = "cooldown, pending card or inactive guidance";
             if (Pending != null || now < nextOfferAt || expiry <= 0 || navigation.Status != NavigationStatus.EnRoute) return;
             var report = navigation.ReportedTraffic;
             if (report == null) return;
@@ -95,7 +97,9 @@ namespace Commute.Simulation
             float openingLead = leadTime + Math.Min(2, expiry);
             if (!Compare(route, speed, openingLead, out int divergence, out float currentEta, out float alternativeEta))
                 return;
+            Rejection = "already offered";
             if (!shownCorridors.Add(Corridor(route, divergence))) return;
+            Rejection = null;
 
             string road = RouteGuidance.Label(route.Network.Lanes[route.Legs[divergence].EntryLane]);
             Pending = new RouteOffer(route, navigation.RouteRevision, now + expiry, $"Via {road}", report.SourceTick);
@@ -162,15 +166,21 @@ namespace Commute.Simulation
             currentEta = alternativeEta = 0;
             var active = navigation.ActiveRoute;
             var report = navigation.ReportedTraffic;
+            Rejection = "no legal onward alternative";
             if (active == null || report == null || !navigation.CanOfferForward(route)) return false;
 
             divergence = Divergence(active, route);
+            Rejection = "same corridor";
             if (divergence < 1) return false;
 
             currentEta = navigation.EstimateRouteSeconds(report, active);
             alternativeEta = navigation.EstimateRouteSeconds(report, route);
-            return currentEta > alternativeEta && currentEta - alternativeEta >= minimumSavings &&
-                navigation.HasOfferLead(active, route, divergence, requiredLead, speed);
+            Rejection = "insufficient savings";
+            if (!(currentEta > alternativeEta && currentEta - alternativeEta >= minimumSavings)) return false;
+            Rejection = "insufficient decision lead";
+            if (!navigation.HasOfferLead(active, route, divergence, requiredLead, speed)) return false;
+            Rejection = null;
+            return true;
         }
 
         private int Divergence(PlayerRoute active, PlayerRoute alternative)

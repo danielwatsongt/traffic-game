@@ -18,6 +18,7 @@ namespace Commute.Simulation
         public readonly Corridor Corridor = new();
         public string Reason = "waiting for a road";
         public bool Choice;
+        public bool DebugRequest { get; internal set; }
     }
 
     public interface IDirectorSensor
@@ -378,6 +379,7 @@ namespace Commute.Simulation
             {
                 if (!edges.Contains(p.Sensor ?? primary)) continue;
                 bool manual = Trigger == p.Id || Trigger == "*";
+                c.DebugRequest = manual || Overrides && p.Percent == 100;
                 string block = null;
                 if (active.Count >= 3) block = "Concurrency cap";
                 else if (active.Exists(r => r.Power.Group == p.Group)) block = "Group busy";
