@@ -16,7 +16,7 @@ namespace Commute.Simulation
     {
         // Only successful normal trips become candidates. The routing cache clears every
         // ten seconds, so retain a bounded window of immutable route arrays across clears.
-        private readonly int[][] recentTrips = new int[256][];
+        private readonly int[][] recentTrips = new int[512][];
         private int tripCursor;
         private DemandBias demandBias;
         public int DirectedTrips { get; private set; }
@@ -113,8 +113,8 @@ namespace Commute.Simulation
             {
                 int id = leg.DepartureLane;
                 var lane = Network.Lanes[id];
-                if (!c.Corridor.TryArrival(id, lane.Length, out var band) || band.Fast > 90) break;
-                float eta = Math.Min(band.Likely, band.Fast + 18);
+                if (!c.Corridor.TryArrival(id, lane.Length, out var band) || band.Fast > 145) break;
+                float eta = Math.Min(band.Likely, band.Fast * 1.3f + 12);
                 if (eta < 12 || !DemandStorage(id)) continue;
                 float baseScore = Network.Constraints(id, lane.Length * .8f).Constraint * 8 +
                     (lane.Class == RoadClass.Ramp || Network.Controls[lane.To] == Control.Merge ? 5 : 0);
@@ -130,12 +130,12 @@ namespace Commute.Simulation
                     for (int i = 0; i < Math.Min(10, route.Length); i++)
                     {
                         var via = Network.Lanes[route[i]];
-                        lead += Cost(via);
+                        lead += Cost(via) + Math.Min(6, Count(via.Id) * .4f);
                         if (lead > eta + 5) break;
                         if (via.To != lane.To || !DemandStorage(via.Id)) continue;
                         if (via.Road != lane.Road && Network.Controls[lane.To] == Control.Priority) continue;
                         float score = baseScore + (via.Road == lane.Road ? 10 : 0) -
-                            Math.Abs(eta - lead - 16) * .24f - eta * .05f;
+                            Math.Abs(eta - lead - 30) * .18f - lead * .11f;
                         candidates.Add((-score, id, from, to, lead));
                         if (score > best)
                         {
@@ -158,7 +158,7 @@ namespace Commute.Simulation
                 }
             blocker = null;
             var target = Network.Lanes[bias.Corridor];
-            int duration = Math.Clamp(bias.ArrivalTick - Tick + 180, 400, 2200);
+            int duration = Math.Clamp(bias.ArrivalTick - Tick + 180, 400, 4050);
             bias.AcceptUntil = Tick + Math.Min(duration, 800);
             int lost = 0;
             int Queue()
@@ -167,7 +167,7 @@ namespace Commute.Simulation
                 foreach (var car in occupancy[bias.Corridor]) if (car.Speed < 2) count++;
                 return count;
             }
-            string Describe() => $"J{target.To} feeders={bias.Sources.Count} trips={bias.Count}/{bias.Limit} " +
+            string Describe() => $"J{target.To} feeders={bias.Sources.Count} lead={bias.Sources[0].lead:F0}s trips={bias.Count}/{bias.Limit} " +
                 $"arrived={bias.Arrivals} localQueue={Queue()}";
             var effect = new Intervention($"Demand J{target.To}", Describe(), duration, null,
                 () => { if (demandBias == bias) demandBias = null; })

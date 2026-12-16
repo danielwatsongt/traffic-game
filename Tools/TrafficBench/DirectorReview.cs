@@ -27,6 +27,10 @@ internal static class DirectorReview
         int intensity = Number("--intensity", 100, 0, 100);
         var poses = Probe(graph, choice);
         var powers = new DirectorSuite(seed).Director.Powers.Select(p => p.Id).ToArray();
+        // Site-specific powers have dedicated activation and exposure fixtures. A legal
+        // freeway pose loop cannot park, walk a crosswalk or encounter a grade crossing.
+        string[] roadPowers = { "cut-in", "demand", "gap", "gps.bias", "gps.offer", "gps.stale",
+            "hesitate", "pace", "restriction", "signal", "stall", "yield" };
         Console.WriteLine($"Director fixture v1 seed={seed} preference={(RoutePreference)choice} " +
             $"lapTicks={poses.Count} seconds={seconds} registered={string.Join(",", powers)}");
         string solo = Option("--solo", "");
@@ -38,7 +42,7 @@ internal static class DirectorReview
         bool passed = true;
         foreach (int count in matrix ? new[] { 1000, 3000, 5000 } : new[] { density })
         foreach (int level in parity ? new[] { 0 } : matrix ? new[] { 0, 25, 50, 75, 100 } : new[] { intensity })
-        foreach (string id in all ? powers : new[] { solo })
+        foreach (string id in all ? roadPowers : new[] { solo })
         {
             var first = Trial(count, level, id, args.Contains("--disabled"));
             if (!parity && !args.Contains("--replay")) continue;
@@ -62,6 +66,7 @@ internal static class DirectorReview
             var suite = new DirectorSuite(seed);
             var d = suite.Director;
             var sim = new Traffic(graph, seed, count);
+            if (graph.Trips != null && !args.Contains("--car-only")) sim.ConfigureFleet(seed);
             var gps = new Navigation(graph, suite.Reporting);
             var offers = new RouteOffers(gps);
             for (int i = 0; i < 600; i++) sim.Step(Array.Empty<Obstacle>());
@@ -77,7 +82,7 @@ internal static class DirectorReview
             }
             int ticks = seconds * 20;
             // Follow the release for at least one complete signal cycle.
-            const int drain = 1000;
+            const int drain = 1800;
             var trace = new Fingerprint[ticks + drain];
             var time = new double[ticks];
             var prior = new Dictionary<int, Sample>(count);
@@ -125,6 +130,7 @@ internal static class DirectorReview
                     foreach (var e in d.Events)
                         if (e.Sequence > eventNumber)
                         {
+                            if (args.Contains("--trace")) Console.WriteLine(e);
                             Mix(ref decisions, e.Tick);
                             foreach (char ch in e.Kind) Mix(ref decisions, ch);
                             foreach (char ch in e.Text) Mix(ref decisions, ch);
@@ -132,6 +138,28 @@ internal static class DirectorReview
                     eventNumber = d.Sequence;
                 }
                 stopped = 0;
+                if (sim.Rail is { } rail)
+                {
+                    foreach (var train in rail.Trains)
+                    {
+                        Mix(ref physical, train.Active ? train.Direction : 0);
+                        Mix(ref physical, BitConverter.SingleToInt32Bits(train.Center));
+                        Mix(ref physical, BitConverter.SingleToInt32Bits(train.Speed));
+                        Mix(ref physical, BitConverter.SingleToInt32Bits(train.Length));
+                        Mix(ref physical, train.Block);
+                    }
+                    foreach (var gate in rail.Gates)
+                    {
+                        Mix(ref physical, (int)gate.Phase);
+                        Mix(ref physical, gate.TrainId);
+                    }
+                }
+                foreach (var actor in sim.Walkers)
+                {
+                    Mix(ref physical, actor.Serial);
+                    Mix(ref physical, BitConverter.SingleToInt32Bits(actor.Offset(0, sim.Tick)));
+                }
+                Mix(ref decisions, d.Reserved);
                 foreach (var car in sim.Drivers)
                 {
                     if (car.Speed < .25f) stopped++;
@@ -146,6 +174,12 @@ internal static class DirectorReview
                     }
                     prior[car.Id] = new Sample(car.Lane, car.InJunction ? car.Next : -1, position);
                     Mix(ref physical, car.Id);
+                    Mix(ref physical, (int)car.Kind);
+                    Mix(ref physical, car.SplitLane);
+                    if (car.Character != null)
+                        foreach (char ch in car.Character.Id) Mix(ref physical, ch);
+                    Mix(ref physical, BitConverter.SingleToInt32Bits(position.X));
+                    Mix(ref physical, BitConverter.SingleToInt32Bits(position.Z));
                     Mix(ref physical, car.Lane);
                     Mix(ref physical, BitConverter.SingleToInt32Bits(car.Along));
                     Mix(ref physical, BitConverter.SingleToInt32Bits(car.Speed));
@@ -163,10 +197,17 @@ internal static class DirectorReview
                 $"solo={isolated} opportunities={d.Opportunities} starts={d.Starts} busy={busy * 100d / ticks:F1}% " +
                 $"powers=[{string.Join(",", d.Powers.Select(p => $"{p.Id}={p.Starts}"))}] " +
                 $"offers={cards} maxEtaError={peakError:F1}s journeys={clearTrips - startTrips}+{sim.CompletedJourneys - clearTrips} " +
-                $"stopped(peak/clear/+50s)={stopPeak}/{atClear}/{stopped} jumps={jumps} illegal={illegal} " +
+                $"stopped(peak/clear/+90s)={stopPeak}/{atClear}/{stopped} jumps={jumps} illegal={illegal} " +
+                $"directed={sim.DirectedTrips} arrived={sim.DirectedArrivals} " +
+                $"holds={d.Powers.Sum(p => p.Holds)} exposed={d.Powers.Sum(p => p.Encounters)} " +
+                $"misses={d.Powers.Sum(p => p.Misses)} failed={d.Powers.Sum(p => p.Cancelled)} " +
                 $"activeAfter={d.Active.Count} reservedAfter={d.Reserved} " +
                 $"p50/95/99ms={time[ticks/2]:F3}/{time[ticks*95/100]:F3}/{time[ticks*99/100]:F3} B/tick={bytes/ticks} " +
                 $"traffic={physical:x16} guidance={guidance:x16} events={decisions:x16}");
+            if (args.Contains("--outcomes"))
+                foreach (var p in d.Powers.Where(p => p.Reservations > 0))
+                    Console.WriteLine($"POWER {p.Id} reserved={p.Reservations} started={p.Starts} held={p.Holds} " +
+                        $"seen={p.Encounters} missed={p.Misses} exposure={p.EncounterSeconds:F1}s deficit={p.SpeedDeficitMeters:F1}m");
             if (!ok) Console.WriteLine(string.Join(Environment.NewLine, d.Events.TakeLast(5)));
             return trace;
         }
