@@ -180,7 +180,7 @@ namespace Commute.Gameplay
             }
             foreach (var view in views.Values)
             {
-                if (!view.Car.Displaced) continue;
+                if (!view.Car.Displaced || view == pursuer) continue;
                 var body = view.Body;
                 if (time - view.ImpactTime < 2 || body.linearVelocity.magnitude > .38f ||
                     body.angularVelocity.magnitude > .5f ||
@@ -416,7 +416,7 @@ namespace Commute.Gameplay
                 var created = view;
                 obj.AddComponent<TrafficCollisionRelay>().OnContact = other =>
                 {
-                    if (observeOnly || other != player.Body) return;
+                    if (observeOnly || (other != player.Body && (pursuer == null || other != pursuer.Body))) return;
                     if (!created.Car.Displaced) EnterPhysics(created);
                     else
                     {
@@ -451,6 +451,7 @@ namespace Commute.Gameplay
         public void PhysicsStep()
         {
             time += Time.fixedDeltaTime;
+            DrivePursuit();
             foreach (var view in views.Values)
             {
                 if (view.Car.Displaced)

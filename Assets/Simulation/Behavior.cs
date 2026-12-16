@@ -28,6 +28,7 @@ namespace Commute.Simulation
                 mode == Mode.Pace && RecentChange(c) ? 2.4f : mode == Mode.Yield ? 1.65f : 1;
 
             private static bool Valid(Driver car, int lane) =>
+                car.Kind == VehicleKind.Car && car.Character == null &&
                 car.Lane == lane && car.PreviousLane < 0 && !car.InJunction && !car.Displaced &&
                 !car.SurfaceCommitted && car.Decision != "Arrived";
 
