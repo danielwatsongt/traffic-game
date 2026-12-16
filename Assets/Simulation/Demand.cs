@@ -1,11 +1,13 @@
 ﻿using System;
 using System.Numerics;
+using System.Collections.Generic;
 
 namespace Commute.Simulation
 {
     public sealed class DemandPower : DirectorPower
     {
         public DemandPower() : base("demand", "Corridor demand", "demand", 13, 340, .68f) { }
+        public override float Fit(DirectorContext c) => 1.5f;
         public override Intervention Propose(DirectorContext context, out string blocker) =>
             context.Traffic.ProposeDemand(context, out blocker);
     }
@@ -14,16 +16,19 @@ namespace Commute.Simulation
     {
         // Only successful normal trips become candidates. The routing cache clears every
         // ten seconds, so retain a bounded window of immutable route arrays across clears.
-        private readonly int[][] recentTrips = new int[96][];
+        private readonly int[][] recentTrips = new int[256][];
         private int tripCursor;
         private DemandBias demandBias;
         public int DirectedTrips { get; private set; }
 
+        public int DirectedArrivals { get; private set; }
         private sealed class DemandBias
         {
             public int Origin, Destination, Corridor, Limit, Count, LastId, NextAttempt;
             public bool Attempt;
-            public int AcceptUntil;
+            public int AcceptUntil, Cursor, Arrivals, ArrivalTick;
+            public readonly List<(int from, int to, float lead)> Sources = new();
+            public readonly List<(Driver car, int generation)> Inbound = new();
         }
 
         private void RecordDemandTrip(Driver car, int source)
@@ -31,6 +36,7 @@ namespace Commute.Simulation
             var bias = demandBias;
             if (bias != null && bias.Attempt && source == bias.Origin && car.Destination == bias.Destination)
             {
+                bias.Inbound.Add((car, car.TripGeneration));
                 bias.Count++;
                 bias.LastId = car.Id;
                 DirectedTrips++;
@@ -64,72 +70,132 @@ namespace Commute.Simulation
             if (b == null) return;
             b.Attempt = false;
             if (InitialFill || Tick >= b.AcceptUntil || Tick < b.NextAttempt || b.Count >= b.Limit ||
-                source == b.Origin && destination == b.Destination ||
-                !OriginHidden(b.Origin) || !HasDemandRoom(b.Corridor)) return;
-            b.NextAttempt = Tick + 20;
-            source = b.Origin;
-            destination = b.Destination;
-            b.Attempt = true;
+                !DemandStorage(b.Corridor)) return;
+            b.NextAttempt = Tick + 6;
+            for (int n = 0; n < b.Sources.Count; ++n)
+            {
+                var feeder = b.Sources[b.Cursor++ % b.Sources.Count];
+                if (!OriginHidden(feeder.from) || Tick + feeder.lead / Dt > b.ArrivalTick + 180) continue;
+                var route = GetRoute(feeder.from, feeder.to);
+                if (route.Length == 0 || !HasDemandRoom(route[0])) continue;
+                // Recheck the live OD route after every cache expiration.
+                bool valid = false;
+                for (int j = 0; j < Math.Min(10, route.Length); j++)
+                    if (Network.Lanes[route[j]].To == Network.Lanes[b.Corridor].To &&
+                        DemandStorage(route[j])) { valid = true; break; }
+                if (!valid) continue;
+                b.Origin = source = feeder.from;
+                b.Destination = destination = feeder.to;
+                b.NextAttempt = Tick + 17;
+                b.Attempt = true;
+                return;
+            }
+        }
+
+        private bool DemandStorage(int id)
+        {
+            var lane = Network.Lanes[id];
+            if (BlockedJunctions.Contains(lane.To) || Count(id) * 8 + 20 >= lane.Length) return false;
+            if (Count(id) > 0 && occupancy[id][0].Speed < 1 && Station(occupancy[id][0], id) < 18) return false;
+            foreach (int next in Network.LegalMovements[id])
+                if (DownstreamClear(next)) return true;
+            return false;
         }
 
         internal Intervention ProposeDemand(DirectorContext c, out string blocker)
         {
-            blocker = "No off-screen trip serving the corridor";
-            if (InitialFill || Target <= 0 || demandBias != null || c.Ahead.Length < 2) return null;
-
-            // Prefer direct overlap. A legal cross street feeding an upcoming junction
-            // is also useful when there is no recent through trip on the exact road.
-            int best = int.MaxValue;
-            int origin = -1, destination = -1, corridor = -1;
-            foreach (var prior in recentTrips)
+            blocker = "No hidden legal feeder with sufficient lead and downstream room";
+            if (InitialFill || Target <= 0 || demandBias != null || !c.Corridor.Confirmed) return null;
+            var bias = new DemandBias { Corridor = -1, Limit = 10 + (int)(16 * c.Severity) };
+            var candidates = new List<(float rank, int id, int from, int to, float lead)>();
+            float best = float.NegativeInfinity;
+            foreach (var leg in c.Corridor.Legs)
             {
-                if (prior == null || prior.Length == 0) continue;
-                int from = Network.Lanes[prior[0]].From;
-                int to = Network.Lanes[prior[prior.Length - 1]].To;
-                if (from == to || !OriginHidden(from)) continue;
-                var route = routes.TryGetValue((from, to), out var live) ? live : prior;
-                if (route.Length == 0 || !HasDemandRoom(route[0])) continue;
-                for (int i = 0; i < Math.Min(8, route.Length); i++)
+                int id = leg.DepartureLane;
+                var lane = Network.Lanes[id];
+                if (!c.Corridor.TryArrival(id, lane.Length, out var band) || band.Fast > 90) break;
+                float eta = Math.Min(band.Likely, band.Fast + 18);
+                if (eta < 12 || !DemandStorage(id)) continue;
+                float baseScore = Network.Constraints(id, lane.Length * .8f).Constraint * 8 +
+                    (lane.Class == RoadClass.Ramp || Network.Controls[lane.To] == Control.Merge ? 5 : 0);
+                foreach (var prior in recentTrips)
                 {
-                    var lane = Network.Lanes[route[i]];
-                    for (int j = 1; j < c.Ahead.Length; j++)
+                    if (prior == null || prior.Length == 0) continue;
+                    int from = Network.Lanes[prior[0]].From;
+                    int to = Network.Lanes[prior[^1]].To;
+                    if (from == to || !OriginHidden(from)) continue;
+                    var route = routes.TryGetValue((from, to), out var live) ? live : prior;
+                    if (route.Length == 0 || !HasDemandRoom(route[0])) continue;
+                    float lead = 2;
+                    for (int i = 0; i < Math.Min(10, route.Length); i++)
                     {
-                        var ahead = Network.Lanes[c.Ahead[j]];
-                        if (lane.To != ahead.To) continue;
-                        int score = (lane.From == ahead.From ? 0 : 32) + i * 2 + j;
-                        if (score >= best || !HasDemandRoom(lane.Id) || !HasDemandRoom(ahead.Id)) continue;
-                        best = score;
-                        origin = from;
-                        destination = to;
-                        corridor = lane.Id;
+                        var via = Network.Lanes[route[i]];
+                        lead += Cost(via);
+                        if (lead > eta + 5) break;
+                        if (via.To != lane.To || !DemandStorage(via.Id)) continue;
+                        if (via.Road != lane.Road && Network.Controls[lane.To] == Control.Priority) continue;
+                        float score = baseScore + (via.Road == lane.Road ? 10 : 0) -
+                            Math.Abs(eta - lead - 16) * .24f - eta * .05f;
+                        candidates.Add((-score, id, from, to, lead));
+                        if (score > best)
+                        {
+                            best = score;
+                            bias.Corridor = id;
+                            bias.ArrivalTick = Tick + (int)(eta / Dt);
+                        }
+                        break;
                     }
                 }
             }
-            if (origin < 0) return null;
-            blocker = null;
-            var bias = new DemandBias { Origin = origin, Destination = destination,
-                Corridor = corridor, AcceptUntil = Tick + 240, Limit = 2 + (int)(4 * c.Severity) };
-            string Describe() => $"Trips {origin} to {destination}, {bias.Count}/{bias.Limit} diverted" +
-                (bias.Count == 0 ? "" : $", latest NPC #{bias.LastId}");
-            int recorded = 0;
-            Intervention effect = null;
-            EffectState Advance(DirectorContext context)
-            {
-                if (bias.Count != recorded)
+            if (bias.Corridor < 0) return null;
+            candidates.Sort();
+            var origins = new HashSet<int>();
+            foreach (var item in candidates)
+                if (item.id == bias.Corridor && origins.Add(item.from))
                 {
-                    if (recorded == 0) bias.AcceptUntil = Tick + effect.Duration;
-                    recorded = bias.Count;
-                    effect.Detail = Describe();
-                    return EffectState.Active;
+                    bias.Sources.Add((item.from, item.to, item.lead));
+                    if (origins.Count == 6) break;
                 }
-                if (Target <= 0 || !OriginHidden(origin) || !HasDemandRoom(corridor) ||
-                    bias.Count >= bias.Limit) return EffectState.Finished;
-                demandBias = bias;
-                return bias.Count == 0 ? EffectState.Pending : EffectState.Active;
+            blocker = null;
+            var target = Network.Lanes[bias.Corridor];
+            int duration = Math.Clamp(bias.ArrivalTick - Tick + 180, 400, 2200);
+            bias.AcceptUntil = Tick + Math.Min(duration, 800);
+            int lost = 0;
+            int Queue()
+            {
+                int count = 0;
+                foreach (var car in occupancy[bias.Corridor]) if (car.Speed < 2) count++;
+                return count;
             }
-            effect = new Intervention($"Junction {Network.Lanes[corridor].To}, lane {corridor}",
-                Describe(), 240 + (int)(200 * c.Severity), Advance,
-                () => { if (demandBias == bias) demandBias = null; }) { Timeout = 240 };
+            string Describe() => $"J{target.To} feeders={bias.Sources.Count} trips={bias.Count}/{bias.Limit} " +
+                $"arrived={bias.Arrivals} localQueue={Queue()}";
+            var effect = new Intervention($"Demand J{target.To}", Describe(), duration, null,
+                () => { if (demandBias == bias) demandBias = null; })
+            {
+                Timeout = 240, TargetLane = bias.Corridor, TargetAlong = target.Length,
+                Effective = () => bias.Arrivals > 0 && Queue() > 0
+            };
+            effect.Advance = context =>
+            {
+                lost = context.Corridor.Confirmed && context.Corridor.Contains(bias.Corridor) ? 0 : lost + 1;
+                if (Target <= 0 || lost > 80) return EffectState.Finished;
+                demandBias = bias;
+                if (!DemandStorage(bias.Corridor)) bias.AcceptUntil = Tick;
+                for (int i = bias.Inbound.Count - 1; i >= 0; --i)
+                {
+                    var (car, generation) = bias.Inbound[i];
+                    if (car.TripGeneration == generation && car.Decision != "Arrived")
+                    {
+                        var via = Network.Lanes[car.Lane];
+                        if (via.To != target.To || via.Length - car.Along > 100) continue;
+                        bias.Arrivals++;
+                        DirectedArrivals++;
+                    }
+                    bias.Inbound.RemoveAt(i);
+                }
+                if (Tick % 40 == 0) effect.Detail = Describe();
+                return bias.Count == 0 ? EffectState.Pending : EffectState.Active;
+            };
             return effect;
         }
     }
