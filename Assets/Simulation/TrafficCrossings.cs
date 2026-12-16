@@ -1,0 +1,213 @@
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+
+namespace Commute.Simulation
+{
+    public sealed class CrossingPower : DirectorPower
+    {
+        private readonly bool people;
+        public CrossingPower(bool people) : base(people ? "pedestrians" : "animals",
+            people ? "Late pedestrian" : "Animal crossing", "crossing", 12, 500, .85f) => this.people = people;
+        public override Intervention Propose(DirectorContext c, out string blocker) =>
+            c.Traffic.ScheduleCrossing(people, c, out blocker);
+    }
+
+    // An actor waits at the far end between crossings. Cancelling never removes
+    // an actor in traffic. The next crossing makes the reverse journey.
+    public sealed class FootTraffic
+    {
+        public CrossingSite Site;
+        public int Count, Serial, Side = 1, Started, Duration, Next, Scheduled;
+        public float Speed;
+        public bool Walking, Reserved, WalkSignal, Slow;
+        internal bool PriorGreen;
+        public bool People => Site.Kind == CrossingKind.Pedestrian;
+        public float Start => People ? Site.HalfWidth + 1 : 15;
+        public float Spacing => Site.Kind == CrossingKind.Herd ? 2.7f : 3.5f;
+        public float Offset(int index, float tick)
+        {
+            int order = Side > 0 ? index : Count - 1 - index;
+            float from = Start + order * Spacing;
+            if (!Walking) return Side * from;
+            float distance = Math.Clamp((tick - Started) * Speed * Traffic.Dt, 0, 2 * Start + (Count - 1) * Spacing);
+            return Side * (from - distance);
+        }
+
+        public bool Occupied(int tick)
+        {
+            if (!Walking) return false;
+            for (int i = 0; i < Count; i++)
+                if (Math.Abs(Offset(i, tick)) <= Site.HalfWidth + 2) return true;
+            return false;
+        }
+    }
+
+    public sealed partial class Traffic
+    {
+        public readonly List<FootTraffic> Walkers = new();
+        public float FarmRadius = CrossingLayout.DefaultRadius;
+        public string CrossingReport = "Waiting for a safe crossing";
+        private Random walkerRandom;
+        private FootTraffic[] walkerLanes;
+        private float[] walkerStop;
+
+        private void InitializeCrossings(int seed)
+        {
+            if (Network.Crosswalks == null) return;
+            walkerRandom = new Random(seed ^ 0x112ad5);
+            walkerLanes = new FootTraffic[Network.Lanes.Length];
+            walkerStop = new float[walkerLanes.Length];
+            foreach (var site in Network.Crosswalks.Sites)
+            {
+                var w = new FootTraffic { Site = site, Next = walkerRandom.Next(100, 1600),
+                    Count = site.Kind == CrossingKind.Herd ? walkerRandom.Next(4, 9) :
+                        site.Kind == CrossingKind.Deer ? walkerRandom.Next(1, 4) : 1 };
+                Walkers.Add(w);
+                for (int i = 0; i < site.Lanes.Length; i++)
+                {
+                    int lane = site.Lanes[i];
+                    walkerLanes[lane] = w;
+                    walkerStop[lane] = site.Stations[i] - 5.5f;
+                }
+            }
+        }
+
+        private bool CrossingExclusion(int lane, float along, float advance) =>
+            walkerLanes != null && walkerLanes[lane] is { Walking: true } &&
+            along + advance >= walkerStop[lane] - 4 && along <= walkerStop[lane] + 12;
+
+        private float CrossingStop(Driver car, Lane lane) =>
+            walkerLanes != null && walkerLanes[lane.Id] is { Walking: true } &&
+            car.Along <= walkerStop[lane.Id] ? walkerStop[lane.Id] : float.PositiveInfinity;
+
+        private bool CrossingBlocked(Driver car, Lane approach) =>
+            walkerLanes != null && car.Next >= 0 && walkerLanes[car.Next] is { Walking: true } walk &&
+            walk.Site.Node == approach.To;
+
+        private bool ClearToStart(FootTraffic walk)
+        {
+            foreach (int id in walk.Site.Lanes)
+            {
+                float stop = walkerStop[id];
+                var cars = occupancy[id];
+                int first = Ahead(id, stop - 130);
+                for (int i = first; i < cars.Count; i++)
+                {
+                    var car = cars[i];
+                    float gap = stop - Station(car, id);
+                    if (gap < -10) break;
+                    if (gap < car.Speed * car.Speed / 7 - .01f || car.SurfaceCommitted && gap < 1) return false;
+                }
+                foreach (var body in obstructions[id])
+                    if (body.End >= stop - Math.Max(0, body.Speed) * Math.Max(0, body.Speed) / 6 &&
+                        body.Start <= stop + 10) return false;
+            }
+            if (!walk.People) return true;
+            int node = walk.Site.Node;
+            foreach (var car in crossings[node])
+                if (Network.Lanes[car.Next].Road == walk.Site.Road || Network.Lanes[car.Lane].Road == walk.Site.Road)
+                    return false;
+            foreach (int id in Network.Incoming[node])
+                foreach (var car in occupancy[id])
+                    if (car.SurfaceCommitted && car.Next >= 0 && Network.Lanes[car.Next].Road == walk.Site.Road)
+                        return false;
+            return true;
+        }
+
+        private void StepCrossings()
+        {
+            foreach (var w in Walkers)
+            {
+                if (w.Walking)
+                {
+                    if (Tick - w.Started < w.Duration) continue;
+                    w.Walking = w.WalkSignal = false;
+                    w.Side *= -1;
+                    w.Next = Tick + walkerRandom.Next(950, 3800);
+                    continue;
+                }
+                bool green = w.People && Green(Network.Lanes[w.Site.WalkSignal]);
+                bool change = green && !w.PriorGreen;
+                w.PriorGreen = green;
+                if (Tick < (w.Reserved ? w.Scheduled : w.Next)) continue;
+                if (!w.Site.Eligible(FarmRadius))
+                {
+                    CrossingReport = $"Road {w.Site.Road} rejected at cattle radius {FarmRadius:F0} m";
+                    w.Next = Tick + 350;
+                    continue;
+                }
+                if (w.People && !change || !ClearToStart(w)) continue;
+                w.Slow = w.People && (w.Reserved || walkerRandom.Next(3) == 0);
+                w.Speed = w.People ? (w.Slow ? 1.02f : 1.5f + walkerRandom.Next(6) * .1f) :
+                    w.Site.Kind == CrossingKind.Herd ? 1.25f + walkerRandom.Next(4) * .1f : 3 + walkerRandom.Next(4);
+                w.Duration = (int)Math.Ceiling((2 * w.Start + (w.Count - 1) * w.Spacing) / (w.Speed * Dt));
+                w.WalkSignal = w.People;
+                w.Walking = true;
+                w.Started = Tick;
+                w.Serial++;
+                CrossingReport = $"{(w.Reserved ? "Director" : "Natural")} {w.Site.Kind} x{w.Count} " +
+                    $"road {w.Site.Road} at {Tick * Dt:F1}s for {w.Duration * Dt:F1}s";
+                w.Reserved = false;
+            }
+        }
+
+        internal Intervention ScheduleCrossing(bool people, DirectorContext c, out string blocker)
+        {
+            blocker = people ? "No safe crosswalk ahead" : $"No rural gate or cover ahead (radius {FarmRadius:F0} m)";
+            float seconds = 0;
+            int lastRoad = -1;
+            foreach (int id in c.Ahead)
+            {
+                var lane = Network.Lanes[id];
+                if (lane.Road == lastRoad) continue;
+                lastRoad = lane.Road;
+                float along = id == c.Lane ? c.Along : 0;
+                float speed = id == c.Lane ? Math.Max(lane.Speed, c.Speed) : lane.Speed;
+                float arrival = seconds + (lane.Length - along) / speed;
+                var w = walkerLanes?[id];
+                if (w != null && w.People == people && !w.Reserved && !w.Walking && w.Site.Eligible(FarmRadius) &&
+                    (w.Serial == 0 || Tick - w.Started > w.Duration + 400))
+                {
+                    float eta = seconds + (walkerStop[id] + 5.5f - along) / speed;
+                    if (c.Corridor.TryArrival(id, walkerStop[id] + 5.5f, out var band))
+                        eta = Math.Min(band.Likely, band.Fast + 4);
+                    if (eta > 3 && eta < 30)
+                    {
+                        int serial = w.Serial;
+                        float approach = people ? 5 : w.Site.Kind == CrossingKind.Deer ? 4 : 12;
+                        int due = Tick + (int)(Math.Max(0, eta - approach) / Dt);
+                        var effect = new Intervention($"Road {lane.Road}", $"{w.Site.Kind} arrival {eta:F1}s",
+                            1400, null, () => w.Reserved = false)
+                        {
+                            Timeout = due - Tick + (people ? 320 : 85), Drained = () => !w.Walking,
+                            TargetLane = id, TargetAlong = walkerStop[id] + 5.5f,
+                            Effective = () => w.Occupied(Tick)
+                        };
+                        effect.Advance = context =>
+                        {
+                            if (w.Serial != serial)
+                            {
+                                effect.Detail = CrossingReportFor(w);
+                                return w.Walking ? EffectState.Active : EffectState.Finished;
+                            }
+                            if (!w.Site.Eligible(FarmRadius) || context.Lane < 0 ||
+                                context.Ahead.Length != 0 && Array.IndexOf(context.Ahead, id) < 0) return EffectState.Failed;
+                            w.Reserved = true;
+                            w.Scheduled = due;
+                            return EffectState.Pending;
+                        };
+                        blocker = null;
+                        return effect;
+                    }
+                }
+                seconds = arrival;
+                if (seconds > 32) break;
+            }
+            return null;
+        }
+
+        private static string CrossingReportFor(FootTraffic w) =>
+            $"{w.Site.Kind} x{w.Count} at {w.Started * Dt:F1}s for {w.Duration * Dt:F1}s";
+    }
+}

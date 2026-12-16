@@ -5,7 +5,6 @@ namespace Commute.Simulation
 {
     public sealed partial class Traffic
     {
-        private const float SurfaceSpacing = CarLength + 1.6f;
         private const int StopDwellTicks = 16;
         private const int DrainWaitTicks = 150;
 
@@ -105,9 +104,12 @@ namespace Commute.Simulation
         {
             if (!Network.AllowsMovement(lane.Id, car.Next)) return "Turn prohibited from this lane";
             if (BlockedJunctions.Contains(lane.To)) return "Junction blocked";
+            if (CrossingBlocked(car, lane)) return "Occupied crossing";
             bool rightOnRed = CanTurnRightOnRed(car, lane);
-            if (Network.Controls[lane.To] == Control.Signal && !SignalAllows(lane, Network.Lanes[car.Next]))
+            if (Network.Controls[lane.To] == Control.Signal && !SignalAllows(lane, Network.Lanes[car.Next]) &&
+                !CanClearAmber(car, lane) && !RiskyRed(car, lane))
             {
+                if (SignalFor(lane) == SignalAspect.Amber) return "Amber signal";
                 if (!rightOnRed) return SignalFor(lane) == SignalAspect.LeftArrow ? "Left arrow only" : "Red signal";
                 if (car.SurfaceStopTicks < StopDwellTicks) return "Stopping before right on red";
                 if (YieldsToSignalTraffic(car, lane)) return "Yielding before right on red";
@@ -122,7 +124,7 @@ namespace Commute.Simulation
 
         private bool CanTurnRightOnRed(Driver car, Lane lane)
         {
-            if (car.Next < 0 || Network.Controls[lane.To] != Control.Signal ||
+            if (car.Next < 0 || car.Character?.Id == "barbara" || Network.Controls[lane.To] != Control.Signal ||
                 SignalFor(lane) != SignalAspect.Red) return false;
             var exit = Network.Lanes[car.Next];
             if (exit.To == lane.From || Network.FollowsRavineBend(lane, exit)) return false;
@@ -143,7 +145,7 @@ namespace Commute.Simulation
                 {
                     var lead = queue[queue.Count - 1];
                     if (lead.Lane == id && lead.Next >= 0 && !lead.InJunction &&
-                        SignalAllows(approach, Network.Lanes[lead.Next]) &&
+                        (SignalAllows(approach, Network.Lanes[lead.Next]) || CanClearAmber(lead, approach)) &&
                         approach.Length - lead.ObservedAlong <= StopSetback(approach) + Math.Max(2, lead.ObservedSpeed * 2) &&
                         SurfaceConflict(car, lead)) return true;
                 }
@@ -151,7 +153,7 @@ namespace Commute.Simulation
                 {
                     if (approach.Length - body.End > StopSetback(approach) + Math.Max(2, body.Speed * 2)) continue;
                     foreach (int exit in Network.LegalMovements[id])
-                        if (SignalAllows(approach, Network.Lanes[exit]) &&
+                        if ((SignalAllows(approach, Network.Lanes[exit]) || SignalFor(approach) == SignalAspect.Amber) &&
                             Network.MovementsConflict(lane.Id, car.Next, id, exit)) return true;
                 }
             }
@@ -192,7 +194,7 @@ namespace Commute.Simulation
             // Allocate storage for moving traffic and vehicles already on their
             // way across. A moving leader at the lane mouth still follows traffic
             // ahead, and need not clear a fixed distance before the next admission.
-            int moving = 0;
+            float required = car.Length + 1.6f;
             foreach (var other in occupancy[receiving])
             {
                 float station = Station(other, receiving);
@@ -202,13 +204,13 @@ namespace Commute.Simulation
                     room = station;
                     break;
                 }
-                moving++;
+                required += other.Length + 1.6f;
             }
             foreach (var other in crossings[node])
-                if (other.Next == receiving) moving++;
+                if (other.Next == receiving) required += other.Length + 1.6f;
             foreach (var other in surfaceClaims[node])
-                if (other != car && other.SurfaceCommitted && other.Next == receiving) moving++;
-            return room >= (moving + 1) * SurfaceSpacing;
+                if (other != car && other.SurfaceCommitted && other.Next == receiving) required += other.Length + 1.6f;
+            return room >= required;
         }
 
         private void AdvanceSurfaceConnector(Driver car, Lane lane, Lane movement)
@@ -221,7 +223,7 @@ namespace Commute.Simulation
                 if (other.Lane != car.Lane || other.ConnectorT <= car.ConnectorT) continue;
                 bool diverging = other.Next != car.Next;
                 if (diverging && lane.To != Network.Trips?.RavineEast) continue;
-                float distance = other.ConnectorT - car.ConnectorT - (diverging ? 6.2f : CarLength + .65f);
+                float distance = other.ConnectorT - car.ConnectorT - (diverging ? 6.2f : PairLength(car, other) + .65f);
                 crossingGap = Math.Min(crossingGap, distance);
                 if (distance >= gap) continue;
                 gap = distance;

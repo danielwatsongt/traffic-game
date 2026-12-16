@@ -33,7 +33,7 @@ namespace Commute.Gameplay
         private readonly CityGeometry geometry;
         private readonly bool observeOnly;
         private readonly Dictionary<int, View> views = new();
-        private readonly Stack<View> pool = new();
+        private readonly Dictionary<string, Stack<View>> pools = new();
         private readonly HashSet<int> seen = new(), candidates = new();
         private readonly List<int> retired = new();
         private readonly List<Obstacle> obstacles = new();
@@ -111,10 +111,12 @@ namespace Commute.Gameplay
         public void Dispose()
         {
             foreach (var view in views.Values) Release(view);
-            foreach (var view in pool) Release(view);
+            foreach (var pool in pools.Values) foreach (var view in pool) Release(view);
+            foreach (var paint in fleetPaint.Values) UnityEngine.Object.Destroy(paint);
             if (rolling != null) UnityEngine.Object.Destroy(rolling);
             views.Clear();
-            pool.Clear();
+            pools.Clear();
+            fleetPaint.Clear();
 
             static void Release(View view)
             {
@@ -173,7 +175,7 @@ namespace Commute.Gameplay
                     ? view.IncidentStationaryTicks + 1 : 0;
                 view.FootprintStart = obstacles.Count;
                 var body = view.Body;
-                view.LaneAtImpact = AddFootprint(body.position, body.rotation, body.linearVelocity);
+                view.LaneAtImpact = AddFootprint(body.position, body.rotation, body.linearVelocity, driver: view.Car);
                 view.FootprintEnd = obstacles.Count;
             }
             foreach (var view in views.Values)
@@ -235,11 +237,11 @@ namespace Commute.Gameplay
             var rotation = Quaternion.LookRotation(direction);
             return Aligned(body.position, body.rotation, ideal, direction) &&
                 !PlayerOccupiesRecoverySpace(playerPosition - body.position, body.rotation) &&
-                !PlayerOccupiesRecoverySpace(playerPosition - ideal, rotation) &&
+                !PlayerOccupiesRecoverySpace(playerPosition - ideal, rotation, view.Car) &&
                 RecoveryPathClear(body, ideal, rotation);
         }
 
-        private int AddFootprint(Vector3 position, Quaternion rotation, Vector3 velocity, bool isPlayer = false)
+        private int AddFootprint(Vector3 position, Quaternion rotation, Vector3 velocity, bool isPlayer = false, Driver driver = null)
         {
             var network = traffic.Network;
             var numeric = CityGeometry.Numeric(position);
@@ -254,10 +256,10 @@ namespace Commute.Gameplay
                 Vector3 forward = CityGeometry.Unity(direction);
                 Vector3 right = Vector3.Cross(Vector3.up, forward).normalized;
                 float lateral = Mathf.Abs(Vector3.Dot(position - CityGeometry.Unity(nearest), right));
-                float halfWidth = Mathf.Abs(Vector3.Dot(rotation * Vector3.right, right)) * .96f +
-                    Mathf.Abs(Vector3.Dot(rotation * Vector3.forward, right)) * 2.2f;
-                float halfLength = Mathf.Abs(Vector3.Dot(rotation * Vector3.right, forward)) * .96f +
-                    Mathf.Abs(Vector3.Dot(rotation * Vector3.forward, forward)) * 2.2f;
+                float halfWidth = Mathf.Abs(Vector3.Dot(rotation * Vector3.right, right)) * (driver == null ? .96f : driver.Width * .5f + .035f) +
+                    Mathf.Abs(Vector3.Dot(rotation * Vector3.forward, right)) * ((driver?.Length ?? Traffic.CarLength) * .5f);
+                float halfLength = Mathf.Abs(Vector3.Dot(rotation * Vector3.right, forward)) * (driver == null ? .96f : driver.Width * .5f + .035f) +
+                    Mathf.Abs(Vector3.Dot(rotation * Vector3.forward, forward)) * ((driver?.Length ?? Traffic.CarLength) * .5f);
                 float longitudinal = Vector3.Dot(position - CityGeometry.Unity(nearest), forward);
                 if (Mathf.Abs(position.y - nearest.Y) > 2.1f ||
                     lateral > lane.Width * .5f + halfWidth || Mathf.Abs(longitudinal) > halfLength + 1.4f) continue;
@@ -337,7 +339,7 @@ namespace Commute.Gameplay
                     position.y = surface.point.y + .54f;
                 if (view == null)
                 {
-                    if (distance < 30 && !ProxySpaceClear(position, rotation, null))
+                    if (distance < 30 && !ProxySpaceClear(position, rotation, null, car))
                     {
                         Record("ActivationDeferred", car, position);
                         continue;
@@ -370,7 +372,7 @@ namespace Commute.Gameplay
                 Record(visible ? "RemovedWithinFog" : view.Car.Decision == "Arrived" ?
                     "TripCompletedProxy" : "OutsideFog", view.Car, view.Body.position);
                 view.Body.gameObject.SetActive(false);
-                pool.Push(view);
+                Pool(view.Car).Push(view);
                 views.Remove(id);
             }
         }
@@ -386,9 +388,11 @@ namespace Commute.Gameplay
             return true;
         }
 
-        private bool ProxySpaceClear(Vector3 position, Quaternion rotation, Rigidbody ignore)
+        private bool ProxySpaceClear(Vector3 position, Quaternion rotation, Rigidbody ignore, Driver car = null)
         {
-            int count = Physics.OverlapBoxNonAlloc(position, new Vector3(.92f, .53f, Traffic.CarLength * .49f),
+            var size = ignore == null ? new Vector3(car?.Width ?? 1.85f, 1.08f, car?.Length ?? Traffic.CarLength)
+                : ignore.transform.localScale;
+            int count = Physics.OverlapBoxNonAlloc(position, new Vector3(size.x * .497f, .53f, size.z * .49f),
                 activationHits, rotation, ~PlayerCar.GroundLayers, QueryTriggerInteraction.Ignore);
             if (count == activationHits.Length) return false;
             for (int i = 0; i < count; i++)
@@ -398,13 +402,13 @@ namespace Commute.Gameplay
 
         private View GetView(Driver car, Vector3 position, Quaternion rotation)
         {
-            if (!pool.TryPop(out var view))
+            if (!Pool(car).TryPop(out var view))
             {
-                var obj = geometry.Box("Traffic vehicle", position, new Vector3(1.85f, 1.08f, Traffic.CarLength),
+                var obj = geometry.Box("Traffic vehicle", position, new Vector3(car.Width, 1.08f, car.Length),
                     car.Id % 3 == 0 ? geometry.Concrete : car.Id % 2 == 0 ? geometry.Dark : geometry.Paint);
-                geometry.AddVehicleTrim(obj, false);
+                DressVehicle(obj, car);
                 var body = obj.AddComponent<Rigidbody>();
-                body.mass = 1350;
+                body.mass = car.Motorcycle ? 265 : car.Kind == VehicleKind.Truck ? 5200 : 1350;
                 body.interpolation = RigidbodyInterpolation.Interpolate;
                 body.linearDamping = .47f;
                 body.angularDamping = 1.8f;
@@ -428,7 +432,7 @@ namespace Commute.Gameplay
             view.TargetTime = time;
             view.Maneuver = null;
             view.Velocity = view.Motion = view.AngularMotion = Vector3.zero;
-            view.Body.GetComponent<Renderer>().sharedMaterial =
+            if (car.Character == null && car.Kind == VehicleKind.Car) view.Body.GetComponent<Renderer>().sharedMaterial =
                 car.Id % 3 == 0 ? geometry.Concrete : car.Id % 2 == 0 ? geometry.Dark : geometry.Paint;
             var proxy = view.Body;
             proxy.isKinematic = true;
@@ -459,8 +463,8 @@ namespace Commute.Gameplay
                 var relative = player.Body.linearVelocity - view.Velocity;
                 bool impact = !observeOnly && Mathf.Abs(separation.y) < 1.3f && separation.sqrMagnitude < 120 &&
                     Vector3.Dot(separation, relative) < -1.2f && relative.sqrMagnitude > 6 &&
-                    (ForecastContact(separation + relative * .06f, player.Body.rotation, body.rotation) ||
-                     ForecastContact(separation + relative * .085f, player.Body.rotation, body.rotation));
+                    (ForecastContact(separation + relative * .06f, player.Body.rotation, body.rotation, view.Car) ||
+                     ForecastContact(separation + relative * .085f, player.Body.rotation, body.rotation, view.Car));
                 if (impact)
                 {
                     EnterPhysics(view);
@@ -479,16 +483,16 @@ namespace Commute.Gameplay
                 body.MoveRotation(rotation);
             }
         }
-        private bool PlayerOccupiesRecoverySpace(Vector3 separation, Quaternion heading)
+        private bool PlayerOccupiesRecoverySpace(Vector3 separation, Quaternion heading, Driver car)
         {
             if (Mathf.Abs(separation.y) > 1.3f || separation.sqrMagnitude > 64) return false;
             // Also protect the first metre of resumed driving against a
             // stationary player beside or directly ahead of the incident.
-            return ForecastContact(separation, player.Body.rotation, heading) ||
-                ForecastContact(separation - heading * Vector3.forward, player.Body.rotation, heading);
+            return ForecastContact(separation, player.Body.rotation, heading, car) ||
+                ForecastContact(separation - heading * Vector3.forward, player.Body.rotation, heading, car);
         }
 
-        private static bool ForecastContact(Vector3 delta, Quaternion playerHeading, Quaternion npcHeading)
+        private static bool ForecastContact(Vector3 delta, Quaternion playerHeading, Quaternion npcHeading, Driver car)
         {
             var playerForward = Vector3.ProjectOnPlane(playerHeading * Vector3.forward, Vector3.up).normalized;
             var npcForward = Vector3.ProjectOnPlane(npcHeading * Vector3.forward, Vector3.up).normalized;
@@ -501,8 +505,8 @@ namespace Commute.Gameplay
             {
                 float extent = Mathf.Abs(Vector3.Dot(axis, playerForward)) * 2.05f +
                     Mathf.Abs(Vector3.Dot(axis, playerRight)) * .94f +
-                    Mathf.Abs(Vector3.Dot(axis, npcForward)) * 2.24f +
-                    Mathf.Abs(Vector3.Dot(axis, npcRight)) * .96f;
+                    Mathf.Abs(Vector3.Dot(axis, npcForward)) * (car.Length * .5f + .04f) +
+                    Mathf.Abs(Vector3.Dot(axis, npcRight)) * (car.Width * .5f + .035f);
                 return Mathf.Abs(Vector3.Dot(axis, delta)) <= extent;
             }
         }
