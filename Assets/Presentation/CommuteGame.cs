@@ -336,7 +336,11 @@ namespace Commute.Presentation
         private void BeginCommute()
         {
             traffic = new Traffic(graph, seed, testing ? 0 : demand) { CorridorDemand = corridorDemand };
-            if (!testing && graph.Trips != null) traffic.ConfigureFleet(seed);
+            if (!testing && graph.Trips != null)
+            {
+                traffic.ConfigureFleet(seed);
+                ApplyFleetSchedule(traffic.Fleet);
+            }
             traffic.SpawnExclusion = auditTicks > 0 ? null : CityGeometry.Numeric(commuteStart);
             var suite = new DirectorSuite(seed);
             director = suite.Director;

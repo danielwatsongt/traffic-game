@@ -89,7 +89,8 @@ namespace Commute.Simulation
         public bool Pending = true, Releasing;
         public int EffectiveTicks, ExposureTicks, InitialQueue, PeakQueue;
         public float SpeedDeficit, InitialSpeed;
-        public bool Passed, Bypassed;
+        public bool Passed, Bypassed, LostGreen;
+        public float PeakEtaError;
     }
 
     public sealed class GodDirector
@@ -231,7 +232,8 @@ namespace Commute.Simulation
                     if (run.ExposureTicks == 0) run.Power.Misses++;
                     Log("Outcome", $"{run.Power.Id} hold={run.EffectiveTicks * Traffic.Dt:F2}s " +
                         $"exposure={run.ExposureTicks * Traffic.Dt:F2}s peakQueueDelta={run.PeakQueue - run.InitialQueue} " +
-                        $"speedDeficit={run.SpeedDeficit:F1}m bypass={run.Bypassed}");
+                        $"speedDeficit={run.SpeedDeficit:F1}m bypass={run.Bypassed} " +
+                        $"stoppedDuringLostGreen={run.LostGreen} peakEtaError={run.PeakEtaError:F1}s");
                 }
                 if (run.Pending) Reserved -= run.Charge;
                 run.Effect.Cancel();
@@ -289,6 +291,10 @@ namespace Commute.Simulation
                 }
             }
             if (!exposed) return;
+            if (run.Power.Id == "signal" && c.Speed < 1 && c.Lane == e.TargetLane)
+                run.LostGreen = true;
+            if (run.Power.Group == "gps" && c.Gps is { HasEta: true } gps)
+                run.PeakEtaError = Math.Max(run.PeakEtaError, Math.Abs(gps.ActualEta - gps.Eta));
             if (++run.ExposureTicks == 1)
             {
                 run.Power.Encounters++;
