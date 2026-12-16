@@ -65,6 +65,7 @@ namespace Commute.Presentation
             GUILayout.Label($"Work   {lot.Available}/{lot.Site.Capacity} free    {lot.Active}   {lot.Phase}");
             GUILayout.Label("Bays    " + string.Join("   ", lot.Occupants.Select((id, i) =>
                 $"{i + 1}={(id == 0 ? "-" : id.ToString())}")) + $"    Intent {(lot.Reservation < 0 ? "-" : (lot.Reservation + 1).ToString())}");
+            if (lot.Waiting != null) GUILayout.Label($"Queue    Employee {lot.Waiting.Id} waiting for bay {lot.WaitingFor + 1}");
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Parking mode   " + lot.Mode))
                 lot.Mode = parkingMode = (ParkingMode)(((int)lot.Mode + 1) % Enum.GetValues(typeof(ParkingMode)).Length);

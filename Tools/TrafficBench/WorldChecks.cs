@@ -47,6 +47,8 @@ internal static class WorldChecks
         foreach (var kind in Enum.GetValues<CrossingKind>())
             Require(Crossing(graph, kind) == Crossing(graph, kind), "crossing replay");
         Queue(graph);
+        Turning(graph);
+        RivalQueue(graph.Workplace);
         Console.WriteLine("PASS workplace clearance, parking physics model, Solo exposure, geography, queues and reset");
         return 0;
     }
@@ -135,6 +137,62 @@ internal static class WorldChecks
         return (w.Started, w.Duration, w.Count);
     }
 
+    private static void RivalQueue(Workplace site)
+    {
+        foreach (int seed in new[] { 0, 197, 311 })
+        {
+            var lot = new ParkingLot(site, seed, site.Capacity - 1, true);
+            lot.Pressure(ParkingMode.Race);
+            bool competing = false;
+            int fullTicks = 0;
+            for (int i = 0; i < 1750; i++)
+            {
+                lot.Step(new Vector2(0, 10), Vector2.UnitY, 0);
+                if (lot.Waiting != null && lot.WaitingFor == lot.Reservation && lot.Reservation >= 0)
+                    competing = true;
+                fullTicks = lot.Available == 0 ? fullTicks + 1 : 0;
+                Require(fullTicks < 340, "full lot never cleared");
+                for (int j = 0; j < lot.Cars.Count; j++)
+                for (int k = j + 1; k < lot.Cars.Count; k++)
+                {
+                    var other = lot.Cars[k];
+                    Require(!lot.Cars[j].Intersects(other.Position, other.Heading, 1.8f, 4.4f), "parking overlap");
+                }
+            }
+            Require(competing && lot.Waiting == null && lot.Arrivals >= 2 && lot.Departures > 0,
+                "second arrival must queue then compete");
+        }
+    }
+
+    private static void Turning(RoadNetwork graph)
+    {
+        var t = new Traffic(graph, 197, 0);
+        var w = t.Walkers.First(x => x.People && graph.LegalMovements[x.Site.WalkSignal]
+            .Any(n => graph.Lanes[n].Road == x.Site.Road));
+        w.Next = 1;
+        var lane = graph.Lanes[w.Site.WalkSignal];
+        var next = graph.LegalMovements[lane.Id].First(n => graph.Lanes[n].Road == w.Site.Road);
+        for (int i = 0; i < 2200 && !w.Walking; i++) t.Step(Empty);
+        Require(w.Walking && t.Green(lane), "natural compatible walk");
+        var car = new Driver { Id = 1, Lane = lane.Id, Along = lane.Length - 10, Desired = 1,
+            Speed = 2, Next = next, Headway = 1.2f, Destination = graph.Lanes[next].To, Route = new[] { next } };
+        t.Drivers.Add(car);
+        bool yielded = false, clearance = false;
+        for (int i = 0; i < 1500 && car.Lane == lane.Id; i++)
+        {
+            t.Step(Empty);
+            if (!w.Walking) continue;
+            if (!w.WalkSignal) clearance = true;
+            if (car.StopReason == "Occupied crossing") yielded = true;
+            Require(!car.InJunction && car.Lane == lane.Id, "turn across occupied walk");
+            Require(!w.WalkSignal || t.Green(lane), "walk overlaps amber");
+            foreach (int id in w.Site.Lanes)
+                if (graph.Lanes[id].To == w.Site.Node)
+                    Require(t.SignalFor(graph.Lanes[id]) == SignalAspect.Red, "walk overlaps conflicting signal");
+        }
+        Require(clearance && yielded && car.Lane == next, "yielding turn and subsequent discharge");
+    }
+
     private static void Queue(RoadNetwork graph)
     {
         var t = new Traffic(graph, 197, 0);
@@ -151,8 +209,8 @@ internal static class WorldChecks
         {
             t.Step(Empty);
             if (w.Walking && car.StoppedTicks > 10) held = true;
-            Require(!w.Walking || car.Along < w.Site.Stations[0], "crossing overrun");
+            Require(!w.Holding(t.Tick) || car.Along < w.Site.Stations[0], "crossing overrun");
         }
-        Require(held && !w.Walking && car.Along > w.Site.Stations[0], "yield and discharge");
+        Require(held && !w.Holding(t.Tick) && car.Along > w.Site.Stations[0], "yield and discharge");
     }
 }

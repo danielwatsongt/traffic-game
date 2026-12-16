@@ -140,7 +140,7 @@ namespace Commute.Presentation
                 yield break;
             }
             bool reproduction = args.Contains("-commute-repro-at");
-            seed = reproduction && int.TryParse(Argument("-commute-traffic-seed"), out int trafficSeed)
+            seed = int.TryParse(Argument("-commute-traffic-seed"), out int trafficSeed)
                 ? trafficSeed : nextSeed;
             string driveRoute = Argument("-commute-drive");
             bool pathRequested = int.TryParse(Argument("-commute-movement"), out int movementIndex);
@@ -150,7 +150,7 @@ namespace Commute.Presentation
             bool audit = auditTicks > 0;
             demand = (validateDrive || audit || reproduction) && int.TryParse(Argument("-commute-density"), out int requested)
                 ? Mathf.Clamp(requested, 0, 5000) : nextDemand;
-            if (args.Contains("-commute-rail-check")) demand = 0;
+            if (args.Contains("-commute-rail-check") || args.Contains("-commute-lot-check")) demand = 0;
             testing = provingGround;
             seedEntry = seed.ToString();
             var definition = Resources.Load<TextAsset>("FirstCommuteWorld");
@@ -267,6 +267,11 @@ namespace Commute.Presentation
                 auditStart = RealSeconds();
             }
             FinishCommuteSetup(validateDrive || audit);
+            if (args.Contains("-commute-lot-check"))
+            {
+                WorkplaceAudit();
+                yield break;
+            }
             if (!validateDrive && !audit && !reproduction) RefreshNavigation();
             if (validateDrive || audit)
             {

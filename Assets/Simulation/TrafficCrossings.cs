@@ -41,8 +41,7 @@ namespace Commute.Simulation
             // A herd can be well inside the pasture while forming up. Release
             // the queue once the last animal clears, not at the far pen.
             float progress = (tick - Started) * Speed * Traffic.Dt;
-            return progress >= Start - Site.HalfWidth - 10 &&
-                progress <= Start + (Count - 1) * Spacing + Site.HalfWidth + 2;
+            return progress <= Start + (Count - 1) * Spacing + Site.HalfWidth + 2;
         }
 
         public bool Occupied(int tick)

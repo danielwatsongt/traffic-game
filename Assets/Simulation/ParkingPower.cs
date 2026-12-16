@@ -56,7 +56,7 @@ namespace Commute.Simulation
                 Timeout = 380,
                 Effective = () => lot.Available <= 1 || lot.Moving != null,
                 Exposed = () => lot.Exposed,
-                Drained = () => lot.Moving == null || lot.Phase == LotPhase.Leaving
+                Drained = () => lot.Parked || lot.Moving == null || lot.Phase == LotPhase.Leaving || lot.WaitTicks > 100
             };
         }
     }

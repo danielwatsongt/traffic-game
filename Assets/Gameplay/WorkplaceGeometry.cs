@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using Commute.Simulation;
 using UnityEngine;
-using N2 = System.Numerics.Vector2;
 
 namespace Commute.Gameplay
 {
@@ -61,6 +60,32 @@ namespace Commute.Gameplay
         }
 
         private readonly Dictionary<ParkingCar, Rigidbody> employees = new();
+        private Transform incomingShutter, outgoingShutter;
+        private void GarageShutters(ParkingLot lot)
+        {
+            // Close the service garage sightlines before a vehicle retires.
+            // A shutter yields to any body underneath it, including the player.
+            void Door(ref Transform door, float x, bool approaching)
+            {
+                var basePoint = Unity(lot.Site.World(x, Workplace.Aisle));
+                if (door == null)
+                {
+                    door = Box("Employee garage shutter", basePoint + Vector3.up * 1.65f,
+                        new Vector3(.18f, 3.3f, 9.4f), buildings[1]).transform;
+                    door.rotation = Quaternion.LookRotation(Unity(lot.Site.Into));
+                    var body = door.gameObject.AddComponent<Rigidbody>();
+                    body.isKinematic = true;
+                }
+                bool near = Mathf.Abs(lot.Player.X - x) < 6 && Mathf.Abs(lot.Player.Y - Workplace.Aisle) < 8;
+                foreach (var car in lot.Cars)
+                    if (Mathf.Abs(car.Position.X - x) < 3 && Mathf.Abs(car.Position.Y - Workplace.Aisle) < 6)
+                        near = true;
+                var target = basePoint + Vector3.up * (approaching || near ? 4.3f : 1.65f);
+                door.GetComponent<Rigidbody>().MovePosition(Vector3.MoveTowards(door.position, target, Traffic.Dt * 4));
+            }
+            Door(ref incomingShutter, -8.5f, lot.Moving is { Position: { X: < -8 } } || lot.Waiting?.Position.X < -8);
+            Door(ref outgoingShutter, 66.5f, lot.Moving is { Position: { X: > 58 and < 68 } });
+        }
         private readonly List<ParkingCar> retiredEmployees = new();
 
         public void ResetEmployees()
@@ -72,6 +97,13 @@ namespace Commute.Gameplay
                 Object.Destroy(body.gameObject);
             }
             employees.Clear();
+            foreach (var shutter in new[] { incomingShutter, outgoingShutter })
+                if (shutter)
+                {
+                    shutter.gameObject.SetActive(false);
+                    Object.Destroy(shutter.gameObject);
+                }
+            incomingShutter = outgoingShutter = null;
         }
 
         public void SampleEmployees(ParkingLot lot)
@@ -86,6 +118,7 @@ namespace Commute.Gameplay
 
         public void MoveEmployees(ParkingLot lot)
         {
+            GarageShutters(lot);
             retiredEmployees.Clear();
             foreach (var entry in employees)
                 if (!lot.Cars.Contains(entry.Key)) retiredEmployees.Add(entry.Key);
@@ -113,12 +146,16 @@ namespace Commute.Gameplay
                 AddVehicleTrim(obj, true);
                 if (car.Kevin)
                 {
+                    obj.transform.Find("Stationary cabin").localScale = new Vector3(.82f, .12f, .44f);
+                    var windshield = Box("Windshield", new Vector3(0, .65f, .15f), new Vector3(.78f, .3f, .04f), Dark);
+                    DisableVisualCollider(windshield);
+                    windshield.transform.SetParent(obj.transform, false);
                     var plate = new GameObject("KEVIN plate").AddComponent<TextMesh>();
                     plate.transform.SetParent(obj.transform, false);
                     plate.transform.localPosition = new Vector3(0, 0, -.51f);
                     plate.anchor = TextAnchor.MiddleCenter;
                     plate.fontSize = 38;
-                    plate.characterSize = .005f;
+                    plate.characterSize = .019f;
                     plate.text = "KEVIN";
                 }
                 body = obj.AddComponent<Rigidbody>();

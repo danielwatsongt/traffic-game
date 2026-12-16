@@ -71,7 +71,7 @@ namespace Commute.Simulation
     }
 
     public enum ParkingMode { Automatic, OneFree, Full, Race, Slow, Reverse }
-    public enum LotPhase { Rest, Searching, Parking, Reversing, Leaving, Circling }
+    public enum LotPhase { Rest, Searching, Parking, Reversing, Leaving, Circling, Retreating }
 
     public sealed class ParkingLot
     {
@@ -89,6 +89,9 @@ namespace Commute.Simulation
         public Vector2 Player, Heading;
         public ParkingMode Mode, Active;
         public ParkingCar Moving { get; private set; }
+        public ParkingCar Waiting { get; private set; }
+        public int WaitingFor { get; private set; } = -1;
+        private bool sendRival;
         public LotPhase Phase { get; private set; }
         public bool Near => Player.LengthSquared() < 280 * 280;
         public bool Exposed => Site.Inside(Player);
@@ -96,6 +99,9 @@ namespace Commute.Simulation
         private readonly Random random;
         private int next, serial, forcedUntil, lastFree, failed, rounds, fullSince = -1;
         private bool slow;
+        private LotPhase retreatFrom;
+        private readonly ParkingCar trial = new();
+        public int WaitTicks => failed;
         private readonly List<(Vector2 p, Vector2 h)> path = new();
         private int cursor;
         private float distance;
@@ -165,8 +171,9 @@ namespace Commute.Simulation
             Tick++;
             Player = player; Heading = heading;
             if (Exposed && EntryTick < 0) EntryTick = Tick;
-            if (Tick >= forcedUntil) Active = ParkingMode.Automatic;
+            if (Tick >= forcedUntil && Active != ParkingMode.Automatic) Release();
             if (Moving != null) Drive();
+            QueueArrival();
             Measure();
             int bay = Qualify(player, heading, speed, upright);
             Held = bay < 0 ? 0 : (bay == PlayerBay ? Held : 0) + Traffic.Dt;
@@ -177,10 +184,22 @@ namespace Commute.Simulation
             bool full = fullSince >= 0 && Tick - fullSince >= 240;
             if (!full && Tick < next) return;
             bool release = full || Active == ParkingMode.Reverse || Available == 0 ||
-                Active == ParkingMode.Automatic && (Available == 1 || random.Next(3) == 0);
-            if (release && Depart()) return;
+                Active == ParkingMode.Automatic && (Available == 1 || Available == 2 && random.Next(4) == 0);
+            if (release && (Waiting == null || Available == 0) && Depart()) return;
+            if (Waiting != null)
+            {
+                // A real opening stays uncontested by the second arrival for
+                // twelve seconds after a departure. No bay is held for an NPC.
+                if (Available == 0 || Tick - lastFree < 240) { next = Tick + 20; return; }
+                Moving = Waiting;
+                Waiting = null;
+                WaitingFor = -1;
+                Begin(LotPhase.Searching);
+                Line(1, Workplace.Aisle);
+                return;
+            }
             if (Available > 0 && (Available > 1 || Active is ParkingMode.Full or ParkingMode.Race or ParkingMode.Slow)
-                && Tick - lastFree >= 240)
+                && (lastFree == 0 || Tick - lastFree >= 240))
                 Arrive();
             else next = Tick + 80;
         }
@@ -188,6 +207,7 @@ namespace Commute.Simulation
         public void Pressure(ParkingMode mode)
         {
             Active = mode;
+            sendRival = mode == ParkingMode.Race;
             forcedUntil = Tick + 850;
             next = Tick + 1;
         }
@@ -195,7 +215,7 @@ namespace Commute.Simulation
         public void Release()
         {
             Active = ParkingMode.Automatic;
-            slow = false;
+            slow = sendRival = false;
             forcedUntil = Tick;
         }
 
@@ -206,6 +226,8 @@ namespace Commute.Simulation
             {
                 var car = Cars[(i + index) % Cars.Count];
                 if (car.Displaced || car.Bay < 0 || car.Kevin || Vector2.DistanceSquared(Player, car.Position) < 65) continue;
+                if (Player.X > car.Position.X - 10 && Player.X < car.Position.X + 4 &&
+                    Player.Y > 21 && Player.Y < 34) continue;
                 Moving = car;
                 Begin(LotPhase.Reversing);
                 float x = car.Position.X;
@@ -216,9 +238,44 @@ namespace Commute.Simulation
             return false;
         }
 
+        // The garage feeds the aisle in single file. A second driver can
+        // see the last free space, but must yield to the car already turning.
+        private void QueueArrival()
+        {
+            if (sendRival && Waiting == null && Phase == LotPhase.Parking && Reservation >= 0 &&
+                Moving.Position.X > 0)
+            {
+                var portal = new Vector2(-18, Workplace.Aisle);
+                if (PlayerBlocks(portal, Vector2.UnitX) || Obstructed(portal, Vector2.UnitX)) return;
+                Waiting = new ParkingCar { Position = portal, Heading = Vector2.UnitX, Id = ++serial };
+                Cars.Add(Waiting);
+                WaitingFor = Reservation;
+                sendRival = false;
+            }
+            if (Waiting == null) return;
+            if (Waiting.Displaced)
+            {
+                Waiting = null;
+                WaitingFor = -1;
+                return;
+            }
+            if (Waiting.Position.X >= -5) return;
+            var candidate = Waiting.Position + Vector2.UnitX * (Traffic.Dt * 3.1f);
+            if (PlayerBlocks(candidate, Vector2.UnitX)) return;
+            foreach (var car in Cars)
+                if (car != Waiting && car.Intersects(candidate, Vector2.UnitX, 2.2f, 5.4f)) return;
+            Waiting.Position = candidate;
+        }
+
         private void Arrive()
         {
-            Moving = new ParkingCar { Position = new Vector2(-18, Workplace.Aisle), Heading = Vector2.UnitX, Id = ++serial };
+            var portal = new Vector2(-18, Workplace.Aisle);
+            if (PlayerBlocks(portal, Vector2.UnitX) || Obstructed(portal, Vector2.UnitX))
+            {
+                next = Tick + 20;
+                return;
+            }
+            Moving = new ParkingCar { Position = portal, Heading = Vector2.UnitX, Id = ++serial };
             Cars.Add(Moving);
             Begin(LotPhase.Searching);
             Line(1, Workplace.Aisle);
@@ -298,10 +355,20 @@ namespace Commute.Simulation
                 if (PlayerBlocks(p, h) || Obstructed(p, h))
                 {
                     failed++;
-                    // A player may beat a real reservation. If still on the
-                    // straight aisle the rival can drive past and try again.
-                    if (Phase == LotPhase.Parking && p.Y <= Workplace.Aisle + .01f && failed > 36)
-                    { Reservation = -1; Exit(); }
+                    // Withdraw the same way we came if a bay is taken or
+                    // someone blocks a reversing car. Keep yielding in retreat.
+                    if (failed > 36 && Phase is LotPhase.Parking or LotPhase.Reversing)
+                    {
+                        Reservation = -1;
+                        retreatFrom = Phase;
+                        path.RemoveRange(cursor + 1, path.Count - cursor - 1);
+                        path.Reverse();
+                        if (Vector2.DistanceSquared(path[0].p, Moving.Position) > .000001f)
+                            path.Insert(0, (Moving.Position, Moving.Heading));
+                        cursor = failed = 0;
+                        distance = 0;
+                        Phase = LotPhase.Retreating;
+                    }
                     return;
                 }
                 failed = 0;
@@ -312,6 +379,10 @@ namespace Commute.Simulation
             if (cursor != path.Count - 1) return;
             switch (Phase)
             {
+                case LotPhase.Retreating:
+                    if (retreatFrom == LotPhase.Parking) Exit();
+                    else Finish();
+                    break;
                 case LotPhase.Searching:
                 case LotPhase.Circling: Search(); break;
                 case LotPhase.Reversing:
@@ -335,7 +406,8 @@ namespace Commute.Simulation
         private bool PlayerBlocks(Vector2 p, Vector2 h)
         {
             if (Vector2.DistanceSquared(p, Player) > 64) return false;
-            return new ParkingCar { Position = p, Heading = h }.Intersects(Player, Heading, 2.25f, 5.2f);
+            trial.Position = p; trial.Heading = h;
+            return trial.Intersects(Player, Heading, 2.25f, 5.2f);
         }
 
         private bool Obstructed(Vector2 p, Vector2 h)
