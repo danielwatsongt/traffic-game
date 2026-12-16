@@ -24,7 +24,7 @@ namespace Commute.Simulation
         public int DirectedArrivals { get; private set; }
         private sealed class DemandBias
         {
-            public int Origin, Destination, Corridor, Limit, Count, LastId, NextAttempt;
+            public int Origin, Destination, Corridor, Limit, Count, NextAttempt;
             public bool Attempt;
             public int AcceptUntil, Cursor, Arrivals, ArrivalTick;
             public readonly List<(int from, int to, float lead)> Sources = new();
@@ -38,7 +38,6 @@ namespace Commute.Simulation
             {
                 bias.Inbound.Add((car, car.TripGeneration));
                 bias.Count++;
-                bias.LastId = car.Id;
                 DirectedTrips++;
                 return;
             }
@@ -77,7 +76,7 @@ namespace Commute.Simulation
                 var feeder = b.Sources[b.Cursor++ % b.Sources.Count];
                 float timeLeft = (b.ArrivalTick - Tick) * Dt;
                 if (!OriginHidden(feeder.from) || feeder.lead > timeLeft + 9 ||
-                    timeLeft > feeder.lead * 1.35f + 45) continue;
+                    timeLeft > feeder.lead * 1.65f + 55) continue;
                 var route = GetRoute(feeder.from, feeder.to);
                 if (route.Length == 0 || !HasDemandRoom(route[0])) continue;
                 // Recheck the live OD route after every cache expiration.
@@ -133,7 +132,9 @@ namespace Commute.Simulation
                     {
                         var via = Network.Lanes[route[i]];
                         lead += Cost(via) + Math.Min(6, Count(via.Id) * .4f);
-                        if (lead > eta + 5) break;
+                        // Keep a five-second formation margin. Longer feeder forecasts
+                        // repeatedly missed their junction after upstream signal waits.
+                        if (lead > 115 || lead > eta - 5) break;
                         if (via.To != lane.To || !DemandStorage(via.Id)) continue;
                         if (via.Road != lane.Road && Network.Controls[lane.To] == Control.Priority) continue;
                         float score = baseScore + (via.Road == lane.Road ? 10 : 0) -
@@ -187,14 +188,16 @@ namespace Commute.Simulation
                     bias.ArrivalTick += Math.Clamp(predicted - bias.ArrivalTick, -80, 40);
                 }
                 demandBias = bias;
-                if (!DemandStorage(bias.Corridor)) bias.AcceptUntil = Tick;
+                // A transient blocked receiving lane pauses intake until two seconds
+                // after clearance. Never extend the original deadline or slot limit.
+                if (!DemandStorage(bias.Corridor)) bias.NextAttempt = Tick + 40;
                 for (int i = bias.Inbound.Count - 1; i >= 0; --i)
                 {
                     var (car, generation) = bias.Inbound[i];
                     if (car.TripGeneration == generation && car.Decision != "Arrived")
                     {
                         var via = Network.Lanes[car.Lane];
-                        if (via.To != target.To || via.Length - car.Along > 100) continue;
+                        if (via.To != target.To || via.Length - car.Along > Math.Max(100, Queue() * 7 + 15)) continue;
                         bias.Arrivals++;
                         DirectedArrivals++;
                     }
