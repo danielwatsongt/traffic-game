@@ -24,7 +24,8 @@ namespace Commute.Simulation
                 pending = new List<(float, int, float)>(graph.Nodes.Length);
             }
 
-            internal int[] Find(int start, int destination, Func<Lane, float> cost, int avoidFirstReturn)
+            internal int[] Find(int start, int destination, Func<Lane, float> cost, int avoidFirstReturn,
+                bool includePlayerReturns = false)
             {
                 if (start == destination) return Array.Empty<int>();
                 pending.Clear();
@@ -39,7 +40,8 @@ namespace Commute.Simulation
                     foreach (int id in graph.Outgoing[next.node])
                     {
                         var lane = graph.Lanes[id];
-                        if (graph.PlayerOnly(lane) || next.node == start && lane.To == avoidFirstReturn) continue;
+                        if (!includePlayerReturns && graph.PlayerOnly(lane) ||
+                            next.node == start && lane.To == avoidFirstReturn) continue;
                         float candidate = next.cost + Math.Max(lane.Length / lane.Speed, cost(lane));
                         if (candidate >= distance[lane.To]) continue;
                         distance[lane.To] = candidate;

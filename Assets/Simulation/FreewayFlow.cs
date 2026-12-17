@@ -7,6 +7,10 @@ namespace Commute.Simulation
     {
         private int FreewayNext(Driver car, Lane approach, Lane planned)
         {
+            // A household with a reserved bay can be forced past the last exit.
+            // Only the recovery below inserts the boundary return in its route.
+            if (car.ScheduledTrip && Network.PlayerOnly(planned) && drivingVisits.ContainsKey(car))
+                return Network.AllowsMovement(approach.Id, planned.Id) ? planned.Id : -1;
             if (Network.IsRampTurnLane(planned) && car.RouteIndex + 1 < car.Route.Length)
             {
                 int turnLane = RampLaneForTrip(car, planned, Network.Lanes[car.Route[car.RouteIndex + 1]]).Id;
@@ -62,8 +66,30 @@ namespace Commute.Simulation
                 return ReplanMissedExit(car, id, continuation, car.Destination);
             }
 
-            // After the final off-ramp, a through driver can only leave via a gateway.
-            // The signed return ramps are reserved for the player.
+            // No ordinary route survived the missed turn. A household cannot
+            // retire beyond the boundary while holding a real reservation.
+            // Route over the physical turnaround, giving the long approach
+            // time to make the required lane changes before its final diverge.
+            if (car.ScheduledTrip && drivingVisits.TryGetValue(car, out var visit) && visit.Goal != null)
+            {
+                var door = visit.Goal.Approach;
+                foreach (int id in legal)
+                {
+                    var departure = Network.Lanes[id];
+                    if (Network.PlayerOnly(departure)) continue;
+                    RouteQueries++;
+                    var path = routing.Find(departure.To, door.From, lane =>
+                        lane.To == door.From && !Network.AllowsMovement(lane.Id, door.Id)
+                            ? float.PositiveInfinity : Cost(lane), approach.To, includePlayerReturns: true);
+                    if (path.Length == 0) continue;
+                    Array.Resize(ref path, path.Length + 1);
+                    path[^1] = door.Id;
+                    return ReplanMissedExit(car, id, path, door.To);
+                }
+                return -1;
+            }
+
+            // Ordinary outbound traffic still retires beyond the boundary.
             foreach (int id in legal)
             {
                 var departure = Network.Lanes[id];

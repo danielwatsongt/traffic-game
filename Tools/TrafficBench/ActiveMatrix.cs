@@ -62,7 +62,66 @@ internal static class ActiveMatrix
         if (sim.CountedRoadActive != 0 || sim.RetireToParking(a))
             throw new InvalidOperationException("Displaced body included in active census");
         Console.WriteLine("2,000 route parity queries and parking ownership checks passed.");
-        if (graph.IsBreakwater) CheckDepartureRoutes(graph);
+        if (graph.IsBreakwater)
+        {
+            CheckDepartureRoutes(graph);
+            CheckMissedFinalExit(graph);
+        }
+    }
+
+    private static void CheckMissedFinalExit(RoadNetwork graph)
+    {
+        int tests = 0;
+        foreach (var gate in graph.Trips.Gateways)
+        {
+            // Locate the last normal exit on this carriageway. Put an actual
+            // reservation holder in the median lane too late to reach the gore.
+            var gateway = graph.Lanes[graph.Incoming[gate.Outbound][0]];
+            Lane Inbound(Lane lane) => graph.Incoming[lane.From].Select(i => graph.Lanes[i])
+                .First(l => l.Freeway && l.Side == 0);
+            var approach = Inbound(gateway);
+            var feeder = Inbound(approach);
+            for (int links = 0; !graph.FreewayDiverge[feeder.To]; links++)
+            {
+                if (links >= graph.Lanes.Length) throw new InvalidOperationException("No ordinary exit before gate.");
+                feeder = Inbound(feeder);
+            }
+            var missed = graph.Outgoing[feeder.To].Select(i => graph.Lanes[i])
+                .First(l => l.Road != graph.Lanes[graph.LegalMovements[feeder.Id][0]].Road);
+            if (graph.AllowsMovement(feeder.Id, missed.Id)) throw new InvalidOperationException("Wrong missed-exit fixture.");
+            var sim = new Traffic(graph, 197, 1);
+            sim.ScheduleParking(197);
+            var visit = sim.Visits.First(v => v.Home != null && v.Site.Kind == FacilityKind.Parallel);
+            visit.Due = 0;
+            while (visit.Phase != VisitPhase.OnRoad && sim.Tick < 600) sim.Step(Array.Empty<Obstacle>());
+            if (visit.Phase != VisitPhase.OnRoad) throw new InvalidOperationException("No physical household departure.");
+            sim.Target = 0;
+            var car = visit.Car;
+            var door = visit.Goal.Approach;
+            if (car.Route.Any(id => graph.PlayerOnly(graph.Lanes[id])))
+                throw new InvalidOperationException("Routine trip used the boundary return.");
+            car.Lane = feeder.Id;
+            car.Along = feeder.Length - 20;
+            car.Speed = 14;
+            car.Route = new[] { missed.Id };
+            car.RouteIndex = 0;
+            car.Next = -1;
+            var traversed = new HashSet<int>();
+            for (int tick = 0; tick < 4800; tick++)
+            {
+                sim.Step(Array.Empty<Obstacle>());
+                var lane = graph.Lanes[car.Lane];
+                if (car.InJunction && !graph.AllowsMovement(car.Lane, car.Next) ||
+                    graph.IsExternalDestination(lane.To) || car.Destination != door.To || visit.Goal?.Approach != door)
+                    throw new InvalidOperationException($"Illegal turnaround or lost reservation from {feeder.Id}.");
+                if (graph.PlayerOnly(lane)) traversed.Add(lane.Id);
+                else if (traversed.Count > 0 && lane.Freeway) break;
+            }
+            if (traversed.Count != 2 || !graph.Lanes[car.Lane].Freeway || car.Route[^1] != door.Id)
+                throw new InvalidOperationException($"Missed-exit recovery failed from {feeder.Id} at {car.Lane} {car.Decision}.");
+            tests++;
+        }
+        Console.WriteLine($"{tests} physical missed-final-exit recoveries passed.");
     }
 
     private static void CheckDepartureRoutes(RoadNetwork graph)
@@ -100,6 +159,7 @@ internal static class ActiveMatrix
         {
             if (!sim.RequestDeparture(car, site.Approach.Id) ||
                 !sim.TryDepartParking(car, site.Approach.Id, site.ExitAlong, destination, 0, final) ||
+                car.Route.Any(id => graph.PlayerOnly(graph.Lanes[id])) ||
                 car.Route.Length > 0 && !graph.AllowsMovement(car.Lane, car.Route[0]) ||
                 final != null && car.Route[^1] != final.Id ||
                 car.Route.Length > 1 && final != null && !graph.AllowsMovement(car.Route[^2], final.Id) ||
