@@ -217,8 +217,78 @@ namespace Commute.Simulation
             }
         }
 
+        private Vector3? CrossingObserver(DirectorContext c)
+        {
+            foreach (var body in PhysicalFootprints)
+                if (body.IsPlayer) return body.Position;
+            if (VisibilityCenter != null) return VisibilityCenter;
+            return (uint)c.Lane < (uint)Network.Lanes.Length ? Network.Lanes[c.Lane].At(c.Along, out _) : null;
+        }
+
+        // A stopped observer can be past the gate or parked on the verge.
+        // Use the real nearby site, never a stale GPS match or a synthetic ETA.
+        private Intervention LocalCrossing(bool people, DirectorContext c, out string blocker)
+        {
+            const float range = 150;
+            blocker = "No observer position";
+            if (CrossingObserver(c) is not Vector3 eye) return null;
+            FootTraffic nearest = null;
+            float distance = float.PositiveInfinity;
+            foreach (var walk in Walkers)
+            {
+                if (walk.People != people || FocusRoad >= 0 && FocusRoad != walk.Site.Road) continue;
+                float gap = Vector3.Distance(walk.Site.Center, eye);
+                if (gap >= distance) continue;
+                distance = gap;
+                nearest = walk;
+            }
+            blocker = FocusRoad >= 0 ? $"No matching site on road {FocusRoad}" : "No matching sites";
+            if (nearest == null) return null;
+            var w = nearest;
+            string site = $"{w.Site.Kind} road {w.Site.Road}";
+            if (distance > range) blocker = $"{site} {distance:F0}m away (limit {range}m)";
+            else if (!w.Site.Eligible(FarmRadius)) blocker = $"{site} excluded at radius {FarmRadius:F0}m";
+            else if (w.Walking) blocker = $"{site} already crossing";
+            else if (w.Reserved) blocker = $"{site} already reserved";
+            else if (w.Serial > 0 && Tick - w.Started <= w.Duration + 400)
+                blocker = $"{site} recovering for {(w.Started + w.Duration + 401 - Tick) * Dt:F1}s";
+            else if (!ClearToStart(w)) blocker = $"{site} path occupied or braking gap unsafe";
+            else
+            {
+                blocker = null;
+                int serial = w.Serial;
+                var effect = new Intervention($"Road {w.Site.Road}", $"{site}, observer {distance:F0}m",
+                    1400, null, () => w.Reserved = false)
+                {
+                    TargetLane = w.Site.Lanes[0], TargetAlong = w.Site.Stations[0],
+                    Timeout = people ? SignalCycle(w.Site.Node) * 2 + 40 : 200,
+                    Drained = () => !w.Walking, Effective = () => w.Occupied(Tick)
+                };
+                effect.Advance = frame =>
+                {
+                    if (w.Serial != serial)
+                    {
+                        if (!w.Directed) return EffectState.Failed;
+                        effect.Detail = CrossingReportFor(w);
+                        return w.Walking ? EffectState.Active : EffectState.Finished;
+                    }
+                    if (!w.Site.Eligible(FarmRadius) || FocusRoad >= 0 && FocusRoad != w.Site.Road ||
+                        CrossingObserver(frame) is not Vector3 now || Vector3.Distance(now, w.Site.Center) > range)
+                        return EffectState.Failed;
+                    if (!w.Reserved) w.Scheduled = Tick + 1;
+                    w.Reserved = true;
+                    effect.Detail = !ClearToStart(w) ? $"{site} waiting for clearance" :
+                        people ? $"{site} waiting for walk signal" : $"{site} ready";
+                    return EffectState.Pending;
+                };
+                return effect;
+            }
+            return null;
+        }
+
         internal Intervention ScheduleCrossing(bool people, DirectorContext c, out string blocker)
         {
+            if (c.ManualRequest && c.Speed < 1.5f) return LocalCrossing(people, c, out blocker);
             blocker = people ? "No safe crosswalk ahead" : $"No rural gate or cover ahead (radius {FarmRadius:F0} m)";
             float seconds = 0;
             int lastRoad = -1;
@@ -238,6 +308,7 @@ namespace Commute.Simulation
                     float eta = seconds + (walkerStop[id] + 5.5f - along) / speed;
                     if (c.Corridor.TryArrival(id, walkerStop[id] + 5.5f, out var band))
                         eta = Math.Min(band.Likely, band.Fast + 4);
+                    if (c.ManualRequest) blocker = $"Road {lane.Road} arrival {eta:F1}s outside 3-30s";
                     if (eta > 3 && eta < 30)
                     {
                         int serial = w.Serial;

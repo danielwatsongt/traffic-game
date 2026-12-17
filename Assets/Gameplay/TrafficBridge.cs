@@ -28,7 +28,7 @@ namespace Commute.Gameplay
             public Renderer PatrolLeft, PatrolRight, SignalLeft, SignalRight;
             public AudioSource Engine;
             public float Curb;
-            public int FootprintStart, FootprintEnd, LaneAtImpact;
+            public int FootprintStart, FootprintEnd;
         }
 
         private readonly PlayerCar player;
@@ -67,6 +67,14 @@ namespace Commute.Gameplay
 
         public void WarmUp(int ticks, bool finishWhenFilled = false)
         {
+            foreach (var _ in WarmUpBatches(ticks, finishWhenFilled, int.MaxValue)) { }
+        }
+
+        // Yield between complete traffic ticks so setup remains interactive.
+        // The same fill threshold and settle time apply to scripted runs.
+        public IEnumerable<int> WarmUpBatches(int ticks, bool finishWhenFilled, int budgetMs = 24)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             traffic.VisibilityCenter = CityGeometry.Numeric(Center);
             traffic.PhysicalFootprints.Clear();
             if (!observeOnly)
@@ -75,10 +83,15 @@ namespace Commute.Gameplay
             for (int i = 0; i < ticks; i++)
             {
                 traffic.Step(obstacles);
-                if (!finishWhenFilled) continue;
-                // Give the admitted traffic three simulated seconds to settle.
-                filledTicks = traffic.Active >= traffic.Target * .99f ? filledTicks + 1 : 0;
-                if (filledTicks >= 60) break;
+                if (finishWhenFilled)
+                {
+                    // Give the admitted traffic three simulated seconds to settle.
+                    filledTicks = traffic.Active >= traffic.Target * .99f ? filledTicks + 1 : 0;
+                    if (filledTicks >= 60) break;
+                }
+                if (clock.ElapsedMilliseconds < budgetMs) continue;
+                yield return traffic.Active;
+                clock.Restart();
             }
             Physics.SyncTransforms();
             UpdateViews();
@@ -91,6 +104,14 @@ namespace Commute.Gameplay
             traffic = model; player = car; geometry = world;
             this.observeOnly = observeOnly;
             geometry.ResetParkedCars();
+            traffic.EvasionClear = (driver, target, heading) =>
+            {
+                if (!views.TryGetValue(driver.Id, out var view)) return false;
+                var center = CityGeometry.Unity(target) + Vector3.up * (City.RoadHeight + .54f);
+                var rotation = Quaternion.LookRotation(CityGeometry.Unity(heading));
+                return ProxySpaceClear(center, rotation, view.Body) &&
+                    ProxySpaceClear(Vector3.Lerp(view.Body.position, center, .5f), rotation, view.Body);
+            };
             traffic.FleetEvent = message => Debug.Log("FLEET " + message);
             traffic.TripEnded = car => Record("TripCompleted", car,
                 CityGeometry.Unity(traffic.Network.Lanes[car.Lane].Points[^1]));
@@ -165,6 +186,10 @@ namespace Commute.Gameplay
             obstacles.Clear();
             if (!observeOnly)
                 PlayerLane = AddFootprint(player.Body.position, player.Body.rotation, player.Body.linearVelocity, isPlayer: true);
+            // A late or displaced cow remains a physical obstacle even when
+            // the scheduled crossing has finished.
+            foreach (var cow in geometry.Cattle)
+                AddFootprint(cow.position, cow.rotation, cow.linearVelocity, cow: true);
             // A parked vehicle remains an obstacle even after it goes back to sleep.
             // Only displaced bodies need lane projections or connector footprints.
             foreach (var parked in geometry.DisplacedParking)
@@ -180,7 +205,7 @@ namespace Commute.Gameplay
                     ? view.IncidentStationaryTicks + 1 : 0;
                 view.FootprintStart = obstacles.Count;
                 var body = view.Body;
-                view.LaneAtImpact = AddFootprint(body.position, body.rotation, body.linearVelocity, driver: view.Car);
+                AddFootprint(body.position, body.rotation, body.linearVelocity, driver: view.Car);
                 view.FootprintEnd = obstacles.Count;
             }
             foreach (var view in views.Values)
@@ -219,19 +244,12 @@ namespace Commute.Gameplay
         private bool TryRejoin(View view)
         {
             var car = view.Car;
-            Vector3 direction;
-            if (view.ImpactOnConnector)
-            {
-                var connector = traffic.Network.Movement(car.Lane, car.Next);
-                if (CheckRejoinPose(view, connector, out float station, out direction) &&
-                    traffic.RejoinConnector(car, station,
-                        Mathf.Max(0, Vector3.Dot(view.Body.linearVelocity, direction)))) return true;
-            }
-            if (view.LaneAtImpact < 0) return false;
-            var lane = traffic.Network.Lanes[view.LaneAtImpact];
-            return CheckRejoinPose(view, lane, out float along, out direction) &&
-                traffic.Rejoin(car, lane.Id, along, Mathf.Max(0, Vector3.Dot(view.Body.linearVelocity, direction)),
-                    recoveryObstacles);
+            var lane = RecoveryLane(view);
+            if (!CheckRejoinPose(view, lane, out float along, out var direction)) return false;
+            float speed = Mathf.Max(0, Vector3.Dot(view.Body.linearVelocity, direction));
+            if (view.ImpactOnConnector && lane == traffic.Network.Movement(car.Lane, car.Next))
+                return traffic.RejoinConnector(car, along, speed);
+            return traffic.Rejoin(car, lane.Id, along, speed, recoveryObstacles);
         }
 
         private bool CheckRejoinPose(View view, Lane path, out float along, out Vector3 direction)
@@ -246,13 +264,15 @@ namespace Commute.Gameplay
                 RecoveryPathClear(body, ideal, rotation);
         }
 
-        private int AddFootprint(Vector3 position, Quaternion rotation, Vector3 velocity, bool isPlayer = false, Driver driver = null)
+        private int AddFootprint(Vector3 position, Quaternion rotation, Vector3 velocity, bool isPlayer = false, Driver driver = null, bool cow = false)
         {
             var network = traffic.Network;
             var numeric = CityGeometry.Numeric(position);
             network.Nearby(numeric, 12, candidates);
             int best = -1;
             float score = float.PositiveInfinity;
+            float width = cow ? .4f : driver == null ? .96f : driver.Width * .5f + .035f;
+            float length = cow ? 1.2f : (driver?.Length ?? Traffic.CarLength) * .5f;
             foreach (int id in candidates)
             {
                 var lane = network.Lanes[id];
@@ -261,10 +281,10 @@ namespace Commute.Gameplay
                 Vector3 forward = CityGeometry.Unity(direction);
                 Vector3 right = Vector3.Cross(Vector3.up, forward).normalized;
                 float lateral = Mathf.Abs(Vector3.Dot(position - CityGeometry.Unity(nearest), right));
-                float halfWidth = Mathf.Abs(Vector3.Dot(rotation * Vector3.right, right)) * (driver == null ? .96f : driver.Width * .5f + .035f) +
-                    Mathf.Abs(Vector3.Dot(rotation * Vector3.forward, right)) * ((driver?.Length ?? Traffic.CarLength) * .5f);
-                float halfLength = Mathf.Abs(Vector3.Dot(rotation * Vector3.right, forward)) * (driver == null ? .96f : driver.Width * .5f + .035f) +
-                    Mathf.Abs(Vector3.Dot(rotation * Vector3.forward, forward)) * ((driver?.Length ?? Traffic.CarLength) * .5f);
+                float halfWidth = Mathf.Abs(Vector3.Dot(rotation * Vector3.right, right)) * width +
+                    Mathf.Abs(Vector3.Dot(rotation * Vector3.forward, right)) * length;
+                float halfLength = Mathf.Abs(Vector3.Dot(rotation * Vector3.right, forward)) * width +
+                    Mathf.Abs(Vector3.Dot(rotation * Vector3.forward, forward)) * length;
                 float longitudinal = Vector3.Dot(position - CityGeometry.Unity(nearest), forward);
                 if (Mathf.Abs(position.y - nearest.Y) > 2.1f ||
                     lateral > lane.Width * .5f + halfWidth || Mathf.Abs(longitudinal) > halfLength + 1.4f) continue;
@@ -276,8 +296,9 @@ namespace Commute.Gameplay
                 float candidate = lateral + (1 - alignment) * .8f;
                 if (candidate < score || candidate == score && id < best) { best = id; score = candidate; }
             }
+            if (cow && best < 0) return -1;
             traffic.PhysicalFootprints.Add(new PhysicalFootprint(numeric,
-                CityGeometry.Numeric(rotation * Vector3.forward), isPlayer));
+                CityGeometry.Numeric(rotation * Vector3.forward), isPlayer, CityGeometry.Numeric(velocity)));
             return best;
         }
 

@@ -89,7 +89,7 @@ namespace Commute.Simulation
                     float at = Station(car, road.Id);
                     if (at > until + 20) break;
                     if (at >= from - Math.Max(18, 2 * car.ObservedSpeed) &&
-                        (car.PreviousLane >= 0 || car.Width * .5f + Math.Abs(car.LaneOffset) > 1.18f))
+                        (car.PreviousLane >= 0 || car.PairSpeed > 0 || car.Width * .5f + Math.Abs(car.LaneOffset + car.Evasion + car.PairTrim) > 1.18f))
                         return false;
                 }
                 return true;
@@ -273,6 +273,7 @@ namespace Commute.Simulation
             blocker = "No rider with a clear lane seam";
             if (!Fleet.Motorcycles || (uint)c.Lane >= (uint)Network.Lanes.Length) return null;
             var here = Network.Lanes[c.Lane];
+            Driver staged = null;
             foreach (int id in Network.Outgoing[here.From])
             {
                 var lane = Network.Lanes[id];
@@ -281,18 +282,39 @@ namespace Commute.Simulation
                 {
                     if (bike.Along < c.Along - 70 || bike.Along > c.Along + 75 || CanFilter(bike, true) < 0) continue;
                     blocker = null;
-                    EffectState Encourage(DirectorContext frame)
-                    {
-                        if (bike.Displaced || bike.Lane != id || bike.InJunction || bike.Encouraged && !bike.Splitting) return EffectState.Finished;
-                        bike.Encouraged = true;
-                        return bike.Splitting ? EffectState.Active : EffectState.Pending;
-                    }
-                    return new Intervention($"NPC #{bike.Id}", $"Filter beside lane {id}", 160, Encourage,
-                        () => bike.Encouraged = false)
-                        { TargetLane = id, TargetAlong = bike.Along, Effective = () => IsFiltering(bike), Timeout = 30 };
+                    return EncourageBike(bike);
+                }
+                if (staged != null || !Fleet.Enabled || !SplitStreet(lane)) continue;
+                // Send a rider up behind a real queue, never into the seam.
+                foreach (var leader in occupancy[id])
+                {
+                    if (leader.Speed > 8 || leader.Lane != id) continue;
+                    float at = leader.Along - 24;
+                    if (at < c.Along - 70 || at > c.Along + 75) continue;
+                    var rider = Candidate(lane, at, 4, VehicleKind.Bike);
+                    if (rider == null || CanFilter(rider, true) < 0) continue;
+                    staged = rider;
+                    break;
                 }
             }
-            return null;
+            if (staged == null) return null;
+            var action = Deploy(staged, EncourageBike(staged));
+            blocker = action == null ? "No hidden population slot" : null;
+            return action;
+        }
+
+        private Intervention EncourageBike(Driver bike)
+        {
+            int id = bike.Lane;
+            EffectState Encourage(DirectorContext frame)
+            {
+                if (bike.Displaced || bike.Lane != id || bike.InJunction || bike.Encouraged && !bike.Splitting) return EffectState.Finished;
+                bike.Encouraged = true;
+                return bike.Splitting ? EffectState.Active : EffectState.Pending;
+            }
+            return new Intervention($"NPC #{bike.Id}", $"Filter beside lane {id}", 160, Encourage,
+                () => bike.Encouraged = false)
+                { TargetLane = id, TargetAlong = bike.Along, Effective = () => IsFiltering(bike), Timeout = 30 };
         }
     }
 }

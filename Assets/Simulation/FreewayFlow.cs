@@ -343,6 +343,7 @@ namespace Commute.Simulation
             float acceleration = Follow(car, desired, lead.Gap, lead.Speed, MergeFollowingBlend(car, lane), tightMerge);
             car.BrakeReason = acceleration < -.3f ? (float.IsPositiveInfinity(lead.Gap) ? "Ramp curve speed" : lead.Reason) : "";
             car.Speed = Math.Max(0, car.Speed + acceleration * Dt);
+            if (car == respondingOfficer) car.Speed = Math.Min(car.Speed, ResponseSpeed);
             float progress = car.Speed * Dt;
             if (progress > lead.Gap)
                 progress = Math.Min(progress, Math.Max(0, FreewayLead(car, lane, movement, car.ConnectorT,

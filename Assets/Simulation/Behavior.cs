@@ -6,6 +6,7 @@ namespace Commute.Simulation
     {
         public static void Register(GodDirector d)
         {
+            d.Register(new RollingRoadblock());
             d.Register(new Preference("pace", "Lane pace", 9, 320, .59f, Mode.Pace));
             d.Register(new Preference("hesitate", "Hesitation", 5, 220, .46f, Mode.Hesitate));
             d.Register(new Preference("gap", "Cautious gap", 6, 240, .38f, Mode.Gap));
@@ -43,6 +44,8 @@ namespace Commute.Simulation
                     var car = cars[i];
                     if (!Valid(car, lane) || car.Along < start || car.Along > start + 260 ||
                         road.Length - car.Along < Math.Max(14, car.Speed * 1.5f)) continue;
+                    // Speed and headway changes cannot defer a stopped car's launch.
+                    if (car.Speed < 1 && behavior != Mode.Yield) continue;
                     if (behavior == Mode.Change && (car.Along <= 20 || road.Length - car.Along < 65 ||
                         c.Traffic.Tick - car.ChangeTick <= 42 || car.Speed < 3)) continue;
                     if (behavior == Mode.Gap && (i + 1 >= cars.Count ||
@@ -58,6 +61,12 @@ namespace Commute.Simulation
                 var net = c.Traffic.Network;
                 blocker = "No settled driver ahead";
                 if ((uint)c.Lane >= (uint)net.Lanes.Length) return null;
+                if (mode == Mode.Hesitate)
+                {
+                    var launch = c.Traffic.ProposeQueueReaction(c);
+                    if (launch != null) { blocker = null; return launch; }
+                    if (c.QueueOpening) { blocker = "No safe opening in the queue"; return null; }
+                }
                 var here = net.Lanes[c.Lane];
                 float margin = Math.Max(18, c.Speed * 1.8f);
                 Driver driver = null, former = null;
@@ -99,7 +108,7 @@ namespace Commute.Simulation
                         former = Find(c, previous.Id, start, mode);
                     }
                 }
-                if (driver == null) return null;
+                if (driver == null) return Stage(c, ref blocker);
                 if (c.Corridor.TryArrival(driver.Lane, driver.Along, out var band))
                 {
                     // Reject distant preferences which cannot affect the approaching driver.
@@ -107,16 +116,63 @@ namespace Commute.Simulation
                     if (band.Fast > reach || band.Likely > reach * 1.8f)
                     {
                         blocker = "Driver will leave before encounter";
-                        return null;
+                        return Stage(c, ref blocker);
                     }
                 }
                 blocker = null;
                 return Modify(c, driver, former, destination);
             }
 
+            private Intervention Stage(DirectorContext c, ref string blocker)
+            {
+                var traffic = c.Traffic;
+                var net = traffic.Network;
+                if (!c.Corridor.Confirmed || traffic.VisibilityCenter == null) return null;
+                foreach (var leg in c.Corridor.Legs)
+                {
+                    var road = net.Lanes[leg.EntryLane];
+                    if (mode == Mode.Change && road.Id != c.Lane) break;
+                    if (mode == Mode.Yield && (net.Controls[road.To] != Control.Merge || net.FreewayDiverge[road.To]))
+                        continue;
+                    foreach (int id in net.Outgoing[road.From])
+                    {
+                        var lane = net.Lanes[id];
+                        if (mode == Mode.Change ? Array.IndexOf(net.LaneChanges[road.Id], id) < 0 : id != road.Id)
+                            continue;
+                        // Do not inject a car alongside an existing loaded queue.
+                        if (traffic.SurveyApproach(id, lane.Length).HasFormation) continue;
+                        float start = road.Id == c.Lane ? c.Along * lane.Length / road.Length : 0;
+                        float gap = mode == Mode.Change ? Math.Max(35, c.Speed * 2.5f) : Math.Max(18, c.Speed * 1.8f);
+                        float first = Math.Max(22, start + (road.Id == c.Lane ? gap : 0));
+                        if (mode == Mode.Yield) first = Math.Max(first, lane.Length - 200);
+                        for (float at = first; at < Math.Min(first + 260, lane.Length - 65); at += 12)
+                        {
+                            float reach = mode == Mode.Hesitate ? 4 : 9 + c.Severity * 5;
+                            if (!c.Corridor.TryArrival(id, at, out var eta) || eta.Fast > reach ||
+                                eta.Likely > reach * 1.8f) break;
+                            float speed = Math.Min(lane.Speed * .68f, 14);
+                            var car = traffic.Candidate(lane, at, speed);
+                            if (car == null) continue;
+                            if (mode == Mode.Gap)
+                            {
+                                bool leader = false;
+                                foreach (var other in traffic.OnLane(id))
+                                    if (Valid(other, id) && other.Along > at && other.Along <= at + 70)
+                                    { leader = true; break; }
+                                if (!leader) continue;
+                            }
+                            var action = traffic.Deploy(car, Modify(c, car, null, mode == Mode.Change ? c.Lane : -1));
+                            blocker = action == null ? "No hidden population slot" : null;
+                            return action;
+                        }
+                    }
+                }
+                return null;
+            }
+
             private Intervention Modify(DirectorContext c, Driver car, Driver former, int destination)
             {
-                int lane = car.Lane, generation = car.TripGeneration, start = c.Tick;
+                int lane = car.Lane, generation = car.TripGeneration, start = c.Tick, lost = 0;
                 int previous = former?.Lane ?? -1, formerTrip = former?.TripGeneration ?? -1;
                 float severity = c.Severity;
                 int duration = mode == Mode.Hesitate ? 80 : mode == Mode.Change
@@ -136,6 +192,17 @@ namespace Commute.Simulation
                 EffectState Advance(DirectorContext frame)
                 {
                     if (!Valid(car, lane) || car.TripGeneration != generation) return EffectState.Finished;
+                    // Don't keep spending the vehicle slot on a preference
+                    // after the player has cleared it or taken another road.
+                    if (frame.Corridor.Confirmed && frame.Lane >= 0)
+                    {
+                        var road = frame.Traffic.Network.Lanes[lane];
+                        var player = frame.Traffic.Network.Lanes[frame.Lane];
+                        if (road.Road == player.Road && road.From == player.From &&
+                            frame.Along * road.Length / player.Length > car.Along + 10) return EffectState.Finished;
+                        lost = frame.Corridor.Contains(lane) ? 0 : lost + 1;
+                        if (lost > 20) return EffectState.Finished;
+                    }
                     int age = frame.Tick - start;
                     float ramp = Math.Min(1, Math.Min(age + 1, duration - age) / 20f);
                     float weight = severity * ramp;
@@ -170,7 +237,11 @@ namespace Commute.Simulation
                 }
 
                 var effect = new Intervention($"NPC #{car.Id}", detail, duration, Advance, Restore)
-                    { TargetLane = lane, TargetAlong = car.Along };
+                    {
+                        TargetLane = lane, TargetAlong = car.Along,
+                        ObjectiveNode = c.Traffic.Network.Lanes[lane].To,
+                        Priority = car.Id == 0 ? -.5f : c.Traffic.SurveyApproach(lane, car.Along).Pressure
+                    };
                 effect.Advance = frame =>
                 {
                     effect.TargetAlong = car.Along;

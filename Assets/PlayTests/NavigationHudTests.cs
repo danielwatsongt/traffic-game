@@ -129,6 +129,33 @@ namespace Commute.Tests
             }
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void FreewayNoticeWaitsForTheRoadActuallyTaken(bool takeExit)
+        {
+            var graph = City.FreewayRevolution().Bake();
+            var traffic = new Traffic(graph, 197, 0);
+            var gps = new Navigation(graph);
+            var notice = new RecalculationNotice(graph);
+            bool Move(int lane, float remaining, double time)
+            {
+                gps.Update(traffic, lane, remaining, (int)RoutePreference.Freeway);
+                return notice.Observe(gps, time);
+            }
+
+            Assert.That(Move(520, graph.Lanes[520].Length, 0), Is.False);
+            Assert.That(gps.ActiveRoute.Legs[1].EntryLane, Is.EqualTo(376));
+            Assert.That(Move(520, 20, 1), Is.False);
+            Assert.That(gps.ActiveRoute.Legs[1].EntryLane, Is.EqualTo(524));
+            Assert.That(notice.Visible(1), Is.False);
+            if (takeExit) Assert.That(Move(521, 5, 2), Is.False);
+            int actual = takeExit ? 376 : 524;
+            Assert.That(Move(actual, graph.Lanes[actual].Length - 3, 3), Is.EqualTo(!takeExit));
+            Assert.That(notice.Visible(3), Is.EqualTo(!takeExit));
+            Assert.That(Move(actual, graph.Lanes[actual].Length - 15, 4), Is.False);
+            Assert.That(notice.Visible(4.5), Is.False);
+        }
+
         [Test]
         public void AutomaticReplanHidesGuidanceForOneAndAHalfSecondsWithoutStallingGps()
         {
@@ -141,7 +168,7 @@ namespace Commute.Tests
             var graph = city.Bake();
             var traffic = new Traffic(graph, 37, 0);
             var gps = new Navigation(graph);
-            var notice = new RecalculationNotice();
+            var notice = new RecalculationNotice(graph);
 
             void Move(int lane, double time, int choice = 0)
             {

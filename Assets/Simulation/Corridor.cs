@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace Commute.Simulation
 {
@@ -113,6 +114,62 @@ namespace Commute.Simulation
         private readonly List<PlayerRouteLeg> legs = new(32);
         public IReadOnlyList<PlayerRouteLeg> Legs => legs;
         public bool Confirmed { get; internal set; }
+        // Pending work may wait for the same directed approach. A predicted
+        // lane must never become a physical observation or an activation.
+        public bool TrackingGap { get; internal set; }
+        public int LastConfirmedTick { get; private set; }
+        public float ApproachSpeed { get; private set; }
+        private float observedTravel;
+
+        internal bool RetainApproach(DirectorContext c)
+        {
+            int ticks = c.Tick - LastConfirmedTick;
+            if (graph == null || legs.Count == 0 || ticks <= 0 || ticks > 160 ||
+                c.Traffic.WrongWayLane >= 0) return false;
+            observedTravel += c.Speed * Traffic.Dt;
+            // A long legal connector can occupy several seconds on an
+            // interchange. Only bridge it when the last match was at its mouth.
+            Lane connector = null;
+            if (legs.Count > 1 && graph.Lanes[legs[0].EntryLane].Length - along < 8)
+                connector = graph.Movement(legs[0].DepartureLane, legs[1].EntryLane);
+            bool crossing = connector != null && observedTravel <= connector.Length + 12 && c.Speed > 2;
+            foreach (var player in c.Traffic.PhysicalFootprints)
+            {
+                if (!player.IsPlayer) continue;
+                // A different deck or a turn away invalidates the prediction.
+                var direction = player.Velocity.LengthSquared() > 4 ?
+                    Vector3.Normalize(player.Velocity) : player.Heading;
+                if (crossing)
+                {
+                    float progress = connector.Project(player.Position, out var nearest);
+                    connector.At(progress, out var tangent);
+                    if (Math.Abs(player.Position.Y - nearest.Y) <= 2.4f &&
+                        Vector3.DistanceSquared(player.Position, nearest) < 64 &&
+                        Math.Abs(progress - observedTravel) < 16 && Vector3.Dot(tangent, direction) > .55f)
+                        return true;
+                }
+                if (ticks > 100) return false;
+                float origin = -along;
+                for (int i = 0; i < legs.Count; ++i)
+                {
+                    var leg = legs[i];
+                    var lane = graph.Lanes[leg.EntryLane];
+                    float station = lane.Project(player.Position, out var point);
+                    lane.At(station, out var heading);
+                    var offset = player.Position - point;
+                    float reach = lane.Width * (graph.Lanes[graph.OutsideLane[lane.Id]].Side + 1) + 3;
+                    if (Math.Abs(offset.Y) < 2.4f && offset.LengthSquared() <= reach * reach &&
+                        Math.Abs(origin + station - observedTravel) <= 20 + .25f * observedTravel &&
+                        Vector3.Dot(heading, direction) > .55f) return true;
+                    origin += lane.Length;
+                    if (origin > observedTravel + 20 || i + 1 >= legs.Count) break;
+                    origin += graph.Movement(leg.DepartureLane, legs[i + 1].EntryLane).Length;
+                }
+                return false;
+            }
+            // Sparse recorded observers have no body. Bound their grace period.
+            return ticks <= 60 || crossing;
+        }
         internal bool HasPlan { get; private set; }
         private float along, speed;
         // Site fixtures and authored sensors may publish only a sequence of lane IDs.
@@ -145,6 +202,14 @@ namespace Commute.Simulation
             along = context.Along;
             speed = Math.Max(0, context.Speed);
             Confirmed = legs.Count > 0 && legs[0].EntryLane == context.Lane;
+            TrackingGap = false;
+            if (Confirmed)
+            {
+                int elapsed = context.Tick - LastConfirmedTick;
+                ApproachSpeed = elapsed > 100 ? speed : Math.Max(speed, ApproachSpeed - elapsed * Traffic.Dt * 1.8f);
+                LastConfirmedTick = context.Tick;
+                observedTravel = 0;
+            }
         }
         public bool Contains(int laneId)
         {
@@ -164,6 +229,10 @@ namespace Commute.Simulation
             if (!Confirmed || (uint)laneId >= graph.Lanes.Length) return false;
             var target = graph.Lanes[laneId];
             float fast = 0, expected = 0, margin = 1;
+            // Observe pace on surface links as well as freeways. Preserve it
+            // through brief braking episodes, then fade it with distance.
+            float recent = Math.Max(speed, ApproachSpeed);
+            float pace = Math.Clamp(recent / Math.Max(5, graph.Lanes[legs[0].EntryLane].Speed), 1, 1.65f);
             for (int i = 0; i < legs.Count; i++)
             {
                 var leg = legs[i];
@@ -176,8 +245,11 @@ namespace Commute.Simulation
                 var observation = sample[lane.Id];
                 float cruise = Math.Max(5, lane.Speed);
                 float rolling = Math.Clamp(observation.AverageSpeed, .55f * cruise, cruise);
-                float entry = i == 0 ? speed : cruise;
-                float rush = Math.Max(cruise * 1.35f, entry);
+                float confidence = Math.Clamp((pace - 1) / .35f, 0, 1) * Math.Max(0, 1 - fast / 60);
+                if (confidence > 0)
+                    rolling = Math.Max(rolling, cruise + (Math.Min(recent, cruise * 1.65f) - cruise) * confidence);
+                float entry = i == 0 ? speed : Math.Max(rolling, cruise);
+                float rush = Math.Max(Math.Max(cruise * 1.35f, rolling), entry);
                 float fastLeg = length / rush;
                 float local = Math.Min(length, 90);
                 float attainable = MathF.Sqrt(entry * entry + 5 * local);
@@ -191,13 +263,20 @@ namespace Commute.Simulation
                     return true;
                 }
                 float wait = Math.Min(40, observation.SignalDelaySeconds + observation.QueuedVehicles * 1.4f);
-                expected += wait * .55f;
-                margin += wait * .6f;
+                float discount = confidence * .4f;
+                expected += wait * (.55f - discount);
+                margin += wait * (.6f + discount);
                 if (i + 1 < legs.Count)
                 {
                     float gap = graph.Movement(lane.Id, legs[i + 1].EntryLane).Length;
                     fast += gap / rush;
-                    expected += gap / Math.Min(15, cruise);
+                    var exit = graph.Lanes[legs[i + 1].EntryLane];
+                    lane.At(lane.Length, out var from);
+                    exit.At(0, out var to);
+                    bool through = Vector3.Dot(from, to) > .9f;
+                    float turnSpeed = Math.Min(15, cruise);
+                    if (through) turnSpeed += confidence * (rolling - turnSpeed);
+                    expected += gap / turnSpeed;
                 }
             }
             return false;

@@ -186,7 +186,7 @@ namespace Commute.Gameplay
             Part("Plate", 0, .04f, -.504f, car.Motorcycle ? .76f : .4f, .23f, .01f, white);
             var lettering = new GameObject("Plate lettering");
             lettering.transform.SetParent(vehicle.transform, false);
-            lettering.transform.localRotation = Quaternion.Euler(0, 180, 0);
+            // TextMesh reads along local +X when viewed from behind the vehicle (-Z).
             lettering.transform.localPosition = new Vector3(0, .04f, -.513f);
             lettering.transform.localScale = new Vector3(.72f / car.Width, 1, 1);
             var label = lettering.AddComponent<TextMesh>();

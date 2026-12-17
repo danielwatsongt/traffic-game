@@ -10,6 +10,7 @@ namespace Commute.Presentation
     {
         private static readonly string[] Presets =
             { "God on vacation", "Mild inconvenience", "Typical Tuesday", "God hates you", "Biblical punishment" };
+        internal static string Preset(int intensity) => intensity % 25 == 0 ? Presets[intensity / 25] : "Custom";
         private static readonly Color Shell = new(.045f, .073f, .095f, .98f);
         private static readonly Color Surface = new(.075f, .115f, .145f);
         private static readonly Color Mint = new(.39f, .98f, .79f);
@@ -97,7 +98,7 @@ namespace Commute.Presentation
                 : "ETA unavailable", normal);
             GUI.Label(new Rect(10, 95, 340, 20), $"Target ETA {Seconds(c.Eta)}    Slack {Seconds(c.Slack)}", normal);
             GUI.Label(new Rect(10, 117, 340, 20),
-                $"Intensity {d.Intensity}   /   {(d.Intensity % 25 == 0 ? Presets[d.Intensity / 25] : "Custom")}", title);
+                $"Intensity {d.Intensity}   /   {Preset(d.Intensity)}", title);
             int intensity = Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(10, 141, 340, 18), d.Intensity, 0, 100));
             if (intensity != d.Intensity) d.Command("Intensity", value: intensity);
             for (int i = 0; i < Presets.Length; ++i)
@@ -178,7 +179,7 @@ namespace Commute.Presentation
                 else if (tab == 1)
                 {
                     var r = d.Active[i];
-                    string phase = r.Releasing ? "Draining" : r.Pending ? "Pending" : "Active";
+                    string phase = r.Phase;
                     GUI.Label(new Rect(6, y + 2, 304, 22), $"{phase}   /   {r.Power.Name}", title);
                     GUI.Label(new Rect(6, y + 26, 304, 96),
                         $"{r.Charge}/{r.Cost} pts   {Seconds(Math.Max(0, r.Until - d.Tick) * Traffic.Dt)} left\n{r.Effect.Target}\n{r.Effect.Detail}", normal);

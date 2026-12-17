@@ -40,7 +40,7 @@ namespace Commute.Gameplay
         private readonly Material[] buildings;
         private readonly Material green, amber, red, signBlue, white, roof;
         private Material creek;
-        private Font signFont;
+        private readonly Dictionary<char, CharacterInfo> signGlyphs = new();
         private Material signInk;
         private Transform provingGround;
         private Vector3 provingSpawn;
@@ -1568,20 +1568,31 @@ namespace Commute.Gameplay
 
         private void SignLettering(string label, Vector3 position, Quaternion rotation, float width)
         {
-            if (signFont == null)
+            if (signInk == null)
             {
-                signFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-                signFont.RequestCharactersInTexture("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 /-<>^←↑→",
-                    SignFontSize, FontStyle.Bold);
-                signInk = new Material(Resources.Load<Shader>("SignLettering"))
+                // Runtime text (including plates) can repack the shared dynamic
+                // font. Snapshot the pixels and their UVs together for static signs.
+                const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 /-<>^←↑→";
+                var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                font.RequestCharactersInTexture(alphabet, SignFontSize, FontStyle.Bold);
+                foreach (char ch in alphabet)
+                    if (font.GetCharacterInfo(ch, out var info, SignFontSize, FontStyle.Bold))
+                        signGlyphs.Add(ch, info);
+                signInk = new Material(Resources.Load<Shader>("SignLettering"));
+                if (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null &&
+                    font.material.mainTexture is Texture2D atlas)
                 {
-                    mainTexture = signFont.material.mainTexture
-                };
+                    var copy = new Texture2D(atlas.width, atlas.height, atlas.format, false)
+                        { name = "Road sign glyphs", filterMode = atlas.filterMode };
+                    textures.Add(copy);
+                    Graphics.CopyTexture(atlas, 0, 0, copy, 0, 0);
+                    signInk.mainTexture = copy;
+                }
             }
             var glyphs = new List<CharacterInfo>();
             foreach (char character in label)
             {
-                if (signFont.GetCharacterInfo(character, out var glyph, SignFontSize, FontStyle.Bold))
+                if (signGlyphs.TryGetValue(character, out var glyph))
                     glyphs.Add(glyph);
             }
             if (glyphs.Count == 0) return;

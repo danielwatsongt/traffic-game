@@ -9,6 +9,7 @@ namespace Commute.Simulation
         {
             Director = new GodDirector(seed, new CommuteSensor());
             Director.Register(new DemandPower());
+            Director.Register(new WrongWayPower());
             DriverPowers.Register(Director);
             IncidentPowers.Register(Director);
             Director.Register(new SignalPower());

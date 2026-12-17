@@ -10,6 +10,64 @@ namespace Commute.Tests
     public sealed class PursuitTests
     {
         [Test]
+        public void NamedPlatesReadLeftToRightFromBehind()
+        {
+            var root = new GameObject("Plate fixture");
+            var template = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+            var geometry = new CityGeometry(root.transform, template);
+            var traffic = new Traffic(City.FirstCommute().Bake(), 197, 0);
+            var player = PlayerCar.Create(Vector3.up * 500, Quaternion.identity, geometry.Paint, geometry.Dark);
+            player.transform.SetParent(root.transform);
+            var bridge = new TrafficBridge(traffic, player, geometry, observeOnly: true);
+            var camera = new GameObject("Rear view").AddComponent<Camera>();
+            camera.transform.SetParent(root.transform);
+            camera.gameObject.AddComponent<Light>().type = LightType.Directional;
+            camera.enabled = false;
+            var target = RenderTexture.GetTemporary(640, 160, 24);
+            var previous = RenderTexture.active;
+            var image = new Texture2D(640, 160, TextureFormat.RGB24, false);
+            try
+            {
+                var lane = traffic.Network.Lanes.OrderByDescending(l => l.Length).First();
+                bridge.ObservationCenter = CityGeometry.Unity(lane.At(50, out _));
+                foreach (var profile in Roster.Ordinary.Append(Roster.Zach))
+                    traffic.Drivers.Add(new Driver { Id = traffic.Active + 1, Lane = lane.Id,
+                        Along = 15 + 10 * traffic.Active, Kind = profile.Kind, Character = profile, Route = System.Array.Empty<int>() });
+                bridge.WarmUp(0);
+                var labels = root.GetComponentsInChildren<TextMesh>().Where(t => t.name == "Plate lettering").ToArray();
+                CollectionAssert.AreEquivalent(traffic.Drivers.Select(d => d.Character.Plate), labels.Select(t => t.text));
+                foreach (var label in labels)
+                {
+                    var vehicle = label.transform.parent;
+                    camera.transform.SetPositionAndRotation(label.transform.position - vehicle.forward * 2, vehicle.rotation);
+                    var left = camera.WorldToViewportPoint(label.transform.TransformPoint(Vector3.left));
+                    var right = camera.WorldToViewportPoint(label.transform.TransformPoint(Vector3.right));
+                    Assert.That(right.x, Is.GreaterThan(left.x), label.text);
+                    if (label.text != "LIVLAF" || SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                        continue;
+                    camera.targetTexture = target;
+                    camera.farClipPlane = 3;
+                    camera.fieldOfView = 8;
+                    camera.Render();
+                    RenderTexture.active = target;
+                    image.ReadPixels(new Rect(0, 0, 640, 160), 0, 0);
+                    System.IO.File.WriteAllBytes("Logs/rear-plate.png", image.EncodeToPNG());
+                }
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                camera.targetTexture = null;
+                RenderTexture.ReleaseTemporary(target);
+                Object.Destroy(image);
+                bridge.Dispose();
+                geometry.Dispose();
+                Object.Destroy(root);
+                Object.Destroy(template);
+            }
+        }
+
+        [Test]
         public void DebugOnlyDriverClosesDistancePhysicallyAndTimesOut()
         {
             Assert.IsFalse(Roster.Ordinary.Contains(Roster.Zach));

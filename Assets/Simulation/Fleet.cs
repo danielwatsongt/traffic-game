@@ -91,15 +91,28 @@ namespace Commute.Simulation
             car.LaneOffset = 0;
         }
 
-        private bool SpawnClear(Lane lane, float along, bool debugPursuit = false)
+        // The presentation layer can certify a position outside the padded camera view.
+        // Missing camera data leaves the conservative fog envelope in force.
+        public Func<Vector3, bool> OutsideCamera;
+        public Func<Vector3, Vector3, bool> CarOccluded;
+        private bool Hidden(Vector3 point)
+        {
+            if (VisibilityCenter is not Vector3 center) return false;
+            float distance = Vector3.DistanceSquared(point, center);
+            return distance > RetirementRange * RetirementRange ||
+                distance > 55 * 55 && OutsideCamera?.Invoke(point) == true;
+        }
+
+        private bool SpawnClear(Lane lane, float along, bool debugPursuit = false, bool allowOcclusion = false)
         {
             if (along < 7 || along > lane.Length - 40 || lane.Auxiliary || lane.LeftPocket ||
                 RailExclusion(lane.Id, along, 12) || SplitReserved(lane.Id, along, 15) || lane.ChicaneCenter >= 0) return false;
-            var point = lane.At(along, out _);
-            if (!debugPursuit && VisibilityCenter is Vector3 center &&
-                Vector3.DistanceSquared(center, point) <= RetirementRange * RetirementRange ||
-                SpawnExclusion is Vector3 player && Vector3.DistanceSquared(player, point) < 45 * 45)
+            var point = lane.At(along, out var forward);
+            if (SpawnExclusion is Vector3 player && Vector3.DistanceSquared(player, point) < 45 * 45)
                 return false;
+            if (!debugPursuit && VisibilityCenter is Vector3 eye && !Hidden(point) &&
+                !(allowOcclusion && Vector3.DistanceSquared(eye, point) > 65 * 65 &&
+                    CarOccluded?.Invoke(point, forward) == true)) return false;
             foreach (var other in occupancy[lane.Id])
             {
                 float delta = along - Station(other, lane.Id);
@@ -126,24 +139,31 @@ namespace Commute.Simulation
         }
 
         // Retire only a regular trip outside the activation and visibility envelope.
-        private bool ReserveSlot()
+        private bool ReserveSlot(bool commit = true, int count = 1, Driver keep = null)
         {
-            if (Active < Target) return true;
-            if (Active > Target || VisibilityCenter is not Vector3 eye) return false;
+            if (Active + count <= Target) return true;
+            if (count > Target || Active > Target || VisibilityCenter is not Vector3 eye) return false;
+            // Prove enough hidden replacements exist before retiring either trip.
+            if (commit && count > 1 && !ReserveSlot(false, count, keep)) return false;
+            int needed = Active + count - Target;
             for (int i = Drivers.Count - 1; i >= 0; --i)
             {
                 var other = Drivers[i];
-                if (other.Kind != VehicleKind.Car || other.Character != null || other.InJunction ||
+                if (other == keep || other.PairSpeed > 0 || other.Kind != VehicleKind.Car ||
+                    other.Character != null || other.InJunction ||
                     other.SurfaceCommitted || other.Displaced || other.PreviousLane >= 0 || IncidentHold(other) ||
                     other.Pace != 1 || other.ExtraHeadway != 0 || other.IncentiveLane >= 0) continue;
                 var lane = Network.Lanes[other.Lane];
                 if (other.Along < 15 || lane.Length - other.Along < 75 || RailExclusion(other.Lane, other.Along, 30) ||
                     Vector3.DistanceSquared(eye, lane.At(other.Along, out _)) <= RetirementRange * RetirementRange)
                     continue;
-                other.Decision = "Arrived";
-                occupancy[other.Lane].Remove(other);
-                Drivers.RemoveAt(i);
-                return true;
+                if (commit)
+                {
+                    other.Decision = "Arrived";
+                    occupancy[other.Lane].Remove(other);
+                    Drivers.RemoveAt(i);
+                }
+                if (--needed == 0) return true;
             }
             return false;
         }

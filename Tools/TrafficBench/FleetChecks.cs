@@ -38,6 +38,10 @@ internal static class FleetChecks
     public static int Run(RoadNetwork graph)
     {
         Require(graph.Trips != null, "Use --sprint-2");
+        RegionalPatrol(graph);
+        FastApproach();
+        NamedApproach();
+        Staging();
         Characters(graph);
         Personalities();
         Collection(graph);
@@ -182,13 +186,17 @@ internal static class FleetChecks
         {
             t.VisibilityCenter = entry.At(entry.Length - 1430, out _);
             d.Step(t, entry.Id, entry.Length - 1430, entry.Speed, 600);
-            if (d.Starts == 1) { lane = entry.Id; break; }
+            if (d.Reserved > 0) { lane = entry.Id; break; }
             t.Target = t.Active;
             t.Step(Empty);
             t.Target = 2;
         }
-        Require(d.Starts == 1 && d.Balance < before && d.Reserved == 0, $"Deployment {profile.Name} {d.LastReason}");
+        Require(d.Starts == 0 && d.Reserved > 0 && d.Balance >= before, $"Dispatch {profile.Name} {d.LastReason}");
         var actor = t.Character(profile.Id);
+        t.VisibilityCenter = graph.Lanes[actor.Lane].At(actor.Along, out _);
+        t.Step(Empty);
+        d.Step(t, actor.Lane, actor.Along, 24, 600);
+        Require(d.Starts == 1 && d.Reserved == 0 && d.Balance < before, "Charge on encounter");
         Require(actor != null && actor.Character == profile && actor.Kind == profile.Kind &&
             t.TryDeploy(profile, lane, 15, graph.Work) == null, "Duplicate identity");
         d.Command("Clear");
@@ -201,15 +209,213 @@ internal static class FleetChecks
             t.VisibilityCenter = entry.At(entry.Length - 1430, out _);
             t.Step(Empty);
             second.Step(t, entry.Id, entry.Length - 1430, entry.Speed, 600);
-            if (second.Starts == 1) { other = entry.Id; break; }
+            if (second.Reserved > 0) { other = entry.Id; break; }
         }
-        Require(second.Starts == 1 && actor.Relocations == 1 && t.Character(profile.Id) == actor,
+        Require(second.Starts == 0 && second.Reserved > 0 && actor.Relocations == 1 && t.Character(profile.Id) == actor,
             $"Hidden relocation {profile.Name} {second.LastReason}");
         t.VisibilityCenter = graph.Lanes[actor.Lane].At(actor.Along, out _);
         t.Step(Empty);
-        second.Step(t, other, 0, 24, 600);
-        Require(actor.Encountered && t.CharacterEncounters == 1, $"Physical encounter {profile.Name}");
+        second.Step(t, actor.Lane, actor.Along, 24, 600);
+        Require(second.Starts == 1 && actor.Encountered && t.CharacterEncounters == 2, $"Physical encounter {profile.Name}");
         return d.Export() + second.Export();
+    }
+
+    // Matched traffic probe, not player physics. This observer yields to a
+    // live rolling sweep. The separate corridor probe takes a legal bypass.
+    private static void FastApproach()
+    {
+        float Trial(bool enabled)
+        {
+            var t = new Traffic(Straight(true, length: 3300), 197, 1);
+            t.ConfigureFleet(197);
+            t.Fleet.PoliceChance = 0;
+            t.Fleet.CollectionDay = false;
+            Add(t, 0, 2700, 27);
+            var d = new GodDirector(197, new CommuteSensor());
+            d.Register(new TrafficBreakPower());
+            d.Command("Intensity", value: 100);
+            if (!enabled) d.Command("Enable", value: 0);
+            const float cruise = 32;
+            float along = 0, speed = cruise;
+            for (int tick = 1; tick < 3500; tick++)
+            {
+                t.VisibilityCenter = t.Network.Lanes[0].At(along, out _);
+                t.Step(new[] { new Obstacle(0, along - 2, along + 2, speed, along, true) });
+                d.Step(t, 0, along, speed, 600);
+                Require(t.Active <= 1, "Excess population during patrol");
+                var bike = t.Drivers.Find(car => car.Kind == VehicleKind.Police);
+                float desired = cruise;
+                if (bike != null && bike.Lane == 0 && bike.Along > along)
+                {
+                    float room = Math.Max(0, bike.Along - along - 8 - speed * .6f);
+                    desired = Math.Min(cruise, MathF.Sqrt(bike.Speed * bike.Speed + 8 * room));
+                }
+                speed += Math.Clamp(desired - speed, -5 * Traffic.Dt, 3 * Traffic.Dt);
+                along += speed * Traffic.Dt;
+                if (along < 3050) continue;
+                Require(t.Breaks == (enabled ? 1 : 0) && d.Active.Count == 0 && d.Reserved == 0, d.Export());
+                return tick * Traffic.Dt;
+            }
+            throw new InvalidOperationException("Observer did not clear the break");
+        }
+
+        float off = Trial(false), on = Trial(true);
+        Require(on > off + 3, $"Fast approach off={off} on={on}");
+        Console.WriteLine($"PASS 32 m/s yielding observer over 3050 m off={off:F2}s staged={on:F2}s");
+    }
+
+    private static void NamedApproach()
+    {
+        foreach (string id in new[] { "chad", "derek" })
+        {
+            var t = new Traffic(Straight(true), 197, 0);
+            t.ConfigureFleet(197);
+            t.Fleet.CollectionDay = false;
+            var d = Trigger(t, id);
+            float closest = 1000;
+            for (int tick = 0; tick < 240; ++tick)
+            {
+                float at = 200 + tick * Traffic.Dt * 18;
+                t.VisibilityCenter = t.Network.Lanes[0].At(at, out _);
+                t.OutsideCamera = point => point.X < at - 60;
+                t.Target = t.Active;
+                t.Step(new[] { new Obstacle(0, at - 2, at + 2, 18, at, true) });
+                t.Target = 1;
+                d.Step(t, 0, at, 18, 600);
+                var actor = t.Character(id);
+                Require(actor != null && t.Active == 1, $"Missing {id}");
+                if (tick == 0) Require(actor.Along < at - 60 && d.Reserved > 0 && d.Starts == 0, "Visible placement");
+                Require(actor.Lane != 0 || Math.Abs(actor.Along - at) > 4, "Player overlap");
+                closest = Math.Min(closest, Math.Abs(actor.Along - at));
+            }
+            Require(closest < 35 && d.Starts == 1 && d.Reserved == 0, $"Failed delivery {id} distance={closest}");
+            Console.WriteLine($"PASS physical {id} approach, minimum longitudinal separation={closest:F1}m");
+        }
+    }
+
+    private static void RegionalPatrol(RoadNetwork graph)
+    {
+        var t = new Traffic(graph, 197, 0);
+        t.ConfigureFleet(197);
+        t.Fleet.PoliceChance = 0;
+        var d = new GodDirector(197, new CommuteSensor());
+        d.Register(new TrafficBreakPower());
+        d.Command("Intensity", value: 100);
+        d.Command("ClearSolo", "police");
+        d.Command("Trigger", "police");
+        int first = graph.Lanes.First(l => l.Road == 182 && !l.Auxiliary).Id;
+        var route = new PlayerRouting(graph).Search(null, first, 420, -1, -1, RoutePreference.Freeway, null);
+        int previous = -1;
+        foreach (var leg in route.Legs)
+        {
+            var lane = graph.Lanes[leg.EntryLane];
+            if (previous >= 0)
+            {
+                float length = graph.Movement(previous, lane.Id).Length;
+                for (float x = 0; x < length; x += 18 * Traffic.Dt)
+                {
+                    t.Target = t.Active;
+                    t.Step(Empty);
+                    d.Step(t, -1, 0, 18, 600);
+                }
+            }
+            previous = leg.DepartureLane;
+            for (float at = lane.Id == first ? 420 : 0; at < lane.Length; at += 18 * Traffic.Dt)
+            {
+                var eye = lane.At(at, out var forward);
+                t.VisibilityCenter = eye;
+                t.OutsideCamera = point => Vector3.Dot(point - eye, forward) < (point - eye).Length() * .45f;
+                t.Target = t.Active;
+                t.Step(Empty);
+                t.Target = 1;
+                d.Step(t, lane.Id, at, 18, 600);
+                if (d.Starts == 1)
+                {
+                    var patrol = t.Drivers.Single();
+                    Require(t.Breaks == 1 && graph.Lanes[patrol.Lane].Road == 186 &&
+                        d.Reserved == 0 && !graph.Lanes[patrol.Lane].Auxiliary, "Regional sweep");
+                    Console.WriteLine($"PASS hidden patrol from road 182 to 186 at {d.Tick * Traffic.Dt:F1}s");
+                    return;
+                }
+            }
+        }
+        throw new InvalidOperationException(d.Export());
+    }
+
+    private static void Staging()
+    {
+        foreach (bool manual in new[] { false, true })
+        {
+            var t = new Traffic(Straight(true, length: 3300), 197, 0);
+            t.ConfigureFleet(197);
+            t.Fleet.PoliceChance = 0;
+            var d = new GodDirector(197, new CommuteSensor());
+            d.Register(new TrafficBreakPower());
+            d.Command("Intensity", value: 100);
+            d.Begin(0);
+            var phases = new HashSet<string>();
+            Driver patrol = null;
+            float prior = 0;
+            for (int tick = 1; tick <= 2150; tick++)
+            {
+                float at = tick * Traffic.Dt * 28;
+                t.VisibilityCenter = t.Network.Lanes[0].At(at, out _);
+                t.Target = t.Active;
+                t.Step(Empty);
+                if (tick == 5 && manual) d.Command("Trigger", "police");
+                t.Target = manual && tick <= 4 ? 0 : 1;
+                d.Step(t, 0, at, 28, 600);
+                if (t.Active == 0) continue;
+                Require(t.Active == 1, "Staging exceeded cap");
+                var bike = t.Drivers.Single();
+                if (patrol == null)
+                {
+                    Require(bike.Kind == VehicleKind.Police && bike.Along - at > 800 && bike.Speed == 0 &&
+                        (!manual || tick == 5), "Hidden dispatch on request");
+                    patrol = bike;
+                    prior = bike.Along;
+                }
+                Require(bike == patrol && bike.Along >= prior && bike.Along - prior <= 2, "Patrol jumped");
+                prior = bike.Along;
+                if (d.Active.Count == 0) break;
+                var run = d.Active.Single();
+                phases.Add(run.Phase);
+                Require(run.Pending ? d.Reserved > 0 && d.Starts == 0 : d.Reserved == 0 && d.Starts == 1,
+                    "Patrol charged before setup");
+                if (run.Pending && tick % 400 == 399) t.Fleet.PoliceChance = 1;
+            }
+            Require(d.Starts == 1 && d.Reserved == 0 && d.Active.Count == 0 && t.Breaks == 1 &&
+                phases.IsSupersetOf(new[] { "Staging", "Approaching", "Ready", "Active", "Releasing" }),
+                $"Staged patrol manual={manual} phases={string.Join(",", phases)} {d.Export()}");
+        }
+        foreach (string id in new[] { "pace", "hesitate", "cut-in", "gap", "stall", "restriction", "filter" })
+        {
+            var t = new Traffic(Straight(true), 197, 0);
+            t.ConfigureFleet(197);
+            var d = new GodDirector(197, new Window());
+            DriverPowers.Register(d);
+            IncidentPowers.Register(d);
+            FleetPowers.Register(d);
+            d.Command("ClearSolo", id);
+            d.Command("Trigger", id);
+            t.VisibilityCenter = t.Network.Lanes[0].At(100, out _);
+            if (id == "filter") Add(t, 0, 56);
+            if (id == "gap") Add(t, 0, 221, 10);
+            int initial = t.Active;
+            for (int i = 0; i < 4; i++)
+            {
+                t.Target = t.Active;
+                t.Step(Empty);
+                if (i != 1) t.Target = initial + 1;
+                t.OutsideCamera = _ => i > 0;
+                d.Step(t, 0, 100, 24, 600);
+                if (i < 2) Require(t.Active == initial && d.Reserved == 0, $"Visible or over-cap {id}");
+                if (d.Starts > 0) break;
+            }
+            Require(t.Active == initial + 1 && d.Starts == 1, $"Hidden {id} {d.Export()}");
+            d.Command("Clear");
+        }
+        Console.WriteLine("PASS empty freeway automatic and manual patrol, hidden vehicle fallbacks");
     }
 
     private static int Patrol(int density, bool natural, bool cancel = false)
@@ -271,10 +477,10 @@ internal static class FleetChecks
         Require(d.Active.Count == 0, "Curb release");
     }
 
-    private static RoadNetwork Straight(bool freeway, bool narrow = false)
+    private static RoadNetwork Straight(bool freeway, bool narrow = false, float length = 700)
     {
         var origin = Vector3.UnitY * (freeway ? 12 : 0);
-        var nodes = new[] { origin, origin + Vector3.UnitX * 700, origin + Vector3.UnitX * 1000 };
+        var nodes = new[] { origin, origin + Vector3.UnitX * length, origin + Vector3.UnitX * (length + 300) };
         Lane Parallel(int i) => new(i, 0, 1, 0, 1 - i, i,
             new[] { origin + Vector3.UnitZ * (3.5f * i),
                 nodes[1] + Vector3.UnitZ * ((narrow ? .6f : 3.5f) * i) }, 3.5f, freeway ? 28 : 14, freeway,

@@ -48,6 +48,8 @@ internal static class WorldChecks
             Require(Crossing(graph, kind) == Crossing(graph, kind), "crossing replay");
         Queue(graph);
         UnsafeCrossing(graph);
+        StationaryCrossing(graph);
+        WestFarmRequest(graph);
         Turning(graph);
         RivalQueue(graph.Workplace);
         Console.WriteLine("PASS workplace clearance, parking physics model, Solo exposure, geography, queues and reset");
@@ -163,6 +165,69 @@ internal static class WorldChecks
             Require(competing && lot.Waiting == null && lot.Arrivals >= 2 && lot.Departures > 0,
                 "second arrival must queue then compete");
         }
+    }
+
+    private static void WestFarmRequest(RoadNetwork graph)
+    {
+        var t = new Traffic(graph, 197, 0) { NaturalWalkers = false };
+        var herd = t.Walkers.Single(w => w.Site.Kind == CrossingKind.Herd);
+        // Last confirmed sample before Director-197-7640-82 went quiet.
+        // Keep the physical location but deliberately drop the road match.
+        if (!herd.Site.Lanes.Contains(431)) return;
+        var position = graph.Lanes[431].At(381.493958f, out var heading);
+        t.VisibilityCenter = position;
+        t.PhysicalFootprints.Add(new PhysicalFootprint(position, heading, true));
+        float distance = Vector3.Distance(position, herd.Site.Center);
+        var director = new DirectorSuite(197).Director;
+        director.Command("ClearSolo", "animals");
+        director.Begin(0);
+        director.Command("Trigger", "animals");
+        for (int i = 0; i < 4; ++i)
+        {
+            t.Step(Empty);
+            director.Step(t, -1, 0, 0, 670);
+        }
+        Require(herd.Directed && herd.Walking && director.Starts == 1 && director.Opportunities == 0,
+            $"WestFarm at {distance:F1} m: {director.Export()}");
+        Console.WriteLine($"PASS WestFarm lane 431 at 381.49m, gate {distance:F1}m away, no road match");
+    }
+
+    private static void StationaryCrossing(RoadNetwork graph)
+    {
+        foreach (bool lost in new[] { true, false })
+        {
+            var t = new Traffic(graph, 197, 0) { NaturalWalkers = false };
+            var herd = t.Walkers.First(w => w.Site.Kind == CrossingKind.Herd);
+            int lane = herd.Site.Lanes[0];
+            float station = herd.Site.Stations[0] + 35;
+            t.VisibilityCenter = graph.Lanes[lane].At(station, out _);
+            var d = new GodDirector(197, new CommuteSensor());
+            d.Register(new CrossingPower(false));
+            d.Command("ClearSolo", "animals");
+            void Tick()
+            {
+                t.Step(Empty);
+                d.Step(t, lost ? -1 : lane, station, 0, 0);
+            }
+            for (int i = 0; i < 10; i++) Tick();
+            int edges = d.Opportunities;
+            t.PhysicalFootprints.Add(new PhysicalFootprint(herd.Site.Center, Vector3.UnitZ, true));
+            for (int i = 0; i < 17; ++i)
+            {
+                d.Command("Trigger", "animals");
+                Tick();
+                Require(d.LastReason.Contains("braking gap") && d.Reserved == 0, "Missing safety diagnosis");
+            }
+            t.PhysicalFootprints.Clear();
+            for (int i = 0; i < 12; ++i) Tick();
+            Require(herd.Walking && herd.Directed && d.Starts == 1 && d.Opportunities == edges &&
+                d.Reserved == 0 && d.Trigger == null, d.Export());
+            d.Command("Clear");
+            Require(herd.Walking, "Clear removed an animal on the crossing");
+            while (herd.Walking) Tick();
+            Require(d.Active.Count == 0, "Herd did not drain");
+        }
+        Console.WriteLine("PASS parked and unmatched manual herd, 17 blocked requests, retry and drain");
     }
 
     private static void UnsafeCrossing(RoadNetwork graph)

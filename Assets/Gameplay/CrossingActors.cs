@@ -51,6 +51,51 @@ namespace Commute.Gameplay
 
         private readonly List<WalkerView> actors = new();
         private Transform crossingRoot;
+        private readonly List<(Rigidbody body, Vector3 home, Quaternion facing)> pasture = new();
+        internal readonly List<Rigidbody> Cattle = new();
+        private PhysicsMaterial hoofMaterial;
+
+        private Rigidbody CowBody(GameObject model)
+        {
+            hoofMaterial ??= new PhysicsMaterial("Hooves")
+            {
+                dynamicFriction = .12f, staticFriction = .15f,
+                frictionCombine = PhysicsMaterialCombine.Minimum
+            };
+            // Rounded lower contact can cross the raised edge of the pavement.
+            var feet = model.AddComponent<CapsuleCollider>();
+            feet.center = new Vector3(0, .36f, 0);
+            feet.direction = 2;
+            feet.height = 1.65f;
+            feet.radius = .36f;
+            feet.sharedMaterial = hoofMaterial;
+            var torso = model.AddComponent<BoxCollider>();
+            torso.center = new Vector3(0, 1, .12f);
+            torso.size = new Vector3(.79f, .94f, 2.04f);
+            var body = model.AddComponent<Rigidbody>();
+            body.mass = PlayerCar.VehicleMass;
+            body.constraints = RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ;
+            body.angularDamping = 2;
+            body.maxDepenetrationVelocity = 2.5f;
+            body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            body.interpolation = RigidbodyInterpolation.Interpolate;
+            return body;
+        }
+
+        // A finite walking force leaves the collision impulse intact. Even
+        // after the herd's scheduled finish the cow walks back under physics.
+        private static void SteerCow(Rigidbody body, Vector3 target, Quaternion facing, Vector3 stride)
+        {
+            var error = Vector3.ProjectOnPlane(target - body.position, Vector3.up);
+            if (body.IsSleeping() && error.sqrMagnitude < .01f && stride == Vector3.zero) return;
+            var desired = Vector3.ClampMagnitude(stride + error * 3, 2.6f);
+            var velocity = Vector3.ProjectOnPlane(body.linearVelocity, Vector3.up);
+            body.AddForce(Vector3.ClampMagnitude((desired - velocity) * 9, 4.5f), ForceMode.Acceleration);
+            if (error.sqrMagnitude > 4) facing = Quaternion.LookRotation(error);
+            float yaw = Vector3.SignedAngle(body.rotation * Vector3.forward, facing * Vector3.forward, Vector3.up);
+            body.AddTorque(Vector3.up * Mathf.Clamp(yaw * .35f - body.angularVelocity.y * 5, -12, 12),
+                ForceMode.Acceleration);
+        }
 
         public void ResetWalkers(Traffic traffic)
         {
@@ -60,6 +105,15 @@ namespace Commute.Gameplay
                 Object.Destroy(crossingRoot.gameObject);
             }
             actors.Clear();
+            Cattle.Clear();
+            foreach (var cow in pasture)
+            {
+                cow.body.position = cow.home;
+                cow.body.rotation = cow.facing;
+                cow.body.linearVelocity = cow.body.angularVelocity = Vector3.zero;
+                cow.body.Sleep();
+                Cattle.Add(cow.body);
+            }
             crossingRoot = new GameObject("Road crossings").transform;
             crossingRoot.SetParent(root, false);
             foreach (var w in traffic.Walkers)
@@ -98,13 +152,21 @@ namespace Commute.Gameplay
                         view.Legs[j] = Part(new Vector3((j % 2 == 0 ? -1 : 1) * (person ? .13f : .18f), .36f,
                             person ? 0 : j < 2 ? .47f : -.47f), new Vector3(.15f, .73f, .16f), Dark);
 
-                    var shape = actor.AddComponent<BoxCollider>();
-                    shape.center = Vector3.up * .85f;
-                    shape.size = person ? new Vector3(.5f, 1.7f, .4f) : new Vector3(.7f, 1.52f, cow ? 2 : 1.45f);
-                    view.Body = actor.AddComponent<Rigidbody>();
-                    view.Body.isKinematic = true;
-                    view.Body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
-                    view.Body.interpolation = RigidbodyInterpolation.Interpolate;
+                    if (cow)
+                    {
+                        view.Body = CowBody(actor);
+                        Cattle.Add(view.Body);
+                    }
+                    else
+                    {
+                        var shape = actor.AddComponent<BoxCollider>();
+                        shape.center = Vector3.up * .85f;
+                        shape.size = person ? new Vector3(.5f, 1.7f, .4f) : new Vector3(.7f, 1.52f, 1.45f);
+                        view.Body = actor.AddComponent<Rigidbody>();
+                        view.Body.isKinematic = true;
+                        view.Body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
+                        view.Body.interpolation = RigidbodyInterpolation.Interpolate;
+                    }
                     if (w.People)
                     {
                         Vector3 corner = Unity(w.Site.Point(-w.Start)) +
@@ -125,10 +187,12 @@ namespace Commute.Gameplay
 
         public void MoveWalkers(float tick, bool reset = false)
         {
+            if (!reset)
+                foreach (var cow in pasture) SteerCow(cow.body, cow.home, cow.facing, Vector3.zero);
             foreach (var view in actors)
             {
                 var w = view.Walk;
-                if (!reset && !w.Walking && tick > w.Started + w.Duration + 80) continue;
+                if (!reset && view.Body.isKinematic && !w.Walking && tick > w.Started + w.Duration + 80) continue;
                 float across = w.Offset(view.Index, tick);
                 var point = Unity(w.Site.Point(across));
                 if (Mathf.Abs(across) > w.Site.HalfWidth)
@@ -139,6 +203,11 @@ namespace Commute.Gameplay
                 {
                     view.Body.position = point;
                     view.Body.rotation = facing;
+                }
+                else if (!view.Body.isKinematic)
+                {
+                    var stride = w.Walking ? facing * Vector3.forward * w.Speed : Vector3.zero;
+                    SteerCow(view.Body, point, facing, stride);
                 }
                 else
                 {
