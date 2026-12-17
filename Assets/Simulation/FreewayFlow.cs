@@ -277,6 +277,29 @@ namespace Commute.Simulation
         private Driver CompetingFeeder(Driver car, Lane approach, float distance)
         {
             if (!IsZipperMerge(approach.To, car.Next)) return null;
+            var feeders = Network.FeederLanes[car.Next];
+            if (Network.IsBreakwater && feeders.Length > 2)
+            {
+                // Two streams can alternate forever without leaving a truck-sized
+                // opening for a third. Rotate from the last *admission* and keep
+                // the next ready feeder's turn while the shared taper drains.
+                int last = Array.IndexOf(feeders, lastMergeFeeder[car.Next]);
+                for (int offset = 1; offset <= feeders.Length; offset++)
+                {
+                    int id = feeders[(last + offset) % feeders.Length];
+                    var queue = occupancy[id];
+                    if (queue.Count == 0) continue;
+                    var head = queue[queue.Count - 1];
+                    if (head.Lane != id || head.Next != car.Next || head.InJunction ||
+                        head.Displaced || head.PreviousLane >= 0) continue;
+                    float remaining = Network.Lanes[id].Length - Station(head, id);
+                    if (remaining > Math.Max(18, head.ObservedSpeed * 1.5f)) continue;
+                    if (head == car) return null;
+                    if (PhysicalClearance(Network.Movement(id, head.Next), 0) < 6) continue;
+                    return head;
+                }
+                return null;
+            }
             float entryEta = distance / Math.Max(5, car.Speed);
             if (entryEta > 3.5f && (!Network.IsBreakwater || car.ObservedSpeed >= 5)) return null;
             foreach (int id in Network.FeederLanes[car.Next])
@@ -328,7 +351,9 @@ namespace Commute.Simulation
                 {
                     var otherMovement = Network.Movement(other.Lane, other.Next);
                     float otherTail = otherMovement.Length - other.ConnectorT;
-                    if (station >= 0 && otherTail >= tail) continue;
+                    // Only a car already on the taper can have a follower.
+                    // At the mouth another feeder may have entered this tick.
+                    if (car.InJunction && otherTail >= tail) continue;
                     room = tail - otherTail - PairLength(car, other) - .65f;
                 }
                 else
