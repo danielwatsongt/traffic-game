@@ -44,10 +44,24 @@ ax.axis([0,12,0,10]);ax.set_xticks(range(13));ax.set_yticks(range(11))
 for x,y,t in [(1.6,8.9,'Cliff Point'),(4.51,8.55,'Oaks'),(5.42,7.32,'Crown'),(2.53,5.5,'Narrows'),(1.76,1.49,'Strand'),(4.57,.54,'Airport'),(8.4,9.65,'Bowl'),(8.7,7.38,'Summit'),(10.81,5.39,'Clover'),(9.09,5.35,'Milk'),(5.71,4.77,'Stack'),(9.55,1.62,'Juniper'),(6.08,3.46,'Yard')]:tag(ax,(x,y),t)
 for k in ['home','work']:
     ax.scatter(*data[k][:2],c=red,s=86,edgecolors=paper,zorder=15)
+    x,y=data[k][:2]
+    tag(ax,(x-.43 if k=='home' else x+.42,y-.18 if k=='home' else y+.2),k.upper(),red,8)
+for gate in data['gates']:
+    x,y=gate['at'][:2]
+    tag(ax,(x-.26,y+.10),gate['Id'],purple,8)
+express=next(r['points'] for r in data['roads'] if 'Express' in str(r['Name']))
+for point,label in [(express[0],'ENTRY'),(express[-1],'REJOIN')]:
+    x,y=point[:2]
+    ax.scatter(x,y,c=paper,s=36,edgecolors=red,linewidths=1.8,zorder=15)
+    tag(ax,(x-.57,y+.10),label,red,8)
+tag(ax,(7.06,.9),'B / 11 / S',red,8)
+tag(ax,(7.06,1.12),'Bypasses',red,8)
 fig.text(.655,.74,'Crown  /  garage approaches',fontsize=16,color=ink,weight='bold')
 inset=fig.add_axes([.656,.41,.296,.296],facecolor='#eae6d8')
 roads(inset,1.35)
 inset.axis([4.24,6.13,5.68,7.14])
+inset.scatter(*data['work'][:2],c=red,s=80,edgecolors=paper,zorder=15)
+tag(inset,(5.40,6.53),'FINCH',red,8)
 for site in data['parking']:
     if site['Name'].startswith('G') and site['Capacity']>100:
         tag(inset,site['at'],site['Name'].split()[0],red,11)
