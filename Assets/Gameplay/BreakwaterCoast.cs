@@ -8,6 +8,7 @@ namespace Commute.Gameplay
     {
         private Material beach;
         private readonly List<Transform> waveBands = new();
+        private readonly Vector3[] promenade = new Vector3[31];
 
         // Distance inland from the three southern beach sections of Coastline.
         private static float Inland(float x, float z)
@@ -106,10 +107,11 @@ namespace Commute.Gameplay
             {
                 float z = -3800 + i * 34;
                 var p = Board(z, 118);
-                var road = p;
                 var next = Board(z + 34, 118);
-                var span = next - road;
-                var deck = Box("Strand boardwalk", (road + next) * .5f - Vector3.up * .2f,
+                promenade[i] = p + Vector3.up * .09f;
+                promenade[i + 1] = next + Vector3.up * .09f;
+                var span = next - p;
+                var deck = Box("Strand boardwalk", (p + next) * .5f - Vector3.up * .2f,
                     new Vector3(7, .58f, span.magnitude + .5f), Concrete);
                 deck.transform.rotation = Quaternion.LookRotation(span);
                 deck.layer = PlayerCar.SidewalkLayer;

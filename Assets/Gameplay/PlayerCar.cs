@@ -284,6 +284,7 @@ namespace Commute.Gameplay
             direction = 1;
             handbrake = false;
             Array.Clear(looseContact, 0, looseContact.Length);
+            Array.Clear(sandContact, 0, sandContact.Length);
             Array.Clear(grassContact, 0, grassContact.Length);
             Array.Clear(sidewalkContact, 0, sidewalkContact.Length);
             TiresOnGrass = 0;

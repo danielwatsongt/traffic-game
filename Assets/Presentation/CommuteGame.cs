@@ -171,11 +171,12 @@ namespace Commute.Presentation
             bool audit = auditTicks > 0;
             demand = int.TryParse(Argument("-commute-density"), out int requested)
                 ? Mathf.Clamp(requested, 0, 10000) : nextDemand;
-            if (args.Contains("-commute-rail-check") || args.Contains("-commute-lot-check")) demand = 0;
+            bool coastCheck = breakwater && args.Contains("-commute-coast-check");
+            if (coastCheck || args.Contains("-commute-rail-check") || args.Contains("-commute-lot-check")) demand = 0;
             testing = provingGround;
             seedEntry = seed.ToString();
             bool legacy = args.Contains("-commute-sprint-0");
-            bool interactive = !validateDrive && !audit && !reproduction && !testing &&
+            bool interactive = !coastCheck && !validateDrive && !audit && !reproduction && !testing &&
                 !args.Contains("-commute-smoke") && !args.Contains("-commute-rail-check") &&
                 !args.Contains("-commute-lot-check");
             // Clear every frame from the first yield. Until Start, never render
@@ -401,7 +402,8 @@ namespace Commute.Presentation
                 Application.Quit(0);
                 yield break;
             }
-            if (args.Contains("-commute-rail-check")) StartCoroutine(RailAudit());
+            if (coastCheck) StartCoroutine(CoastAudit());
+            else if (args.Contains("-commute-rail-check")) StartCoroutine(RailAudit());
             Debug.Log($"COMMUTE startup ready in {generation.ElapsedMilliseconds} ms");
             if (Environment.GetCommandLineArgs().Contains("-commute-smoke"))
                 StartCoroutine(StandaloneSmoke());
@@ -522,11 +524,7 @@ namespace Commute.Presentation
             bridge.PhysicsStep();
             if (breakwater && !testing && auditTicks == 0 && !paused && traffic.Tick >= nextWaterCheck)
             {
-                var p = player.Body.position;
-                bool sea = p.y < -.18f && BreakwaterLand.IsSea(p.x, p.z);
-                bool river = p.x >= -3150 && p.y < BreakwaterLand.RiverLevel(p.x) - .18f &&
-                    Mathf.Abs(p.z - BreakwaterLand.RiverZ(p.x)) < 60;
-                if (sea || river || CityGeometry.InPond(p))
+                if (Submerged(player.Body.position))
                 {
                     nextWaterCheck = traffic.Tick + 20;
                     Recover();
@@ -584,7 +582,9 @@ namespace Commute.Presentation
                         routeOffers.Update((traffic.Tick - simulationStartTick) * (double)Traffic.Dt, observedSpeed);
                 }
             }
-            world.MoveWalkers(traffic.Tick - 1 + Mathf.Clamp01(tickTime / Traffic.Dt));
+            float pedestrianTick = traffic.Tick - 1 + Mathf.Clamp01(tickTime / Traffic.Dt);
+            world.MoveWalkers(pedestrianTick);
+            if (breakwater) world.MovePromenade(player.Body.position, pedestrianTick);
             railway?.PhysicsStep(traffic, player, tickTime, auditTicks > 0 || testing);
         }
 
@@ -793,10 +793,13 @@ namespace Commute.Presentation
         {
             var origin = player.Body.position;
             if (testing) return player.TryRecover(testStart - Vector3.up * .65f, Vector3.right);
-            return TryArea(origin, 85, player.transform.forward) ||
+            // The nearest dry road can be a cliff above the tide or several
+            // hundred metres beyond the sand. Keep manual recovery local.
+            bool water = breakwater && Submerged(origin);
+            return TryArea(origin, water ? 1200 : 85, player.transform.forward, water) ||
                 TryArea(commuteStart, 60, commuteRotation * Vector3.forward);
 
-            bool TryArea(Vector3 center, float radius, Vector3 preferred)
+            bool TryArea(Vector3 center, float radius, Vector3 preferred, bool bank = false)
             {
                 var local = new HashSet<int>();
                 graph.Nearby(CityGeometry.Numeric(center), radius, local);
@@ -804,15 +807,18 @@ namespace Commute.Presentation
                 foreach (int id in local)
                 {
                     var lane = graph.Lanes[id];
+                    if (bank && (lane.Freeway || lane.Class is RoadClass.Ramp or RoadClass.Circulating)) continue;
                     float nearest = lane.Project(CityGeometry.Numeric(center), out _);
                     foreach (float shift in new[] { 0f, 5f, -5f, 11f, -11f, 20f, -20f, 34f, -34f })
                     {
                         float station = Mathf.Clamp(nearest + shift, 3.8f, Mathf.Max(3.8f, lane.Length - 5));
                         Vector3 point = CityGeometry.Unity(lane.At(station, out var bearing)) + Vector3.up * City.RoadHeight;
                         var delta = point - center;
-                        if (delta.sqrMagnitude > radius * radius || Mathf.Abs(delta.y) > 5) continue;
+                        if (delta.sqrMagnitude > radius * radius || Mathf.Abs(delta.y) > (bank ? 175 : 5)) continue;
+                        if (bank && (point.y < 1 || BreakwaterLand.IsSea(point.x, point.z) ||
+                            point.x >= -3150 && Mathf.Abs(point.z - BreakwaterLand.RiverZ(point.x)) < 60)) continue;
                         Vector3 heading = CityGeometry.Unity(bearing);
-                        float score = delta.magnitude + Mathf.Abs(delta.y) * 9 +
+                        float score = delta.magnitude + Mathf.Abs(delta.y) * (bank ? 1 : 9) +
                             (1 - Vector3.Dot(heading, preferred)) * 4;
                         candidates.Add((point, heading, score));
                     }
@@ -841,7 +847,7 @@ namespace Commute.Presentation
                 RefreshNavigationAfterPlacement();
                 PositionCamera(true);
             }
-            recentRecovery = success ? $"Recovered ? +{recoveryPenalty:0} s" : "Recovery unavailable - no clear road";
+            recentRecovery = success ? $"Recovered  +{recoveryPenalty:0} s" : "Recovery unavailable - no clear road";
             recoveryNotice = Time.unscaledTime + 4;
             return success;
         }
