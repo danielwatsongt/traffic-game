@@ -25,6 +25,7 @@ try {
     if (-not $WindowsOnly) {
         dotnet build Tools/TrafficBench -c Release -o "$run/bin"
         if ($LASTEXITCODE -ne 0) { throw 'TrafficBench failed to compile' }
+        Invoke-BreakwaterProbe 'publish' @('--publish-world',"$run/package")
         foreach ($probe in 'breakwater-world','breakwater-rail','breakwater-freeways','breakwater-guides','priority-checks','curb-checks','matrix-checks') {
             Invoke-BreakwaterProbe $probe @("--$probe")
         }
@@ -44,14 +45,22 @@ try {
     }
     if ($Player) {
         $exe = (Resolve-Path -LiteralPath $Player).Path
+        'probe,pid,peakWorkingSetBytes,elapsedMs' | Set-Content (Join-Path $run 'working-set.csv')
         Get-FileHash -LiteralPath $exe | Out-File (Join-Path $run 'player.txt')
         function Invoke-BreakwaterPlayer([string]$Name,[string]$Options) {
             $log = Join-Path $run "$Name.log"
             $arguments = "-breakwater -screen-width 2564 -screen-height 990 -screen-fullscreen 0 -commute-traffic-seed $TrafficSeed $Options -logFile `"$log`""
             $proc = Start-Process -FilePath $exe -WindowStyle Hidden -ArgumentList $arguments -PassThru
-            if (!$proc.WaitForExit(1000 * [Math]::Max(600, $Seconds * 3))) {
-                throw "$Name timed out. Check PID $($proc.Id) and $log before retrying."
+            $timer = [System.Diagnostics.Stopwatch]::StartNew()
+            [long]$peak = 0
+            while (!$proc.WaitForExit(500)) {
+                if ($timer.Elapsed.TotalSeconds -gt [Math]::Max(600, $Seconds * 3)) {
+                    throw "$Name timed out. Check PID $($proc.Id) and $log before retrying."
+                }
+                $proc.Refresh()
+                if (!$proc.HasExited) { $peak = [Math]::Max($peak, $proc.PeakWorkingSet64) }
             }
+            "$Name,$($proc.Id),$peak,$($timer.ElapsedMilliseconds)" | Add-Content (Join-Path $run 'working-set.csv')
             if ($proc.ExitCode -ne 0 -or !(Test-Path $log)) { $failures.Add($Name); return }
             $lines = Get-Content $log
             if ($lines -match 'Exception:|failures=[1-9]|problems=[1-9]') { $failures.Add($Name) }

@@ -6,7 +6,7 @@ Sprint 3.75 · epic #97 · ready for hands-on review · merge held
 
 ## Begin here
 
-Use the executable in the latest handoff folder. The standalone Windows player defaults to Breakwater in a 2564 × 990 window. The first load prepares the static scene and warms traffic. Begin with seed 197, 3,000 active and Director off. Select all three route policies on separate starts before turning up the Director. Leave at least one test at the normal 5,000 and one at heavy 10,000. The 1,000 preset is diagnostic only. The road population counts moving or physically queued road drivers plus trips released from a separate finite supply. Cars in stalls, awaiting a gap or in distant parking storage do not satisfy that target.
+Launch `Builds/Breakwater-Station/BeThereInFive.exe` from its own folder. The standalone Windows player defaults to Breakwater in a 2564 × 990 window. The first load prepares the static scene and warms traffic. Begin with seed 197, 3,000 active and Director off. Select all three route policies on separate starts before turning up the Director. Leave at least one test at the normal 5,000 and one at heavy 10,000. The 1,000 preset is diagnostic only. The road population counts moving or physically queued road drivers plus trips released from a separate finite supply. Cars in stalls, awaiting a gap or in distant parking storage do not satisfy that target.
 
 - **F3** opens diagnostics, visits and the Garage / Lot / Place GPS picker. Choose a destination and Route, then Clear to work to resume. Only the marked work bay finishes the commute. **M** shows the regional map. **F9** controls the Director. **F10** shows rail operations.
 - **Opening commute.** Leave Juniper for Crown. Compare the Perimeter and Spine, High, and Milk via Creamery. At the fin tower turn south onto Finch. The lot is on the right, mirrored from the first schematic. Find a clear bay and hold the car straight and still. Record wrong turns, blocked lanes, parking waits and the time to actually park.
@@ -32,6 +32,10 @@ Ryzen 9 5950X, RTX 3070 Ti, Windows Unity player, seed 197, 2564 × 990, Directo
 
 The 20 additional arrivals onto the road in each run came from actual scheduled departures. Each run ended with 1,226 facility-owned cars outside the active count. Heavy traffic held simulation time but the slow frames may still feel rough. These checks do not establish sustained GPU cost everywhere, nor that long queues always drain. See [active matrix](active-matrix.md) for hour-long headless observations, severe waits and follow-up changes.
 
+### Windows • Review checkpoint
+
+Review at b56ea01 repeated the 60 s census on the same PC with later merge arbitration, two signed work entrances and concurrent development workloads. The three minimum active counts were exactly 3,000 / 5,000 / 10,000 with zero ticks below target and no reported elevation, proxy, support or removal errors. Measured 59.690 / 59.706 / 59.736 seconds. Traffic cost averaged 6.25 / 11.76 / 24.86 ms per step. Frame p95 was 14.67 / 20.67 / 40.28 ms. At 10k, decisions used 10.37 ms, motion 6.70 ms and occupancy 3.49 ms per step. At the final sample 1,116 cars were represented visually and 81 in detail. All active drivers continued to simulate. Preparation cost 12.59 s at heavy density. Street, work, rail and coast probes all passed.
+
 ### Physical driving • seed 197
 
 Creamery player, manual physics input script at requested 20×, no Director, same world and target, 1,800 simulated second cap and 180 s progress watchdog. The car obeys signals, uses steering, throttle and brake and cannot improvise like a human. Each policy gets a fresh start. Local log names start with `creamery-`.
@@ -41,6 +45,8 @@ Creamery player, manual physics input script at requested 20×, no Director, sam
 | A Freeway | 11.63 km | Parked at 1,791.8 s. One incident and recovery. Long residential and final approach queues. |
 | B Arterial | 8.17 km | Parked at 1,424.0 s. One incident and recovery. High was faster despite a long left-turn queue. |
 | C Backroads | 1.07 km | No finish. Contact and blocked connectors at the school. No route progress at 793 s. |
+
+A separate 3k Harbor run parked on Freeway in 1,470.5 s while Backroads went just 1.14 km before its 1,800 s cap. Finch Backroads stopped in the turn at School at 1.05 km. At 334.2 s it reached the 180 s no-progress limit with no contact. A projected body overhanging the start of a road could be clamped to the lane endpoint, keeping the car ahead from clearing the turn. Station retains the true signed position, with a regression test.
 
 The old Commutes preview stalled near the Spine exit at 9.10 km. Later builds split the two Crown movements and added access in Juniper. In a separate empty-road control on Concourse the arterial and farm scripts parked at 787.0 and 874.2 seconds. Neither the low-density times nor the GPS estimates substitute for the primary matrix. The original 900 s countdown is a comparison point, not a fixed opening-level acceptance rule.
 
@@ -52,13 +58,21 @@ The old Commutes preview stalled near the Spine exit at 9.10 km. Later builds sp
 - **Director and replay.** Ninety seconds of connector-aware legal probe motion at 3k arterial, 5k freeway and 10k backroads gave matching physical and guidance traces between intensity zero and disabled. Repeated enabled probes also matched. The initial 10k enabled probe failed its activation requirement with zero starts at the 900 s deadline. ETA was already far beyond the deadline, so the relief policy applied. A separate 1,800 s budget run produced seven starts with matched replay. Neither run proves the Director caused incremental human travel time. Keep #81 and #96 open.
 - **Coverage.** The old region remains selectable, including its diagnostics. EditMode and PlayMode suites passed during construction. Rerun on the intended merge head and record the results. Venue attendance surges, final art, campaign progression, weather and advanced damage are outside #97. Keep #47/#48 open for the event phase.
 
+## Authoring and inventory probes
+
+`dotnet run --project Tools/TrafficBench -c Release -- --breakwater --publish-world Logs/BreakwaterPackage` exports road geometry, legal connecting curves, immutable content-addressed chunks, tile dependencies, named gates, places and physical bay coordinates. The index filename includes a SHA-256 checksum. Across seeds 197 and 311, the local export produced identical index F334AA0A…5180. 1,356 lanes plus 1,066 tiles used 9,633,534 bytes. The first export took 2,368 ms. The next reused all 2,422 chunks in 407 ms, excluding graph generation. Unity still constructs its own scene and road graph. Capture the runtime fingerprint alongside build and seed. Do not assume cross-runtime floating-point parity. The .NET manifest here was 419f14bcd2942cf8 and the Windows player printed 1cae06508f286b43.
+
+Use `-commute-households 70 -commute-parking-focus Airport -commute-parking-share 65` to select a seeded household sample and first-choice destination distribution. Use a valid lot prefix such as Airport, Terminal, Bowl, G1 or Crown. Overflow still needs a free legal stall. This controls scheduled departures independently of the active target. In the 404-node Release test with 3,000 ambient drivers, a 300 s request window, 60 s dwell and those settings, 294 of 449 first household reservations were at Airport sites. In 3,600 s there were 1,929 facility departures, 894 arrivals, 313 home returns and 30 retry manoeuvres.
+
+In the separate 1,000-car downtown wave on the same graph, 32 had departed at 270 s, 182 at 870 s, 387 at 1,770 s, 794 at 3,570 s and 954 at 5,370 s. All 1,000 had entered the road network at 7,038 s. This measures garage release, not completion of the outbound journeys. Differences from the earlier 4,218 s result warrant review of downstream demand and the conservative aisle rules.
+
 ## Reproduction
 
 From PowerShell in the project root:
 
 ```powershell
 ./Tools/ValidateBreakwater.ps1 -Seconds 600 -Endurance -ParkingWave
-./Tools/ValidateBreakwater.ps1 -WindowsOnly -Player './Builds/Breakwater-Juniper/BeThereInFive.exe' -Seconds 60
+./Tools/ValidateBreakwater.ps1 -WindowsOnly -Player './Builds/Breakwater-Station/BeThereInFive.exe' -Seconds 60
 dotnet run --project Tools/TrafficBench -c Release -- --breakwater --director-review --connectors --density 10000 --probe-choice 2 --seconds 90 --deadline 1800 --replay
 ```
 
