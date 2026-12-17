@@ -14,16 +14,17 @@ internal static class EnduranceRegressions
         }
         foreach (float station in new[] { 32f, 89.47044f, 826.7979f, 873.4788f })
             Check(() => Door(graph, station));
+        Check(() => Door(graph, 100f, true));
         Check(() => Zipper(graph));
         Check(() => BlockedFeeder(graph));
         Check(() => Airport(graph));
         if (failures.Count > 0) throw new AggregateException(failures);
     }
 
-    private static void Door(RoadNetwork graph, float station)
+    private static void Door(RoadNetwork graph, float station, bool wrongFace = false)
     {
         var sim = new Traffic(graph, 197, 1) { NaturalWalkers = false };
-        sim.ScheduleParking(197, destinationPrefix: "Airport long 1");
+        sim.ScheduleParking(197, destinationPrefix: wrongFace ? "Terminal short 1" : "Airport long 1");
         foreach (var v in sim.Visits) v.Due = int.MaxValue;
         var visit = sim.Visits.First(v => v.Home != null && v.Site.Approach.Id == 436);
         visit.Due = 1;
@@ -31,14 +32,14 @@ internal static class EnduranceRegressions
         sim.Target = 0;
         var car = visit.Car;
         var goal = visit.Goal;
-        if (visit.Phase != VisitPhase.OnRoad || goal?.Approach.Id != 749)
-            throw new Exception("Could not reserve Airport long 1");
+        if (visit.Phase != VisitPhase.OnRoad || goal?.Approach.Id != (wrongFace ? 763 : 749))
+            throw new Exception("Could not reserve target lot");
         int bay = visit.Reserved, generation = car.TripGeneration;
         // Put the real reservation holder on the final road, just entering
         // the curb lane, at the recorded station. Only the setup moves it.
-        car.Lane = 749;
+        car.Lane = wrongFace ? 760 : 749;
         car.Along = station;
-        car.PreviousLane = 748;
+        car.PreviousLane = wrongFace ? -1 : 748;
         car.PreviousAlong = station;
         car.ChangeTick = sim.Tick;
         car.Speed = 5;
@@ -67,7 +68,7 @@ internal static class EnduranceRegressions
         if (left != (station > goal.EntryAlong) || visit.Phase != VisitPhase.Dwelling ||
             visit.Site != goal || visit.Bay != bay || !sim.IsFacilityCar(car) || sim.FacilityArrivals != 1)
             throw new Exception($"Door {station} failed at {car.Lane}@{car.Along} {car.Next} {car.StopReason}");
-        Console.WriteLine($"Airport {station} m returned={left} bay={bay} identity={car.Id}");
+        Console.WriteLine($"{goal.Name} {station} m returned={left} bay={bay} identity={car.Id}");
     }
 
     private static Driver Rig(Lane lane, float station, int id, int exit)

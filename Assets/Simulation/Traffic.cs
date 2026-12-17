@@ -1099,6 +1099,8 @@ namespace Commute.Simulation
             (VisibilityCenter is not Vector3 center ||
                 Vector3.DistanceSquared(center, lane.Points[^1]) > RetirementRange * RetirementRange);
 
+        private PlayerRouting parkingRecovery;
+
         private void MaintainRoute(Driver car, Lane lane)
         {
             if (car.RouteIndex < car.Route.Length && lane.To != car.Destination &&
@@ -1132,8 +1134,20 @@ namespace Commute.Simulation
                     car.RouteIndex=0;
                     return;
                 }
-                // Never extend a reserved visit to a random destination.
-                car.Next = RecoverMissedSurfaceTurn(car, lane);
+                // A one-way loop may have to revisit the same node from
+                // the opposite side. Only the lane search can distinguish
+                // those arrivals. Start at the mouth to pin our actual lane.
+                parkingRecovery ??= new PlayerRouting(Network);
+                parkingRecovery.Destination = new RouteDestination(visit.Goal.Name, door.To,
+                    visit.Goal.Origin, visit.Goal);
+                RouteQueries++;
+                var pathToBay = parkingRecovery.Search(Observe(), lane.Id, lane.Length, -1, -1, null, null);
+                if (pathToBay != null && pathToBay.Legs.Count > 1)
+                {
+                    car.Route = pathToBay.Legs.Skip(1).Select(leg => leg.EntryLane).ToArray();
+                    car.RouteIndex = 0;
+                    car.Destination = door.To;
+                }
                 return;
             }
             if (CanFinish(car, lane)) return;
@@ -1253,7 +1267,8 @@ namespace Commute.Simulation
                 var next = Network.Lanes[id];
                 if (next.Road != road.Road || next.To != road.To ||
                     car.ScheduledTrip && drivingVisits.TryGetValue(car, out var trip) &&
-                    trip.Goal?.Approach.From == lane.To && trip.Goal.Approach.Id != id ||
+                    trip.Goal?.Approach.Road == road.Road && trip.Goal.Approach.To == road.To &&
+                    trip.Goal.Approach.Id != id ||
                     car.Rig != null && !FreightTurnAllowed(lane, next)) continue;
                 float cost = Cost(next) + (next.Side == lane.Side ? 0 : 1);
                 if (!DownstreamClear(id)) cost += 10;
