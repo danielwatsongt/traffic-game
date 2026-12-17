@@ -20,6 +20,11 @@ internal static class BreakwaterGuideChecks
             if (graph.Controls[lane.To] == Control.Roundabout && lane.Class != RoadClass.Circulating)
             {
                 string choice = BreakwaterGuides.CircleAssignment(graph,lane);
+                if (graph.Lanes[graph.LegalMovements[lane.Id].Single()].Name == "Ranch Circle")
+                {
+                    string exit = lane.Name == "Lark" ? "2nd" : lane.Points[0].X > lane.Points[^1].X ? "1st" : "3rd";
+                    Require(choice == "Perimeter W / " + exit, $"Wrong Ranch exit from {lane.Id}");
+                }
                 Console.WriteLine($"Circle {lane.Id} {choice}");
                 circles++;
             }

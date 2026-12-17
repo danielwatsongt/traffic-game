@@ -12,7 +12,10 @@ internal static class PriorityChecks
             var ramp = graph.Lanes[pair[0]];
             var main = graph.Lanes[pair[1]];
             float delta = graph.Movement(main.Id, lane.Id).Length - graph.Movement(ramp.Id, lane.Id).Length;
-            if (Math.Abs(delta) < 10) continue;
+            // The Ranch slip tapers are close in length, but an articulated
+            // vehicle can still sit a full cab length behind its own mouth.
+            bool ranch = lane.Name == "Meadowbrook on";
+            if (Math.Abs(delta) < 10 && !ranch) continue;
             if (delta < 0) (main, ramp) = (ramp, main);
             var sim = new Traffic(graph, 197, 0) { NaturalWalkers = false };
             Driver Queue(Lane approach, float distance, float desired)
@@ -25,19 +28,21 @@ internal static class PriorityChecks
             }
             // Reproduce the direct feeder starvation under a creeping stream.
             // Previously the truck waited for all twelve, even with a clear zipper.
-            for (int i = 0; i < 12; i++) Queue(main, 7 * i, .09f);
-            var rig = Queue(ramp, Math.Abs(delta) + 7, 1);
+            for (int i = 0; i < 12; i++) Queue(main, 7 * i, ranch ? .15f : .09f);
+            var rig = Queue(ramp, ranch ? 10 : Math.Abs(delta) + 7, 1);
             rig.Kind = VehicleKind.Semi;
             var origin = ramp.At(rig.Along, out var heading);
             rig.Rig = new FreightRig(ramp.From, true, 1, origin, heading);
             for (int tick = 0; tick < 1200 && !rig.InJunction; tick++) sim.Step(Array.Empty<Obstacle>());
             int preceding = sim.Drivers.Count(d => d != rig && (d.InJunction || d.Lane != main.Id));
+            if (ranch && preceding != 1)
+                throw new InvalidOperationException($"Ranch slip lost its zipper turn after {preceding} cars.");
             if (!rig.InJunction || rig.Next != lane.Id || preceding < 1 || preceding >= 12)
                 throw new InvalidOperationException($"Asymmetric zipper failed on {ramp.Id}->{lane.Id} after {preceding} cars.");
             checkedMerges++;
         }
         if (checkedMerges == 0) throw new InvalidOperationException("Missing asymmetric zipper fixture.");
-        Console.WriteLine($"Checked {checkedMerges} unequal merge tapers with a waiting tractor.");
+        Console.WriteLine($"Checked {checkedMerges} merge tapers with a waiting tractor.");
     }
 
     private static void ShortCircleArc(RoadNetwork graph)

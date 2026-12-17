@@ -624,7 +624,26 @@ namespace Commute.Simulation
                 var heading = west.Forward(join);
                 var down = Curve(crest, crest + Vector3.UnitZ * 270,
                     q - heading * 165 + Side(heading) * 48, q, 54);
-                Ramp(start, meadowJoin, "Meadowbrook on", up.Concat(down.Skip(1)).ToArray(), 60);
+                var path = up.Concat(down.Skip(1)).ToArray();
+                // Most westbound Ranch traffic turns right. Let it bypass the
+                // circle and zipper onto the same ramp as the Lark approach.
+                int joinPoint = up.Length / 2;
+                var endpoint = path[joinPoint];
+                int merge = Node(endpoint);
+                Ramp(merge, meadowJoin, "Meadowbrook on", path.Skip(joinPoint).ToArray(), 60);
+                Ramp(start, merge, "Meadowbrook approach", path.Take(joinPoint + 1).ToArray(), 50);
+                var ranch = city.Streets.Single(s => s.Name == "Ranch" && s.To == start);
+                int cut = Array.FindIndex(ranch.Alignment, v => v.X < 2910);
+                Vector3 splitPoint = ranch.Alignment[cut];
+                int split = city.Nodes.Count;
+                city.Nodes.Add(splitPoint);
+                city.Controls.Add(Control.Yield);
+                city.Road(split, start, ranch.Speed, ranch.Lanes, roadClass:ranch.Class, name:ranch.Name);
+                city.Streets[^1].Alignment = ranch.Alignment.Skip(cut).ToArray();
+                ranch.To = split;
+                ranch.Alignment = ranch.Alignment.Take(cut + 1).ToArray();
+                Ramp(split, merge, "Ranch slip", Curve(splitPoint, splitPoint + new Vector3(-115,0,47),
+                    endpoint + new Vector3(38,0,-112), endpoint), 50);
             }
 
             private void Turns()

@@ -52,6 +52,9 @@ namespace Commute.Gameplay
                 Board(8, "ONE WAY  ↑", false, Dark);
                 Board(lane.Length - 8, "DO NOT ENTER", true, red);
             }
+            if (lane.Name == "Ranch" && lane.Points[0].X > lane.Points[^1].X &&
+                roads.LegalMovements[lane.Id].Any(id => roads.Lanes[id].Name == "Ranch slip"))
+                Board(lane.Length - 70, "PERIMETER W  →", false, signBlue);
             if (roads.Controls[lane.To] == Control.Priority && roads.ApproachHasPriority(lane))
                 Board(Mathf.Max(12, lane.Length - 50), "PRIORITY", false, signBlue);
             if ((street.Freeway && lane.Length > 450 || !street.Freeway && lane.Length > 150) &&

@@ -142,7 +142,7 @@ namespace Commute.Simulation
                 Route("Storage",1,25,At(7690,2360),At(7900,2110,28),At(8290,2110,31),At(8410,2360));
                 Route("Dry Creek",1,55,At(10000,2360),At(10430,2060,57));
                 Link("Dry Creek",At(10430,2060),At(10960,1300,85),speed:50,treatment:StreetTreatment.FarmFence,bend:68);
-                Route("Ranch",1,55,At(10960,1300),At(9980,980,65,Control.Stop),At(8650,1020,34,Control.Signal),At(7450,1150));
+                Route("Ranch",1,55,At(10960,1300),At(9980,980,65,Control.Stop),At(8650,1020,34),At(7450,1150));
                 Site("visit/cartwheel",8100,2710); Site("visit/wash",8410,2360); Site("visit/storage",8290,2110);
                 Site("job/cartwheel",7690,2710); Site("cargo/ranch",10960,1300);
             }

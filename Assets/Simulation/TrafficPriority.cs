@@ -81,6 +81,19 @@ namespace Commute.Simulation
         private bool WaitingForGap(Driver car, Lane entry)
         {
             bool circle = Network.Controls[entry.To] == Control.Roundabout;
+            // Lark feeds a nearly continuous stream past the next Ranch entry.
+            // Leave an occasional opening before joining, never stop traffic
+            // already on the circle or override the normal gap checks.
+            if (circle && entry.Name == "Lark" && car.WaitTicks < 20 * 20)
+            {
+                foreach (int id in Network.Incoming[Network.Lanes[car.Next].To])
+                {
+                    var queue = occupancy[id];
+                    if (HasRightOfWay(Network.Lanes[id]) || queue.Count == 0) continue;
+                    var head = queue[queue.Count - 1];
+                    if (!head.SurfaceCommitted && head.WaitTicks >= 15 * 20) return true;
+                }
+            }
             bool priority = HasRightOfWay(entry);
             bool left = !circle && Network.SignalLeftTurn(entry, Network.Lanes[car.Next]);
             if (priority && !left) return false;

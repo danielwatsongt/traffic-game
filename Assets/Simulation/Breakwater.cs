@@ -116,7 +116,8 @@ namespace Commute.Simulation
                 var center=city.Nodes[centerNode];
                 var arms=city.Streets.Where(r=>r.From==centerNode || r.To==centerNode).Select(r=>
                 {
-                    var dir=city.Nodes[r.From==centerNode ? r.To:r.From]-center;
+                    var dir = r.Class == RoadClass.Ramp && r.From == centerNode ? r.Alignment[1] - center :
+                        city.Nodes[r.From==centerNode ? r.To:r.From]-center;
                     return (road:r,angle:MathF.Atan2(dir.Z,dir.X));
                 }).OrderBy(p=>p.angle).ToArray();
                 Vector3 Point(float angle) => center + new Vector3(MathF.Cos(angle)*radius,0,MathF.Sin(angle)*radius);
@@ -135,6 +136,15 @@ namespace Commute.Simulation
                         city.Nodes.Add(Point(angle)); city.Controls.Add(Control.Roundabout);
                     }
                     if(road.From==centerNode) road.From=ring[i]; else road.To=ring[i];
+                    if (road.Class == RoadClass.Ramp && road.From == ring[i])
+                    {
+                        // Keep the flyover profile and crossing clearance beyond the approach.
+                        road.Alignment = road.Alignment.SkipWhile(p => Vector3.Distance(p,center) < radius + 3)
+                            .Prepend(city.Nodes[ring[i]]).ToArray();
+                        int move = Array.FindIndex(city.Trips.Movements, m => m.From == centerNode && m.To == road.To);
+                        city.Trips.Movements[move] = new RegionalMovement(road.Name,ring[i],road.To);
+                        continue;
+                    }
                     for(int j=0;j<road.Alignment.Length;j++)
                         road.Alignment[j]=Vector3.Lerp(city.Nodes[road.From],city.Nodes[road.To],j/(float)(road.Alignment.Length-1));
                 }
@@ -183,6 +193,8 @@ namespace Commute.Simulation
                 city.StreetWorks = new StreetWorks(treatments);
                 city.BuildBreakwaterFreeways(trips,exits);
                 Meadowbrook();
+                Circle("Ranch Circle", At(8650,1020), 60, 1);
+                places["meadowbrook/ramp"] = city.Streets.Single(r => r.Name == "Meadowbrook approach").From;
                 trips.Residential = Group("home/");
                 trips.Movements = trips.Movements.Concat(new[] {
                     new RegionalMovement("Juniper to Crown",city.Home,city.Work),

@@ -62,7 +62,7 @@ namespace Commute.Simulation
             Row("Cemetery", "Vista",2320,9370,1080,9600,1,118,32);
             Row("Golf", "Golf",3490,7330,3450,6450,1,168,60);
             Row("Clinic", "Clinic",7450,7500,6500,7500,2,192,60);
-            Row("Field", "Ranch",8650,1020,7450,1150,2,615,52);
+            Row("Field", "Ranch",8590,1026,7450,1150,2,555,52);
             Row("Bowl east", "Saddle",8280,9160,9460,9540,6,172);
             Row("Bowl ridge", "Saddle",9460,9540,8280,9160,5,452);
             Row("Bowl west", "Bowl",8280,9160,7620,8800,3,295);

@@ -60,6 +60,14 @@ internal static class BreakwaterFreewayChecks
         // Meadowbrook adds its own lane to westbound Perimeter. The two
         // through lanes stay paired until the outside pair zippers together.
         var meadow = graph.Lanes.Single(l => l.Name == "Meadowbrook on");
+        var circle = graph.Lanes.Where(l => l.Name == "Ranch Circle").ToArray();
+        var feeds = graph.FeederLanes[meadow.Id].Select(id => graph.Lanes[id]).ToArray();
+        Check(circle.Length == 4 && circle.All(l => l.Class == RoadClass.Circulating &&
+            graph.Controls[l.To] == Control.Roundabout && graph.LegalMovements[l.Id].Any(n => graph.Lanes[n].Name == l.Name)) &&
+            feeds.Length == 2 && feeds.Any(l => l.Name == "Ranch slip") &&
+            feeds.Any(l => l.From == graph.Trips.Places["meadowbrook/ramp"] &&
+                graph.Controls[l.From] == Control.Roundabout) && graph.Controls[meadow.From] == Control.Merge,
+            "Ranch circle or slip access");
         var added = graph.Lanes[graph.LegalMovements[meadow.Id].Single()];
         var pair = graph.Incoming[added.From].Select(i => graph.Lanes[i]).Where(l => l.Freeway).ToArray();
         var receiver = graph.LegalMovements[added.Id].Single();

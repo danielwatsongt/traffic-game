@@ -286,10 +286,10 @@ namespace Commute.Simulation
         {
             if (!IsZipperMerge(approach.To, car.Next)) return null;
             var feeders = Network.FeederLanes[car.Next];
-            if (Network.IsBreakwater && feeders.Length > 2)
+            if (Network.IsBreakwater && (feeders.Length > 2 || Network.Lanes[car.Next].Name == "Meadowbrook on"))
             {
-                // Two streams can alternate forever without leaving a truck-sized
-                // opening for a third. Rotate from the last *admission* and keep
+                // A continuous queue from the circle can also deny a truck-sized
+                // gap on the Ranch slip. Rotate from the last admission and keep
                 // the next ready feeder's turn while the shared taper drains.
                 int last = Array.IndexOf(feeders, lastMergeFeeder[car.Next]);
                 for (int offset = 1; offset <= feeders.Length; offset++)
