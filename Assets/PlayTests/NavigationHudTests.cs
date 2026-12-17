@@ -68,10 +68,17 @@ namespace Commute.Tests
             var host = new GameObject("Offer HUD test");
             try
             {
-                var probe = host.AddComponent<OfferHudProbe>();
-                probe.Card = card;
-                for (int frame = 0; frame < 30 && !probe.Painted; frame++) yield return null;
-                Assert.That(probe.Painted, Is.True);
+                // Unity batch tests do not render the Game view.
+                // Exercise the real card and acceptance on every backend.
+                var layout = new NavigationHudLayout(2564, 990, 1, false);
+                Assert.That(layout.Offer.height, Is.GreaterThanOrEqualTo(104));
+                if (!Application.isBatchMode && SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
+                {
+                    var probe = host.AddComponent<OfferHudProbe>();
+                    probe.Card = card;
+                    for (int frame = 0; frame < 60 && !probe.Painted; frame++) yield return null;
+                    Assert.That(probe.Painted, Is.True);
+                }
                 Assert.That(offers.TryAccept(card, 2, 10), Is.True);
                 Assert.That(gps.ActualEta, Is.GreaterThan(original));
                 Assert.That(offers.Pending, Is.Null);

@@ -1,6 +1,20 @@
 ﻿# God's Toolbox · Owner review
 
-[Current Windows player, short QA list and matched results](roadblock.md)
+## Final Freeway pass
+
+Windows player `Builds/Sprint35-Final/BeThereInFive.exe` was built from ee4b06d. Select Freeway, traffic seed 197, 3,500 NPCs, 100 intensity. Earlier builds and the [preceding roadblock trials](roadblock.md) are historical.
+
+- Keep the three-to-two merge. With 328 fill ticks and 600 seconds of unmodified traffic, seven cars were stopped at the peak across roads 172?174. Of the cars observed stopped there, 244 went from 174 to 175. Three were stopped at the end. This shows ongoing discharge under load.
+- Oncoming drivers have stable individual timing, direction and steering rates. Some brake in lane. Cautious ramp drivers favor the paved shoulder. A blocked line or a junction can prevent steering.
+- Police prefer three to five followers across the approach. Room, braking distance, route and timing still govern the launch. Longer runs permit up to three side-to-side cycles. The four-follower test checks repeated crossings and at least three queued vehicles.
+- A two-car Rolling Roadblock requires exactly two through lanes. Auxiliary exits remain usable. At the road 164 opening, the scripted 350 m run took 1.25 s longer with the pair, or 1.35 s longer with late braking.
+- At 85 intensity and above, the Director can look beyond the first fork, consider a legal route up to 150 s slower and add up to 20 s of forecast cost per affected lane. The opening savings and decision-time requirements still apply. Use F7 to accept and F8 to decline.
+
+### Fixed-path evidence
+
+Two fresh TrafficBench replays of `Director-197-8090-627.txt` matched traffic, guidance and event hashes. One malicious card opened on lane 483 at 178.65 s with 20.1 s advertised savings. The alternative was actually about 15 s slower. The card closed 97 ticks later as decision lead ran out. The HUD repaint and acceptance were checked separately in a Direct3D 12 PlayMode fixture. The police queue grew by three and the recorded path bypassed it. A road 188 pair registered 2.30 s exposure. There were zero jumps or illegal movements in the replay.
+
+A fixed path cannot measure a driver's response or prove additional commute time. Difficulty balancing remains in #81 after Sprint 3.75. GPS trust remains in #96.
 
 [Approved plan](plan.md) · [Evidence](evidence.md) · [Signal diagnosis](signals.md) · [Rail results](rail.md) · [Workplace and crossings](world.md) · [Execution](execution.md)
 
@@ -12,7 +26,7 @@
 
 ## Play a commute
 
-Launch `Builds/Sprint35-Roadblock/BeThereInFive.exe` in the Sprint 3.5 worktree. Set route, population, seed, intensity and overrides on the opening screen. The clock and car remain held until you press the green Start button. The normal regional deadline is still 15 minutes. At Work follow signs into the employee lot. Find an open bay, park completely inside in either direction and stay still for 1.2 seconds. Crossing the old arrival zone no longer stops the clock.
+Launch `Builds/Sprint35-Final/BeThereInFive.exe` in the Sprint 3.5 worktree. Set route, population, seed, intensity and overrides on the opening screen. The clock and car remain held until you press the green Start button. The normal regional deadline is still 15 minutes. At Work follow signs into the employee lot. Find an open bay, park completely inside in either direction and stay still for 1.2 seconds. Crossing the old arrival zone no longer stops the clock.
 
 Start with traffic seed 197 and try Freeway twice at 3,000 vehicles. Heavy traffic is 5,000. Use lower populations primarily for isolated checks. Use the shoulder, take the open lane, ignore a bad detour and see whether the Director makes you change your mind. Repeat Arterial and Backroads. For comparisons use the same route, start, population, traffic and world seeds, parking settings and driving style. Record entrance time as well as final time. A changed route or collision can dominate the result.
 
@@ -61,7 +75,7 @@ Solo affects Director arbitration. Ordinary service, pedestrians, trains, riders
 From the worktree in PowerShell, start one at a time. Logs use different names so runs remain comparable.
 
 ```powershell
-$exe = "$PWD/Builds/Sprint35-Roadblock/BeThereInFive.exe"
+$exe = "$PWD/Builds/Sprint35-Final/BeThereInFive.exe"
 & $exe -commute-lot-check -commute-occupied 10 -commute-double-park -logFile "$PWD/Logs/owner-lot.log"
 & $exe -commute-lot-drive -commute-density 0 -commute-occupied 9 -commute-director -commute-intensity 100 -logFile "$PWD/Logs/owner-race.log"
 & $exe -commute-drive 1 -commute-traffic-seed 197 -commute-density 3000 -commute-ignore-lights -commute-director -commute-intensity 100 -logFile "$PWD/Logs/owner-freeway.log"
