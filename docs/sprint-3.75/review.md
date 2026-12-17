@@ -1,12 +1,12 @@
 ﻿# Breakwater • owner driving review
 
-Sprint 3.75 · epic #97 · ready for hands-on review · merge held
+Sprint 3.75 · epic #97 · owner exploratory QA complete · approved for merge
 
-[As-built survey](as-built.png) · [Approved plan](README.md) · [Freeways and freight](freeway-checks.md) · [Street, venue and rail checks](physical-qa.md) · [Population and throughput](active-matrix.md) · [Execution record](execution.md)
+[Latest test results](acceptance.md) · [As-built survey](as-built.png) · [Approved plan](README.md) · [Freeways and freight](freeway-checks.md) · [Street, venue and rail checks](physical-qa.md) · [Population and throughput](active-matrix.md) · [Execution record](execution.md)
 
 ## Begin here
 
-Launch `Builds/Breakwater-Yard/BeThereInFive.exe` from its own folder. The standalone Windows player defaults to Breakwater in a 2564 × 990 window. The first load prepares the static scene and warms traffic. Begin with seed 197, 3,000 active and Director off. Select all three route policies on separate starts before turning up the Director. Leave at least one test at the normal 5,000 and one at heavy 10,000. The 1,000 preset is diagnostic only. The road population counts moving or physically queued road drivers plus trips released from a separate finite supply. Cars in stalls, awaiting a gap or in distant parking storage do not satisfy that target.
+Launch `Builds/Breakwater-Layover/BeThereInFive.exe` from its own folder. The standalone Windows player defaults to Breakwater in a 2564 × 990 window. The first load prepares the static scene and warms traffic. Begin with seed 197, 3,000 active and Director off. Select all three route policies on separate starts before turning up the Director. Leave at least one test at the normal 5,000 and one at heavy 10,000. The 1,000 preset is diagnostic only. The road population counts moving or physically queued road drivers plus trips released from a separate finite supply. Cars in stalls, awaiting a gap or in distant parking storage do not satisfy that target.
 
 - **F3** opens diagnostics, visits and the Garage / Lot / Place GPS picker. Choose a destination and Route, then Clear to work to resume. Only the marked work bay finishes the commute. **M** shows the regional map. **F9** controls the Director. **F10** shows rail operations.
 - **Opening commute.** Leave Juniper for Crown. Compare the Perimeter and Spine, High, and Milk via Creamery. At the fin tower turn south onto Finch. The lot is on the right, mirrored from the first schematic. Find a clear bay and hold the car straight and still. Record wrong turns, blocked lanes, parking waits and the time to actually park.
@@ -68,7 +68,7 @@ The old Commutes preview stalled near the Spine exit at 9.10 km. Later builds sp
 - **High ground.** An offline sweep excluded every lane and connector below each of +5, +9 and +13 m. It retained routes between home and work in both directions. Water physics and campaign weather are deferred.
 - **Parking.** A 3,000-ambient departure stress run on an intermediate build drained 1,000 parked identities by 4,218 s. The window controls requested starts, not arrival deadlines. A separate 350-ambient diagnostic exercising frequent returns recorded 759 physical parking arrivals, 262 returns home and 56 retries in 2,700 s. A single-file check measured 5.35 s for a quick park, 10.90 s for repeated attempts and 13.40 s with Director hesitation. These results cover scripted trajectories and logical occupancy. Wheel clearance, side swipes and the quality of reversing still need human review.
 - **Director and replay.** Ninety seconds of connector-aware legal probe motion at 3k arterial, 5k freeway and 10k backroads gave matching physical and guidance traces between intensity zero and disabled. Repeated enabled probes also matched. The initial 10k enabled probe failed its activation requirement with zero starts at the 900 s deadline. ETA was already far beyond the deadline, so the relief policy applied. A separate 1,800 s budget run produced seven starts with matched replay. Repeating the 1,800 s budget across the three densities on the Station simulation produced seven, eight and seven starts respectively, all with matched replay. Neither run proves the Director caused incremental human travel time. Keep #81 and #96 open.
-- **Coverage.** The old region remains selectable, including its diagnostics. EditMode and PlayMode suites passed during construction. Rerun on the intended merge head and record the results. Venue attendance surges, final art, campaign progression, weather and advanced damage are outside #97. Keep #47/#48 open for the event phase.
+- **Coverage.** The old region remains selectable, including its diagnostics. Final gameplay revision c4d27d8 passed 154 EditMode and 39 PlayMode tests. Venue attendance surges, final art, campaign progression, weather and advanced damage are outside #97. Keep #47/#48 open for the event phase.
 
 ## Authoring and inventory probes
 
@@ -80,7 +80,7 @@ In the separate 1,000-car downtown wave on the same graph, 32 had departed at 27
 
 ## Integration checklist
 
-| Issues | Automated evidence | Outstanding review |
+| Issues | Automated evidence | Remaining coverage and follow-up |
 |---|---|---|
 | #98–101 | [Survey](as-built.png), dry paths, street supports, bores, rail sweeps, farm exposure and actual Backroads trip | Ridge overtakes, cliff bypasses, herd timing. Old turnaround remains in the regression fixture only. |
 | #94, #95, #102, #112 | Both priority turns, queued tractor, circles, signal states, signed directions and work entrances | Missed turns, permissive lefts, legibility, wrong-way recovery, turn indication and neighborhood delays. |
@@ -88,7 +88,7 @@ In the separate 1,000-car downtown wave on the same graph, 32 had departed at 27
 | #105–109 | Stable identities, physical parking paths, stalls and ramps, 1,000 departures, timed curb maneuvers, home returns | Concurrent aisle behavior, impact recovery, reversals, very long departure tail, human driving across multiple levels. |
 | #110, #117 | [Freight and express](freeway-checks.md), matched express runs, both Narrows waves, barrier sweep, rig contact and grade probes | Trailer and gore clearance at speed, slow leaders, owner GPS recovery and lane commitment. |
 | #113, #114 | Opposing trains, platform calls, gap protection, forecast and [physical probes](physical-qa.md) | Drive all nine gates. Observe second-train warning and NPC behavior with and without Director orders. |
-| #103, #111 | [Population](active-matrix.md), repeated Census and Windows suites, legacy fixture checks and package export | Sustained play quality, route diversity, prolonged queues and frame-time tails. #118 has a separate planning and approval gate. |
+| #103, #111 | [Population](active-matrix.md), repeated census and Windows suites, legacy fixture checks and package export | Sustained play quality, route diversity, prolonged queues and frame-time tails. #118 has a separate planning and approval gate. |
 
 ## Reproduction
 
@@ -96,8 +96,8 @@ From PowerShell in the project root:
 
 ```powershell
 ./Tools/ValidateBreakwater.ps1 -Seconds 600 -Endurance -ParkingWave
-./Tools/ValidateBreakwater.ps1 -WindowsOnly -Player './Builds/Breakwater-Yard/BeThereInFive.exe' -Seconds 60
+./Tools/ValidateBreakwater.ps1 -WindowsOnly -Player './Builds/Breakwater-Layover/BeThereInFive.exe' -Seconds 60
 dotnet run --project Tools/TrafficBench -c Release -- --breakwater --director-review --connectors --density 10000 --probe-choice 2 --seconds 90 --deadline 1800 --replay
 ```
 
-Point the Windows command at a player containing the current diagnostics. It requires the post-warmup timer. The individual commands were developed against multiple versions. Keep new results separate from the table above. The release decision still requires owner Windows QA and approval.
+Point the Windows command at a player containing the current diagnostics. It requires the post-warmup timer. The individual commands were developed against multiple versions. Keep new results separate from the table above. Owner accepted the city after exploratory Windows QA. Traffic, routing, intersection and lane utilization issues continue under #118.

@@ -2,7 +2,7 @@
 
 17 December 2026 · Sprint 3.75 · #94 #103 #110 #111
 
-See the [matched one-hour matrix](#matched-402-node-snapshot) and [404-node follow-up](#404-node-follow-up-at-eb416f1) for the latest runs in this report. They measure traffic-step performance. Windows player QA is separate.
+For the later Station, Yard and Layover follow-up, see [construction acceptance](acceptance.md). See the [matched one-hour matrix](#matched-402-node-snapshot) and [404-node follow-up](#404-node-follow-up-at-eb416f1) for the latest runs in this report. They measure traffic-step performance. Windows player QA is separate.
 
 ## First ten-minute matrix without a parking schedule
 
