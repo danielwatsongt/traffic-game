@@ -2,7 +2,7 @@
 
 17 December 2026 · runtime `73646b7` · [original run](../README.md) · [ranked junctions](ranking.csv) · [15-minute snapshots](snapshots.csv) · [heatmap](heatmap.png)
 
-**Human QA pending.** Use `Builds/Breakwater-Clearance/BeThereInFive.exe` on Breakwater, normal traffic, seed 197, mixed fleet, regular commuter schedules and Director off. Follow the Cloverleaf merge with a truck in the queue, then approach High along Airport. Watch for room to move over before the turn and for continued movement in the yielding lane. At Airport long 1 and Terminal short 1, check that drivers passing a driveway continue around the block and return smoothly.
+**Prior map.** For the current build see [Meadowbrook](../meadowbrook/README.md). To reproduce this earlier test use `Builds/Breakwater-Clearance/BeThereInFive.exe` on Breakwater, normal traffic, seed 197, mixed fleet, regular commuter schedules and Director off. Follow the Cloverleaf merge with a truck in the queue, then approach High along Airport. Watch for room to move over before the turn and for continued movement in the yielding lane. At Airport long 1 and Terminal short 1, check that drivers passing a driveway continue around the block and return smoothly.
 
 ## Two hours under demand
 

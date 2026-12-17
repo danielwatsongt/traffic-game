@@ -1,10 +1,12 @@
 ﻿# Green Means Go · field notes and validation
 
-> **QA build** · The [two-hour retest and motion checks](endurance/retest/README.md) cover the merge, lane change and parking corrections. The earlier density comparisons and Breakwater-Go probes below predate those corrections.
+> **Current QA build** · [Meadowbrook route and validation](endurance/meadowbrook/README.md) covers the southeast addition. The [earlier two-hour retest](endurance/retest/README.md) covers the merge, lane change and parking fixes before the owner driving pass.
 
 ## Drive it
 
-Use **Builds/Breakwater-Clearance/BeThereInFive.exe** from this worktree. The default is a 2564 × 990 window. Start with Breakwater, traffic seed 197, normal (5,000) and Director off. Repeat on seed 311. For the first comparison, leave the commuter schedule and fleet unchanged.
+Use **Builds/Breakwater-Meadowbrook-2/BeThereInFive.exe** from this worktree. The default is a 2564 × 990 window. Start with Breakwater, traffic seed 197, normal (5,000) and Director off. Repeat on seed 311. For the first comparison, leave the commuter schedule and fleet unchanged.
+
+Start at Water Tower and Juniper 3. Drivers should slow and carry on through a clear crossing, wait for conflicting traffic and stay outside a blocked exit. From Juniper take the Perimeter westbound. Look for Meadowbrook traffic joining on your right before Exit 8. At B, the first ramp is Spine South. Continue beyond the flyover for the relocated Spine North sign.
 
 1. Take Crown through High and compare through queues with turn queues. Change lanes after a through green, then deliberately miss a real turn. Check that only the latter needs a new itinerary. Watch turns from the middle lane and the divided section's signs.
 2. Follow East south from Pine to Market at 30 km/h. Check whether maintaining the limit earns successive greens. Turn onto a cross street and watch whether pedestrians get clearance. Traffic can still break a wave.

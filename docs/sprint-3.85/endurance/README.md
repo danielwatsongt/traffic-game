@@ -1,6 +1,6 @@
 # Breakwater · original two-hour traffic endurance
 
-> **Pre-fix evidence** · See the [PR #137 retest](retest/README.md) for the corrected runtime, new snapshots and QA build. The failures and merge hold below describe the original run.
+> **Pre-fix evidence** · See the [PR #137 retest](retest/README.md) for the original corrections and [Meadowbrook](meadowbrook/README.md) for the current map and build. The failures and merge hold below describe the original run.
 
 17 December 2026 • Sprint 3.85 • #126 • [PR #137](https://github.com/danielwatsongt/traffic-game/pull/137)
 
