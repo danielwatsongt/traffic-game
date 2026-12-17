@@ -106,7 +106,7 @@ namespace Commute.Gameplay
             {
                 float z = -3800 + i * 34;
                 var p = Board(z, 118);
-                var road = Board(z, 118);
+                var road = p;
                 var next = Board(z + 34, 118);
                 var span = next - road;
                 var deck = Box("Strand boardwalk", (road + next) * .5f - Vector3.up * .2f,

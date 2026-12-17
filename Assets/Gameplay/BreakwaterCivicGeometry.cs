@@ -49,6 +49,7 @@ namespace Commute.Gameplay
             SkateBowl();
             Cemetery();
             GolfLinks();
+            CliffVillas();
             Construction();
             for (int i = 0; i < 8; ++i)
             {
@@ -183,6 +184,53 @@ namespace Commute.Gameplay
             Path("Memorial drive", 1990, 9220, 2100, 9280, 6, Concrete);
         }
 
+        private static float PondLevel => BreakwaterLand.Height(-2860, 2140) - 2;
+
+        private static float CivicGrade(float x, float z, float h)
+        {
+            float pond = (x + 2860) * (x + 2860) / (44 * 44) + (z - 2140) * (z - 2140) / (35 * 35);
+            if (pond < 3)
+            {
+                float rim = PondLevel + .63f;
+                float cut = Mathf.SmoothStep(rim - 3.4f, rim, Mathf.InverseLerp(.38f, 1, pond));
+                return Mathf.Lerp(cut, h, Mathf.SmoothStep(0, 1, (pond - 1.55f) / 1.45f));
+            }
+            float site = Mathf.Max(Mathf.Abs(x - 79) - 10, Mathf.Abs(z - 1851) - 5);
+            if (site < 12) return h - 2.6f * Mathf.SmoothStep(1, 0, site / 12);
+            return h;
+        }
+
+        public static bool InPond(Vector3 p) => Mathf.Abs(p.x + 2860) < 44 && Mathf.Abs(p.z - 2140) < 35 &&
+            p.y < PondLevel - .2f;
+
+        private void CliffVillas()
+        {
+            foreach (var street in city.Streets)
+            {
+                if (street.Name != "Vista" || city.Nodes[street.From].Z != 3600) continue;
+                var deck = street.Pavement;
+                for (int k = 22; k < deck.Length - 28; k += 32)
+                {
+                    var side = Unity(City.Right(deck, k));
+                    var curb = Unity(City.DeckPoint(street, k, street.HalfPavement));
+                    var home = curb + side * 79;
+                    home.y = TerrainSurface(home);
+                    if (!ClearOfRoads(roads, home, 18, 15) || !ReserveFrontage(home, 18)) continue;
+                    var facing = Quaternion.LookRotation(-side);
+                    Box("Cliff villa", home + Vector3.up, new Vector3(23, 10, 14), white).transform.rotation = facing;
+                    Box("Ocean windows", home - side * 7.1f + Vector3.up * 3.2f,
+                        new Vector3(20, 3.5f, .25f), signBlue).transform.rotation = facing;
+                    Box("Lookout terrace", home - side * 9 + Vector3.up * 1.5f,
+                        new Vector3(22, .25f, 4), Concrete).transform.rotation = facing;
+                    var end = home - side * 11;
+                    Path("Villa driveway", curb.x + 6000, curb.z + 5000, end.x + 6000, end.z + 5000, 4.3f, Concrete);
+                    var retaining = home + side * 11;
+                    Box("Retaining wall", retaining + Vector3.up * 2, new Vector3(36, 13, 1.3f), CutStone())
+                        .transform.rotation = facing;
+                }
+            }
+        }
+
         private void GolfLinks()
         {
             for (int i = 0; i < 8; i++)
@@ -192,7 +240,23 @@ namespace Commute.Gameplay
                 Box("Golf flag", pin + new Vector3(.38f, 2.46f, 0), new Vector3(.76f, .35f, .09f), red);
                 Tree(AtGrade(2980 + 38 * i, 6890), 8);
             }
-            Path("Cart path", 3320, 7130, 3100, 7240, 3, Concrete);
+            var pond = new Vector3(-2860, PondLevel, 2140);
+            var shore = new Vector3[33];
+            var faces = new List<int>();
+            shore[0] = pond;
+            for (int i = 0; i < 32; ++i)
+            {
+                float angle = Mathf.PI * i / 16;
+                shore[i + 1] = pond + new Vector3(Mathf.Sin(angle) * 43, 0, Mathf.Cos(angle) * 34);
+                faces.Add(0); faces.Add(i + 1); faces.Add((i + 1) % 32 + 1);
+            }
+            MakeMesh("Water hazard", shore, faces, creek, false);
+            var cart = Box("Cart bridge", pond + Vector3.up * .53f, new Vector3(100, .38f, 3.6f), Concrete);
+            cart.layer = PlayerCar.SidewalkLayer;
+            for (int i = -2; i <= 2; i++)
+                Box("Cart bridge pier", pond + new Vector3(15 * i, -1.4f, 0), new Vector3(1, 4, 2), Concrete);
+            Path("Cart path", 3320, 7130, 3190, 7140, 3, Concrete);
+            Path("Cart path", 3090, 7140, 3100, 7240, 3, Concrete);
             Path("Cart path", 3100, 7240, 2920, 7075, 3, Concrete);
             Path("Sand bunker", 3140, 6960, 3185, 6960, 19, beach);
         }

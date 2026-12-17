@@ -526,7 +526,7 @@ namespace Commute.Presentation
                 bool sea = p.y < -.18f && BreakwaterLand.IsSea(p.x, p.z);
                 bool river = p.x >= -3150 && p.y < BreakwaterLand.RiverLevel(p.x) - .18f &&
                     Mathf.Abs(p.z - BreakwaterLand.RiverZ(p.x)) < 60;
-                if (sea || river)
+                if (sea || river || CityGeometry.InPond(p))
                 {
                     nextWaterCheck = traffic.Tick + 20;
                     Recover();

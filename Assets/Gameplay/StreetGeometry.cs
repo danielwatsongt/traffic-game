@@ -10,7 +10,7 @@ namespace Commute.Gameplay
         private float EarthHeight(float x, float z)
         {
             float height = city.GroundAt(x, z);
-            if (city.IsBreakwater) height = AirfieldGrade(x, z, BeachLevel(x, z, height));
+            if (city.IsBreakwater) height = CivicGrade(x, z, AirfieldGrade(x, z, BeachLevel(x, z, height)));
             if (city.StreetWorks != null && city.StreetWorks.NearDrainage(x, z, 0))
                 height += city.StreetWorks.DrainageHeight(x, z);
             if (city.Rail != null && city.Rail.TryGround(x, z, out float ceiling))
