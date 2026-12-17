@@ -183,7 +183,7 @@ internal static class ActiveMatrix
                 final != null && car.Route[^1] != final.Id ||
                 car.Route.Length > 1 && final != null && !graph.AllowsMovement(car.Route[^2], final.Id) ||
                 !sim.RetireToParking(car))
-                throw new InvalidOperationException($"Parking handoff {site.Name} to {destination} failed.");
+                throw new InvalidOperationException($"Parking handoff {site.Name} to {destination} final {final?.Id} failed.");
             tested++;
         }
     }

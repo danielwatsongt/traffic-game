@@ -382,7 +382,7 @@ namespace Commute.Simulation
                 Vector3 station = new(174,76.4f,1456.4f);
                 int landing = Node(station);
                 Vector3 Push(Vector3 origin, float x, float z) => origin + new Vector3(x,0,z);
-                through.OneWay = true;
+                through.OneWay = through.Divided = true;
                 through.Shoulder = .85f;
                 through.Alignment = Curve(end,Push(end,100,-7.8f),Push(east,-100,-7.8f),east);
                 for (int i=0;i<through.Alignment.Length;i++)
@@ -390,7 +390,7 @@ namespace Commute.Simulation
                 // Ease into the through carriageway under the terminal signal.
                 var crown = new Street
                 {
-                    Name="Crown", From=landing, To=pike, Lanes=3, Width=3.5f, OneWay=true, Shoulder=.85f,
+                    Name="Crown", From=landing, To=pike, Lanes=3, Width=3.5f, OneWay=true, Divided=true, Shoulder=.85f,
                     Speed=through.Speed, Class=RoadClass.Arterial,
                     Alignment=Curve(station,Push(station,-60,0),Push(end,65,6.4f),Push(end,0,6.4f))
                 };
@@ -403,13 +403,13 @@ namespace Commute.Simulation
                 var highEnd = city.Nodes[high];
                 var eastPoint = new Vector3(940,74.8f,1443.6f);
                 eastLanding = Node(eastPoint);
-                towardsHigh.OneWay = true;
+                towardsHigh.OneWay = towardsHigh.Divided = true;
                 towardsHigh.From = eastLanding;
                 towardsHigh.Shoulder = .85f;
                 towardsHigh.Alignment = Curve(eastPoint,Push(eastPoint,145,0),Push(highEnd,-165,-6.4f),Push(highEnd,0,-6.4f));
                 streets.Insert(eastRoad+1,new Street
                 {
-                    Name="Crown", From=high, To=terminal, Lanes=3, Width=3.5f, OneWay=true, Shoulder=.85f,
+                    Name="Crown", From=high, To=terminal, Lanes=3, Width=3.5f, OneWay=true, Divided=true, Shoulder=.85f,
                     Speed=through.Speed, Class=RoadClass.Arterial,
                     Alignment=Curve(Push(highEnd,0,6.4f),Push(highEnd,-310,6.4f),Push(east,315,6.4f),Push(east,0,6.4f))
                 });

@@ -12,7 +12,7 @@ namespace Commute.Simulation
         {
             public int From, To, Lanes;
             public float Width, Speed, Bend;
-            public bool Freeway, OneWay, Distributor;
+            public bool Freeway, OneWay, Distributor, Divided;
             public RoadClass Class;
             public string Name;
             public int PocketAt = -1;

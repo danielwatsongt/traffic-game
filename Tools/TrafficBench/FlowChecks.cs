@@ -65,6 +65,18 @@ internal static class FlowChecks
 {
     public static void Run(RoadNetwork graph)
     {
+        foreach (var lane in graph.Lanes)
+        {
+            var moves = graph.LegalMovements[lane.Id];
+            if (moves.Length == 0 && graph.Outgoing[lane.To].Length != 0)
+                throw new Exception($"No movement {lane.Id} {lane.Name}");
+            if (graph.Continuous[lane.To] && (moves.Length != 1 || graph.Lanes[moves[0]].To == lane.From))
+                throw new Exception($"Bad continuation {lane.Id}");
+            if (lane.Side > 0 && !graph.IsFreewayPort(lane.To) && moves.Any(id => graph.Lanes[id].To == lane.From))
+                throw new Exception($"Outside U-turn {lane.Id}");
+        }
+        if (graph.MovementsConflict(424,426,427,425)) throw new Exception("Milk bend pinches opposing lanes");
+        Console.WriteLine($"{graph.Continuous.Count(b => b)} continuous nodes");
         Queue(graph, 5);
         Queue(graph, 20);
     }

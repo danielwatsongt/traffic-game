@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Numerics;
 
@@ -11,6 +11,7 @@ namespace Commute.Simulation
         public static ManeuverArrow Turn(RoadNetwork network, Lane from, Lane to)
         {
             if (RouteGuidance.IsUTurn(network, from, to)) return ManeuverArrow.UTurn;
+            if (network.Continuous[from.To] || RoadNetwork.ForwardContinuation(from, to)) return ManeuverArrow.Straight;
             if (network.SignalLeftTurn(from, to)) return ManeuverArrow.Left;
             from.At(from.Length, out var entry);
             to.At(0, out var exit);

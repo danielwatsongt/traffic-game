@@ -183,7 +183,8 @@ namespace Commute.Simulation
 
             private void West()
             {
-                Route("Airport",2,50,exits[7],At(4860,1290,14),At(5950,1290,14),At(6500,1290,16),At(7450,1150));
+                // Two skew terminal arms cross the busy two-lane airport approach.
+                Route("Airport",2,50,exits[7],Signal(4860,1290,14),At(5950,1290,14),At(6500,1290,16),At(7450,1150));
                 Route("Terminal",1,25,At(4860,1290),At(4440,1190,14),At(4470,930,14),At(5180,930,14),At(5310,1190,14),At(4860,1290));
                 Route("Hotel",1,35,At(4080,2520),At(4330,2960,15),At(5070,3000));
                 Route("Beach Road",1,45,At(1520,2350),At(2150,2020,8),At(3240,2020,15),At(4080,2520));

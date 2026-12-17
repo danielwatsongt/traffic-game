@@ -56,3 +56,5 @@ Session 01a285da-558f-7e53-ab06-549d5d6cb950, gpt-6.3-astra high, persistent set
 ## Approved execution · 17 Dec 2026
 
 Owner approved the above sequence. Branch epic/118-green-means-go. Include #135 after flow fixes, time-boxed to one downtown corridor, one matched comparison of existing phases and a travel-time offset, with no more than 15 minutes of investigation. Adopt only for material benefit without cross-street, safety or fairness regression. First checkpoint #119 above.
+
+13:32 PST · c230188 queue fixtures passed at 2.8 s for fifth launch and 37.4 s for 20 entries. 71 two-way continuations identified. Milk apex separation measured 1.99 m before correcting outline-clipped handles and 3.50 m afterwards. 45,536 parking pairs and four missed exits passed after retaining inside returns at one-way traps. Terminal loop at Airport has two skew arms crossing the two-lane 50 km/h arterial, with a second competing Airport arm, poor view of approaching traffic across the skew and high measured pressure. Test a fixed signal here. Guide audit passed all 31 heads groups. Next integrate lane choice and retest.

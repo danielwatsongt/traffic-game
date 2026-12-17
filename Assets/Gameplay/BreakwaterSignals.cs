@@ -46,7 +46,7 @@ namespace Commute.Gameplay
                     mark + Vector3.up * 6, Unity(bearing), signBlue, lane.Width - .1f, roads, support);
             }
             if (lane.Id != roads.OutsideLane[lane.Id]) return;
-            if (street.OneWay && !street.Freeway && street.Class != RoadClass.Ramp &&
+            if (street.OneWay && !street.Divided && !street.Freeway && street.Class != RoadClass.Ramp &&
                 street.Class != RoadClass.Circulating && lane.Length > 36)
             {
                 Board(8, "ONE WAY  ↑", false, Dark);
