@@ -1,0 +1,144 @@
+﻿using System.Diagnostics;
+using Commute.Simulation;
+
+// Count traffic that exists on lanes or their connectors. In particular a requested
+// departure, parking reservation, parked body or displaced driver is not an active car.
+internal static class ActiveMatrix
+{
+    private record struct Result(ulong Hash, bool Passed);
+
+    public static void Check(RoadNetwork graph)
+    {
+        var search = new RoadNetwork.TrafficRouting(graph);
+        var sim = new Traffic(graph, 197, 2);
+        var random = new Random(197);
+        for (int query = 0; query < 2000; query++)
+        {
+            int start = random.Next(graph.Nodes.Length), end = random.Next(graph.Nodes.Length);
+            int avoid = query % 2 == 0 && graph.Outgoing[start].Length > 0
+                ? graph.Lanes[graph.Outgoing[start][0]].To : -1;
+            float Weight(Lane lane) => lane.Id % 13 == query % 13 ? float.PositiveInfinity : sim.Cost(lane);
+            var expected = graph.Route(start, end, Weight, avoid, includePlayerReturns: false);
+            if (!expected.SequenceEqual(search.Find(start, end, Weight, avoid)))
+                throw new InvalidOperationException($"Route mismatch from {start} to {end} avoiding {avoid}");
+        }
+        var road = graph.Lanes.First(lane => lane.Length > 70 && !lane.Freeway && !lane.LeftPocket &&
+            lane.Class is RoadClass.Local or RoadClass.Collector && !graph.PlayerOnly(lane));
+        var a = sim.CreateParkedDriver();
+        var b = sim.CreateParkedDriver();
+        bool Depart(Driver car) => sim.TryDepartParking(car, road.Id, 25, road.To);
+        if (sim.CountedRoadActive != 0 || sim.ParkedCount != 2 || !sim.RequestDeparture(a) ||
+            sim.RequestDeparture(a) || !sim.RequestDeparture(b) || !Depart(a) || Depart(a) || Depart(b) ||
+            sim.PendingDepartures != 1 || sim.CountedRoadActive != 1 || sim.ParkedCount != 1)
+            throw new InvalidOperationException("Parking queue or blocked handoff failed");
+        if (!sim.RetireToParking(a) || sim.RetireToParking(a))
+            throw new InvalidOperationException("Duplicate parking transfer");
+        sim.Step(Array.Empty<Obstacle>());
+        if (sim.CountedRoadActive != 0 || sim.ParkedCount != 2 || !sim.RequestDeparture(a) || !Depart(a) ||
+            !sim.CancelDeparture(b) || sim.PendingDepartures != 0 || !ReferenceEquals(sim.Drivers.Single(), a))
+            throw new InvalidOperationException("Replenished parked identity or lost request");
+        sim.Displace(a);
+        if (sim.CountedRoadActive != 0 || sim.RetireToParking(a))
+            throw new InvalidOperationException("Displaced body included in active census");
+        Console.WriteLine("2,000 route parity queries and parking ownership checks passed.");
+    }
+
+    public static int Run(RoadNetwork graph, int seed, int seconds, int[] targets, bool replay)
+    {
+        if (seconds < 1 || seconds > 3600 || targets.Any(v => v < 1))
+            throw new ArgumentOutOfRangeException("Use positive targets and 1..3600 measured seconds.");
+        Console.WriteLine($"Active matrix | seed {seed} | {seconds}s after 600 ticks | director off | fleet on | " +
+            $"nodes {graph.Nodes.Length}, lanes {graph.Lanes.Length}, lane km {graph.Lanes.Sum(l => l.Length) / 1000:F1}");
+        bool passed = true;
+        foreach (int target in targets)
+        {
+            var first = Drive(graph, seed, seconds, target);
+            passed &= first.Passed;
+            if (!replay) continue;
+            var second = Drive(graph, seed, seconds, target);
+            bool match = first.Hash == second.Hash;
+            Console.WriteLine($"Replay {target}: {(match ? "MATCH" : "MISMATCH")}");
+            passed &= match && second.Passed;
+        }
+        return passed ? 0 : 1;
+    }
+
+    private static Result Drive(RoadNetwork graph, int seed, int seconds, int target)
+    {
+        using var process = Process.GetCurrentProcess();
+        int ticks = seconds * 20;
+        var sim = new Traffic(graph, seed, target);
+        sim.ConfigureFleet(seed);
+        var elapsed = new double[ticks];
+        var active = new int[ticks];
+        ulong hash = 14695981039346656037;
+        void Add(int value) => hash = (hash ^ (uint)value) * 1099511628211;
+        long moving = 0, queued = 0;
+        int peakStop = 0, invalid = 0, targetTicks = 0;
+        double debt = 0, peakDebt = 0;
+        var timer = Stopwatch.StartNew();
+        for (int i = 0; i < 600; i++) sim.Step(Array.Empty<Obstacle>());
+        sim.InitialFill = false;
+        Console.WriteLine($"Requested {target} | warmup {timer.Elapsed.TotalSeconds:F2}s | " +
+            $"road-active at start {sim.CountedRoadActive} | raw drivers {sim.Active} | " +
+            $"parked {sim.ParkedCount}, pending {sim.PendingDepartures}, rejected {sim.RejectedAmbientTrips}");
+        var gc = Enumerable.Range(0, 3).Select(GC.CollectionCount).ToArray();
+        long allocated = GC.GetAllocatedBytesForCurrentThread();
+        int completed = sim.CompletedJourneys;
+        for (int i = 0; i < ticks; i++)
+        {
+            long start = Stopwatch.GetTimestamp();
+            sim.Step(Array.Empty<Obstacle>());
+            elapsed[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            debt = Math.Max(0, debt + elapsed[i] - 50);
+            peakDebt = Math.Max(debt, peakDebt);
+            foreach (var driver in sim.Drivers)
+            {
+                if (driver.Displaced || driver.Decision == "Arrived") continue;
+                active[i]++;
+                if (driver.Speed >= .25f) moving++;
+                else queued++;
+                peakStop = Math.Max(peakStop, driver.StoppedTicks);
+                if (!float.IsFinite(driver.Along) || !float.IsFinite(driver.Speed) ||
+                    !float.IsFinite(driver.ConnectorT) || driver.Speed < 0 ||
+                    driver.InJunction && !graph.AllowsMovement(driver.Lane, driver.Next)) invalid++;
+                Add(driver.Id);
+                Add(driver.Lane);
+                Add(driver.Next);
+                Add(driver.Destination);
+                Add(driver.RouteIndex);
+                Add(driver.InJunction ? 1 : 0);
+                Add(BitConverter.SingleToInt32Bits(driver.Along));
+                Add(BitConverter.SingleToInt32Bits(driver.ConnectorT));
+                Add(BitConverter.SingleToInt32Bits(driver.Speed));
+            }
+            Add(sim.CompletedJourneys);
+            if (sim.ParkedCount > 0)
+            {
+                Add(sim.ParkedCount);
+                Add(sim.PendingDepartures);
+            }
+            if (active[i] >= target) targetTicks++;
+        }
+        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        for (int g = 0; g < gc.Length; g++) gc[g] = GC.CollectionCount(g) - gc[g];
+        process.Refresh();
+        Array.Sort(elapsed);
+        Array.Sort(active);
+        double P(double percentile) => elapsed[(int)Math.Ceiling(ticks * percentile) - 1];
+        double rate = seconds * 1000d / elapsed.Sum();
+        int journeys = sim.CompletedJourneys - completed;
+        bool sustained = active[0] >= target;
+        bool realtime = rate >= 1 && elapsed[(int)Math.Ceiling(ticks * .95) - 1] <= 50;
+        Console.WriteLine($"  active min/median/max {active[0]}/{active[ticks/2]}/{active[^1]} | " +
+            $"at target {targetTicks}/{ticks} ticks | mean moving {moving/(double)ticks:F1}, queued {queued/(double)ticks:F1} | " +
+            $"journeys {journeys}, longest stop {peakStop * Traffic.Dt:F1}s, invalid {invalid}, repairs {sim.RouteRepairs} | " +
+            $"parked {sim.ParkedCount}, pending {sim.PendingDepartures}, rejected {sim.RejectedAmbientTrips}");
+        Console.WriteLine($"  step p50/p95/p99/max ms {P(.5):F2}/{P(.95):F2}/{P(.99):F2}/{P(1):F2} | " +
+            $"rate {rate:F2}x | peak/final debt {peakDebt:F1}/{debt:F1}ms | " +
+            $"allocated {allocated / ticks} B/tick | GC {string.Join("/", gc)} | " +
+            $"process peak {process.PeakWorkingSet64 / 1048576d:F1} MiB | hash {hash:x16} | " +
+            $"sustained {sustained}, realtime {realtime}");
+        return new Result(hash, sustained && realtime && invalid == 0 && journeys > 0);
+    }
+}

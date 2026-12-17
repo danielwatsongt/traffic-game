@@ -8,10 +8,24 @@ int Option(string key, int fallback)
     return index >= 0 ? int.Parse(args[index + 1]) : fallback;
 }
 
-var city = args.Contains("--sprint-0") ? City.FirstCommute()
+var city = args.Contains("--breakwater") ? City.Breakwater(Option("--seed", City.DefaultWorldSeed))
+    : args.Contains("--sprint-0") ? City.FirstCommute()
     : args.Contains("--sprint-2") ? City.FreewayRevolution(Option("--seed", City.DefaultWorldSeed))
     : City.BuildingTheCity(Option("--seed", City.DefaultWorldSeed), Option("--blocks", 13));
 var graph = city.Bake();
+if (args.Contains("--matrix-checks"))
+{
+    ActiveMatrix.Check(graph);
+    return;
+}
+if (args.Contains("--active-matrix"))
+{
+    int[] targets = args.Skip(Array.IndexOf(args, "--active-matrix") + 1)
+        .TakeWhile(arg => !arg.StartsWith("--", StringComparison.Ordinal)).Select(int.Parse).ToArray();
+    Environment.ExitCode = ActiveMatrix.Run(graph, Option("--traffic-seed", 197), Option("--seconds", 600),
+        targets.Length == 0 ? new[] { 3000, 5000, 10000 } : targets, args.Contains("--replay"));
+    return;
+}
 if (args.Contains("--patrol-pass-check"))
 {
     RoadblockCheck.Patrol(graph, Option("--traffic-seed", 197), Option("--density", 3000));

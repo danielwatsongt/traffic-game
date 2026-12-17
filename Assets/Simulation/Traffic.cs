@@ -44,6 +44,7 @@ namespace Commute.Simulation
         internal int AmberLane = -1, AmberUntil;
         internal bool SurfaceCommitted;
         internal float ObservedAlong, ObservedSpeed;
+        internal int StationIndex;
         public bool InJunction, Displaced;
         public float TargetSpeed;
         public VehicleKind Kind;
@@ -99,11 +100,14 @@ namespace Commute.Simulation
         private readonly float[] carriagewayLinkSeconds;
         private readonly object observationSource = new();
         private readonly Dictionary<(int, int), int[]> routes = new();
+        private readonly Dictionary<(int, int), int> routeExpiry = new();
+        private readonly RoadNetwork.TrafficRouting routing;
         private const int LaneChangeTicks = 36;
         private int nextId;
         public int Tick { get; private set; }
         public int Target { get; set; }
         public int Active => Drivers.Count;
+        public int RejectedAmbientTrips { get; private set; }
         public int CompletedJourneys { get; private set; }
         public int CompletedMovements { get; private set; }
         public int Incidents { get; private set; }
@@ -127,6 +131,7 @@ namespace Commute.Simulation
         public Traffic(RoadNetwork network, int seed, int target, float amberExtraSeconds = 0)
         {
             Network = network; Target = target;
+            routing = new RoadNetwork.TrafficRouting(network);
             amberTicks = AmberDurations(network, amberExtraSeconds);
             // NPC search goes node to node. The lane meshes stop short of the
             // merge/diverge connectors, so a segmented distributor would otherwise
@@ -226,7 +231,7 @@ namespace Commute.Simulation
         }
 
         private int[] TrafficRoute(int from, int to, Func<Lane, float> cost, int avoidFirstReturn = -1) =>
-            Network.Route(from, to, cost, avoidFirstReturn, includePlayerReturns: false);
+            routing.Find(from, to, cost, avoidFirstReturn);
 
         internal IReadOnlyList<Driver> OnLane(int lane) => occupancy[lane];
         public int Count(int lane) => occupancy[lane].Count;
@@ -274,7 +279,10 @@ namespace Commute.Simulation
             }
             for (int id = 0; id < occupancy.Length; id++)
             {
-                occupancy[id].Sort(stationOrder[id]);
+                var ordered = occupancy[id];
+                if (ordered.Count > 1) ordered.Sort(stationOrder[id]);
+                for (int slot = 0; slot < ordered.Count; slot++)
+                    if (ordered[slot].Lane == id) ordered[slot].StationIndex = slot;
                 if (Tick % 20 != 0) continue;
                 float sum = 0;
                 foreach (var driver in occupancy[id]) sum += driver.Speed;
@@ -283,7 +291,7 @@ namespace Commute.Simulation
                     (sum + lane.Speed) / (occupancy[id].Count + 1);
                 speeds[id] += (observed - speeds[id]) * .3f;
             }
-            if (Tick % 200 == 0) routes.Clear();
+            if (!Network.IsBreakwater && Tick % 200 == 0) routes.Clear();
             if (Rail != null) StepRail();
             StepCrossings();
             if (Fleet.Enabled)
@@ -412,9 +420,7 @@ namespace Commute.Simulation
                 else if ((lane.Freeway || lane.Distributor) && remaining < 235 && car.RouteIndex < car.Route.Length)
                 {
                     var next = Network.Lanes[car.Route[car.RouteIndex]];
-                    if (!next.Freeway && (!next.Distributor || lane.Freeway) &&
-                        Network.Outgoing[lane.To].Any(id =>
-                            (Network.Lanes[id].Freeway || Network.Lanes[id].Distributor) && Network.Lanes[id].To != lane.From))
+                    if (!next.Freeway && (!next.Distributor || lane.Freeway) && HasContinuingLane(lane))
                         exitLane = Network.FreewayLaneByRamp(lane, next);
                     else if (lane.Auxiliary && next.Freeway && !Network.Lanes[Network.OutsideLane[next.Id]].Auxiliary)
                         exitLane = lane.Adjacent;
@@ -590,10 +596,35 @@ namespace Commute.Simulation
                 car.Decision = freewayPort ? "Following freeway lane" : "Crossing";
             }
             Drivers.RemoveAll(car => car.Decision == "Arrived");
-            if (Active < Target)
-                for (int count = 0; count < Math.Min(Network.Trips != null && InitialFill ? 32 : 8, Target - Active); count++) Spawn();
+            int admissionLimit = AmbientLimit;
+            if (Active < admissionLimit)
+            {
+                // The legacy loop re-evaluates a shrinking deficit, so even a perfect
+                // supply can leave half the required slots empty. In Breakwater,
+                // bound attempts, not admissions, and leave room for scheduled cars.
+                int attempts = InitialFill && Tick < 600 ? 128 : 96;
+                for (int count = 0; Network.IsBreakwater
+                    ? count < attempts && Active < admissionLimit
+                    : count < Math.Min(Network.Trips != null && InitialFill ? 32 : 8, admissionLimit - Active); count++)
+                {
+                    int before = Active;
+                    Spawn();
+                    if (Active == before) RejectedAmbientTrips++;
+                }
+            }
         }
 
+
+        // Avoid allocating a captured predicate in the main per-driver loop.
+        private bool HasContinuingLane(Lane lane)
+        {
+            foreach (int id in Network.Outgoing[lane.To])
+            {
+                var next = Network.Lanes[id];
+                if ((next.Freeway || next.Distributor) && next.To != lane.From) return true;
+            }
+            return false;
+        }
 
         private bool ChicaneOccupied(Driver car, Lane lane)
         {
@@ -653,7 +684,11 @@ namespace Commute.Simulation
             gap = float.PositiveInfinity; speed = 0; blocker = -1;
             float along = station ?? Station(car, lane);
             var cars = occupancy[lane];
-            int next = Ahead(lane, along);
+            // Lane changes and connector completions can insert into the observed
+            // ordering during this tick. Only use an exact, still-valid cursor.
+            int slot = car.StationIndex;
+            int next = !station.HasValue && car.Lane == lane && slot < cars.Count && cars[slot] == car &&
+                (slot + 1 == cars.Count || Station(cars[slot + 1], lane) > along) ? slot + 1 : Ahead(lane, along);
             while (next < cars.Count && IsFiltering(cars[next]) && cars[next].MergeYield != car) next++;
             if (next < cars.Count && !(lane == car.Lane && IsFiltering(car)))
             {
@@ -1230,6 +1265,7 @@ namespace Commute.Simulation
 
         private float PhysicalClearance(Lane movement, float station, bool includePlayer = true)
         {
+            if (PhysicalFootprints.Count == 0) return float.PositiveInfinity;
             float room = float.PositiveInfinity;
             var current = movement.At(station, out var bearing);
             foreach (var body in PhysicalFootprints)
@@ -1371,8 +1407,15 @@ namespace Commute.Simulation
 
         private int[] GetRoute(int from, int to)
         {
-            if (!routes.TryGetValue((from, to), out var route))
+            // Disperse busy OD refreshes across a ten-second window instead of
+            // invalidating the entire city in the same frame.
+            if (!routes.TryGetValue((from, to), out var route) ||
+                Network.IsBreakwater && Tick >= routeExpiry[(from, to)])
+            {
                 routes[(from, to)] = route = TrafficRoute(from, to, Cost);
+                if (Network.IsBreakwater)
+                    routeExpiry[(from, to)] = Tick + 100 + (int)(unchecked((uint)(31 * from + 73 * to)) % 101);
+            }
             return route;
         }
 
@@ -1383,6 +1426,17 @@ namespace Commute.Simulation
             var access = profile.Gateways[gate];
             var other = profile.Gateways[(gate + random.Next(1, profile.Gateways.Length)) % profile.Gateways.Length];
             double roll = random.NextDouble();
+            // Airport returns, freight departures, and customers leaving shops
+            // share the morning roads with the inbound commute. These are real
+            // origin nodes, never mid-road injections once play has started.
+            if (Network.IsBreakwater && BoostNode < 0)
+            {
+                if (roll < .12) return (Pick(profile.Shops), Pick(profile.Residential));
+                if (roll < .22) return (Pick(profile.Employment), Pick(profile.Freight));
+                if (roll < .30) return (Pick(profile.Freight), random.Next(2) == 0 ?
+                    other.Outbound : Pick(profile.Employment));
+                roll = (roll - .30) / .70;
+            }
             if (BoostNode >= 0 && roll < .18) return (BoostNode, Pick(profile.Employment));
             if (roll < .23) return (access.Inbound, other.Outbound);
             if (roll < .39) return (access.Inbound, Pick(profile.Employment));
@@ -1427,6 +1481,35 @@ namespace Commute.Simulation
             return (source, destination);
         }
 
+        private readonly HashSet<int> spawnLanes = new();
+
+        // A position on a short lane can fall in the swept end of a connector.
+        // Check entry spacing and nearby pavement in 3-D before binding an ID.
+        private bool ClearForArrival(Lane lane, float along)
+        {
+            if (along + 10 > lane.Length || lane.Length < 25) return false;
+            foreach (var driver in occupancy[lane.Id])
+            {
+                float gap = along - Station(driver, lane.Id);
+                if (gap > 0 && gap < 8 + driver.Speed + driver.Speed * driver.Speed / 7) return false;
+            }
+            foreach (var driver in crossings[lane.From])
+                if (driver.Next == lane.Id && along < 8 + driver.Speed + driver.Speed * driver.Speed / 7)
+                    return false;
+            var center = lane.At(along, out _);
+            Network.Nearby(center, 6, spawnLanes);
+            foreach (int id in spawnLanes)
+            {
+                if (id == lane.Id || occupancy[id].Count == 0) continue;
+                foreach (var other in occupancy[id])
+                {
+                    Pose(other, out var position, out _);
+                    if (Vector3.DistanceSquared(center, position) < 5.5f * 5.5f) return false;
+                }
+            }
+            return true;
+        }
+
         private void SpawnTrip(int source, int destination)
         {
             bool directed = demandBias?.Attempt == true;
@@ -1449,7 +1532,7 @@ namespace Commute.Simulation
             if (index + 1 < route.Length)
                 lane = Network.LaneForPocket(lane, Network.Lanes[route[index + 1]]);
             float along = InitialFill && Tick < 600
-                ? 10 + (float)random.NextDouble() * Math.Max(0, lane.Length - 60) : 7;
+                ? 10 + (float)random.NextDouble() * Math.Max(0, lane.Length - 60) : Network.IsBreakwater ? 20 : 7;
             if (RailExclusion(lane.Id, along, 0) || SplitReserved(lane.Id, along, 15)) return;
             if (lane.ChicaneCenter >= 0 && Math.Abs(along - lane.ChicaneCenter) <= Lane.ChicaneClearance)
                 return;
@@ -1459,9 +1542,11 @@ namespace Commute.Simulation
             if (SpawnExclusion is Vector3 exclusive &&
                 Vector3.DistanceSquared(exclusive, lane.At(along, out _)) < 45 * 45)
                 return;
-            if (occupancy[lane.Id].Any(car => Math.Abs(Station(car, lane.Id) - along) < 14) ||
-                obstructions[lane.Id].Any(item => item.Start < along + 20 && item.End > along - 10))
-                return;
+            foreach (var other in occupancy[lane.Id])
+                if (Math.Abs(Station(other, lane.Id) - along) < 14) return;
+            foreach (var item in obstructions[lane.Id])
+                if (item.Start < along + 20 && item.End > along - 10) return;
+            if (Network.IsBreakwater && !ClearForArrival(lane, along)) return;
             float desired = .85f + (float)random.NextDouble() * .28f;
             float spacing = (float)random.NextDouble();
             float courtesy = (float)random.NextDouble();
