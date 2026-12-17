@@ -1,5 +1,7 @@
 ﻿# Green Means Go · field notes and validation
 
+> **Endurance update** · The [two-hour validation](endurance/README.md) found local starvation and three parking position jumps. The earlier ten-minute comparisons below still describe those runs. The longer run failed its motion check.
+
 ## Drive it
 
 Use **Builds/Breakwater-Go/BeThereInFive.exe** from this worktree. The default is a 2564 × 990 window. Start with Breakwater, traffic seed 197, normal (5,000) and Director off. Repeat on seed 311. For the first comparison, leave the commuter schedule and fleet unchanged.

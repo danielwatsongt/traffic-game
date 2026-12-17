@@ -314,7 +314,14 @@ internal static class ActiveMatrix
                 peakStop = Math.Max(peakStop, driver.StoppedTicks);
                 if (!float.IsFinite(driver.Along) || !float.IsFinite(driver.Speed) ||
                     !float.IsFinite(driver.ConnectorT) || driver.Speed < 0 ||
-                    driver.InJunction && !graph.AllowsMovement(driver.Lane, driver.Next)) invalid++;
+                    driver.InJunction && !graph.AllowsMovement(driver.Lane, driver.Next))
+                {
+                    if (++invalid <= 10)
+                        Console.WriteLine($"  invalid tick {sim.Tick} driver {driver.Id} {driver.Kind} " +
+                            $"{driver.Lane}@{driver.Along:R} -> {driver.Next} junction {driver.InJunction} " +
+                            $"station {driver.ConnectorT:R} speed {driver.Speed:R} {driver.Decision} " +
+                            $"stop {driver.StopReason} parking {driver.ParkingLimit} fleet {driver.FleetLimit}");
+                }
                 Add(driver.Id);
                 Add(driver.Lane);
                 Add(driver.Next);
