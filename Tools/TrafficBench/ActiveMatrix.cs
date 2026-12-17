@@ -78,6 +78,14 @@ internal static class ActiveMatrix
                 foreach (var gate in graph.Trips.Gateways) Admit(site, gate.Outbound, null);
         }
         if (tested == 0) throw new InvalidOperationException("No facility pairs in Breakwater.");
+        var pending = schedule.Visits.First(v => v.Home == null);
+        var mouth = pending.Site;
+        if (!schedule.RequestDeparture(pending.Car, mouth.Approach.Id))
+            throw new InvalidOperationException("Could not reserve scheduled exit.");
+        schedule.Target = 0;
+        if (!schedule.TryDepartParking(pending.Car, mouth.Approach.Id, mouth.ExitAlong, graph.Trips.Gateways[0].Outbound) ||
+            schedule.PendingDepartures != 0 || schedule.CountedAmbientActive != 0 || schedule.CountedScheduledActive != 1)
+            throw new InvalidOperationException("Demand drain stranded an in-flight vehicle handoff.");
         Console.WriteLine($"{tested} parking departure path checks passed.");
 
         void Admit(ParkingFacility site, int destination, Lane final)

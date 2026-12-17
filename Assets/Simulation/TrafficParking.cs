@@ -107,7 +107,9 @@ namespace Commute.Simulation
         public bool TryDepartParking(Driver car, int laneId, float along, int destination, float speed = 0, Lane finalApproach = null)
         {
             int ambient = Active - ScheduledOnRoad;
-            if (!waitingDepartures.Contains(car) || car.Displaced || Target <= 0 ||
+            // A demand drain disables new trips at the schedule, but a visit
+            // already backing into the roadway must finish its handoff.
+            if (!waitingDepartures.Contains(car) || car.Displaced ||
                 reservedMouthByCar.TryGetValue(car, out int approach) && approach != laneId ||
                 !car.ScheduledTrip && (ambient >= Target || !reservedSlots.Contains(car) && ambient + reservedSlots.Count >= Target) ||
                 (uint)laneId >= Network.Lanes.Length || (uint)destination >= Network.Nodes.Length ||
