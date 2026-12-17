@@ -130,6 +130,30 @@ internal static class FlowChecks
         }
         for(int i=0;i<2400 && merge.Drivers.Any(d=>d.Lane is 258 or 259);i++) merge.Step(Array.Empty<Obstacle>());
         if (merge.Drivers.Any(d=>d.Lane is 258 or 259)) throw new Exception("Opposing truck changes blocked");
+        // A blockage on one receiving lane must not close its parallel lane.
+        var paired = new Traffic(graph, 197, 0) { NaturalWalkers = false };
+        var obstacle = new[] { new Obstacle(216, 1, 9, 0) };
+        Driver Lead(int entry, int exit)
+        {
+            var d = new Driver { Id = entry, Lane = entry, Next = exit,
+                Along = graph.Lanes[entry].Length - Traffic.RegionalStopSetback,
+                Desired = 1, Headway = 1.3f, Destination = graph.Lanes[exit].To,
+                Route = new[] { exit }, ChangeTick = 100000 };
+            paired.Drivers.Add(d);
+            return d;
+        }
+        while (paired.Green(graph.Lanes[210])) paired.Step(Array.Empty<Obstacle>());
+        while (!paired.Green(graph.Lanes[210])) paired.Step(Array.Empty<Obstacle>());
+        var held = Lead(210, 216);
+        var free = Lead(211, 217);
+        for (int i = 0; i < 1200 && free.Lane != 217; i++)
+        {
+            paired.Step(obstacle);
+            if (held.InJunction || held.SurfaceCommitted || held.Lane != 210)
+                throw new Exception($"Blocked receiver admitted {held.Lane}->{held.Next} at {paired.Tick} {held.Decision}");
+        }
+        for (int i = 0; i < 1200 && held.Lane != 216; i++) paired.Step(Array.Empty<Obstacle>());
+        if (free.Lane != 217 || held.Lane != 216) throw new Exception("Parallel release failed");
         Queue(graph, 5);
         Queue(graph, 20);
     }
@@ -249,6 +273,8 @@ internal static class FlowChecks
         }
         graph.Controls[lane.To] = control;
         Console.WriteLine($"{count} cars, launch ticks {string.Join(",", launch.Values.Take(5))}, entries {enter.Count}, last {enter.Values.LastOrDefault() * Traffic.Dt:F2}s");
-        if (enter.Count != count || launch[5] > 100 || launch[5] <= launch[1]) throw new Exception("Queue failed to discharge");
+        if (enter.Count != count || launch.Count != count || launch[5] > 100 ||
+            Enumerable.Range(2, 4).Any(i => launch[i] <= launch[i - 1]))
+            throw new Exception("Queue failed to discharge in order");
     }
 }
