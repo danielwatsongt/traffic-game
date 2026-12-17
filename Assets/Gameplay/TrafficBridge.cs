@@ -311,9 +311,7 @@ namespace Commute.Gameplay
                     lateral > lane.Width * .5f + halfWidth || Mathf.Abs(longitudinal) > halfLength + 1.4f) continue;
                 float speed = Vector3.Dot(velocity, forward);
                 float alignment = Vector3.Dot(rotation * Vector3.forward, forward);
-                float center = at + longitudinal;
-                obstacles.Add(new Obstacle(id, at - halfLength + Mathf.Min(0, speed * .15f),
-                    at + halfLength + Mathf.Max(0, speed * .15f), speed, alignment > .85f ? center : null, isPlayer));
+                obstacles.Add(Obstacle.Projected(id, at, longitudinal, halfLength, speed, alignment, isPlayer));
                 float candidate = lateral + (1 - alignment) * .8f;
                 if (candidate < score || candidate == score && id < best) { best = id; score = candidate; }
             }

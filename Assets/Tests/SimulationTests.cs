@@ -1220,6 +1220,24 @@ namespace Commute.Tests
         }
 
         [Test]
+        public void TurningPlayerDoesNotPinTheCarLeavingTheJunction()
+        {
+            var graph = City.FirstCommute().Bake();
+            var lane = graph.Lanes[0];
+            var traffic = new Traffic(graph, 13, 0);
+            var car = new Driver { Id = 1, Lane = lane.Id, Destination = lane.To,
+                Along = 3.6f, Speed = 0, Desired = 1, Headway = 1.3f, Route = Array.Empty<int>() };
+            traffic.Drivers.Add(car);
+            var turning = Obstacle.Projected(lane.Id, 0, -3.05f, 2.25f, 0, .7f, true);
+            Assert.That(turning.End, Is.LessThan(0));
+            Assert.That(turning.AlignedCenter, Is.Null);
+            for (int i = 0; i < 30; i++) traffic.Step(new[] { turning });
+            Assert.That(car.Along, Is.GreaterThan(4));
+            var backing = Obstacle.Projected(lane.Id, lane.Length, 2, 2.25f, -4, .95f, true);
+            Assert.That(backing.Start, Is.EqualTo(lane.Length - .85f).Within(.001f));
+        }
+
+        [Test]
         public void CloseFollowingPlayerDoesNotBrakeTheCarAhead()
         {
             var graph = City.FirstCommute().Bake();

@@ -18,6 +18,17 @@ namespace Commute.Simulation
             AlignedCenter = alignedCenter;
             IsPlayer = isPlayer;
         }
+
+        // Projection onto a finite lane clamps to its endpoints. Keep the signed
+        // overhang when the vehicle is still turning through a connector.
+        public static Obstacle Projected(int lane, float station, float longitudinal, float halfLength,
+            float speed, float alignment, bool isPlayer)
+        {
+            float center = station + longitudinal;
+            return new Obstacle(lane, center - halfLength + Math.Min(0, speed * .15f),
+                center + halfLength + Math.Max(0, speed * .15f), speed,
+                alignment > .85f ? center : (float?)null, isPlayer);
+        }
     }
 
     public readonly struct PhysicalFootprint
