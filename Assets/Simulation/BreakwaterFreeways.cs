@@ -10,6 +10,7 @@ namespace Commute.Simulation
         // One bit per allowed lane pair, indexed in direction of travel from the median.
         // Missing pairs in an authored port are illegal, including cross-barrier moves.
         internal Dictionary<(int fromRoad, int toRoad), ulong> FreewayTurns;
+        internal int ExpressRoad = -1;
     }
 
     public sealed partial class City
@@ -581,6 +582,7 @@ namespace Commute.Simulation
                 expressRoad = AddStreet(begin,end,"Spine Express · next 9 Crown",1,
                     Follow(spine.forward,start,finish,begin,end,-11.7f),speed: 95 / 3.6f);
                 city.Streets[expressRoad].Shoulder = 1.45f;
+                trips.ExpressRoad = expressRoad;
                 foreach (var way in ways) Mainlines(way);
                 Turns();
                 trips.Gateways = gates.ToArray();

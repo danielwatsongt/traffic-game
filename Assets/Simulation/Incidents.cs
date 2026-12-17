@@ -33,6 +33,7 @@ namespace Commute.Simulation
         {
             public Driver Car;
             public int Lane, Generation, Bypass;
+            public bool Express;
             public float Limit;
             public bool Settled;
             public bool Valid => Car.Lane == Lane && !Car.Displaced && !Car.InJunction &&
@@ -104,13 +105,17 @@ namespace Commute.Simulation
                 int bypass = -1;
                 foreach (int other in Network.LaneChanges[id])
                     if (BypassOpen(other)) { bypass = other; break; }
-                if (bypass < 0) continue;
+                bool express = Network.IsBreakwater && lane.Road == Network.Trips.ExpressRoad;
+                // A barrier is never a bypass. Only an existing moving car
+                // ahead of a committed player can hold the one-lane road.
+                if (express && (id != c.Lane || !c.Corridor.Confirmed || c.Along < 80)) continue;
+                if (bypass < 0 && !express) continue;
 
                 // Evaluate a provisional car through the same bypass, rail,
                 // spillback, braking and arrival tests. Live drivers win ties.
                 var cars = occupancy[id];
                 float first = Math.Max(60, sight - approach);
-                int samples = VisibilityCenter == null || best != null ? 0 :
+                int samples = express || VisibilityCenter == null || best != null ? 0 :
                     Math.Max(0, (int)((Math.Min(lane.Length - 55, 1050 - approach) - first) / 25) + 1);
                 for (int i = 0; i < cars.Count + samples; i++)
                 {
@@ -125,13 +130,16 @@ namespace Commute.Simulation
                     if (lane.Length - car.Along < braking + 45 + (rolling ? 25 : 0)) continue;
                     float at = car.Along - 30;
                     var location = lane.At(at, out var heading);
-                    var alternate = Network.Lanes[bypass];
-                    float projected = alternate.Project(location, out var parallel);
-                    alternate.At(projected, out var otherHeading);
-                    if (Vector3.Dot(heading, otherHeading) < .98f ||
-                        Vector3.DistanceSquared(location, parallel) > lane.Width * lane.Width * 1.21f) continue;
+                    if (!express)
+                    {
+                        var alternate = Network.Lanes[bypass];
+                        float projected = alternate.Project(location, out var parallel);
+                        alternate.At(projected, out var otherHeading);
+                        if (Vector3.Dot(heading, otherHeading) < .98f ||
+                            Vector3.DistanceSquared(location, parallel) > lane.Width * lane.Width * 1.21f) continue;
+                    }
                     var hold = new RoadHold { Car = car, Lane = id, Generation = car.TripGeneration,
-                        Bypass = bypass, Limit = rolling ? 3 - c.Severity : 0 };
+                        Express = express, Bypass = bypass, Limit = rolling ? 3 - c.Severity : 0 };
                     if (!hold.Valid || Spillback(hold)) continue;
                     // Price arrival at the stopped position, including the traffic already
                     // ahead. A nearer slow player may be a worse target than a fast approach.
@@ -142,13 +150,14 @@ namespace Commute.Simulation
                     // there. A slow approach or a queue can consume most of a
                     // short restriction before the driver reaches this lane.
                     float holdSeconds = 4 + 14 * c.Severity * c.Severity;
+                    if (express) holdSeconds = Math.Min(holdSeconds,8);
                     if (lead < -2 || lead > (Network.Trips == null ? 9 + 10 * c.Severity : holdSeconds * .58f)) continue;
                     float constraint = Network.Constraints(id, car.Along + braking).Constraint;
                     // Prefer the player's line and a moving flow alongside it.
                     // A passing gap is still a legitimate way out.
                     float stop = car.Along + braking;
                     int passing = 0;
-                    foreach (var other in occupancy[bypass])
+                    if (!express) foreach (var other in occupancy[bypass])
                     {
                         float predicted = Station(other, bypass) + other.Speed * eta.Likely;
                         if (other.Speed > 3 && Math.Abs(predicted - stop) < 75) ++passing;
@@ -192,13 +201,16 @@ namespace Commute.Simulation
             var lane = Network.Lanes[hold.Lane];
             var car = hold.Car;
             int holdTicks = (int)((4 + 14 * severity * severity) / Dt);
+            if (hold.Express) holdTicks = Math.Min(holdTicks,(int)(8 / Dt));
             int ticks = (int)Math.Ceiling((car.Speed - hold.Limit) / IncidentBraking / Dt) + holdTicks + 20;
             int settledAt = -1, lost = 0;
-            string detail = $"road {lane.Road}, lane {hold.Lane}, bypass {hold.Bypass}";
+            string detail = hold.Express ? $"Spine Express lane {hold.Lane}, bounded hold" :
+                $"road {lane.Road}, lane {hold.Lane}, bypass {hold.Bypass}";
             Intervention effect = null;
             EffectState Advance(DirectorContext context)
             {
-                string reason = !hold.Valid ? "actor changed" : !BypassOpen(hold.Bypass) ? "bypass blocked" :
+                string reason = !hold.Valid ? "actor changed" : !hold.Express && !BypassOpen(hold.Bypass) ? "bypass blocked" :
+                    hold.Express && (BlockedJunctions.Contains(lane.To) || lane.Length - car.Along < 100) ? "express discharge" :
                     Spillback(hold) ? "spillback" : lane.Length - car.Along < 40 ? "junction clearance" :
                     RailExclusion(hold.Lane, car.Along, 12) ? "rail clearance" : null;
                 if (reason != null)

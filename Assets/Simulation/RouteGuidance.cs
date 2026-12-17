@@ -100,6 +100,20 @@ namespace Commute.Simulation
             bool toHighway = to.Freeway || to.Distributor;
             ManeuverKind kind;
             ManeuverArrow arrow;
+            if (graph.IsBreakwater && graph.Trips.ExpressRoad >= 0)
+            {
+                if (to.Road == graph.Trips.ExpressRoad)
+                    return new RouteManeuver(ManeuverKind.Fork,ManeuverArrow.SlightLeft,
+                        "Express • skips B / 11 / S",distance,from.Id,to.Id,crossing);
+                if (from.Road == graph.Trips.ExpressRoad)
+                    return new RouteManeuver(ManeuverKind.Merge,ManeuverArrow.SlightRight,
+                        "Spine • next 9 Crown",distance,from.Id,to.Id,crossing);
+                if (from.Freeway && graph.FreewayDiverge[from.To])
+                    foreach (int candidate in graph.Outgoing[from.To])
+                        if (graph.Lanes[candidate].Road == graph.Trips.ExpressRoad)
+                            return new RouteManeuver(ManeuverKind.Fork,ManeuverArrow.Straight,
+                                "Spine • local exits",distance,from.Id,to.Id,crossing);
+            }
             if (IsUTurn(graph, from, to))
             {
                 kind = ManeuverKind.UTurn;

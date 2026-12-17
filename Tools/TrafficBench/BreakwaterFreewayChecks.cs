@@ -17,6 +17,7 @@ internal static class BreakwaterFreewayChecks
         int exit = graph.LegalMovements[express.Id].Single();
         Check(access.Side == 0 && graph.Lanes[exit].Side == 0, "Median lane assignment");
         Check(graph.LaneChanges[express.Id].Length == 0 && express.Length >= 4200, "Express bypass continuity");
+        ExpressChecks.Run(graph,access,express,exit);
         var street = city.Streets[express.Road];
         for (int i = 0; i < street.Pavement.Length - 1; i++)
             Check(city.SideBarrier(street,i), $"Express barrier sample {i}");
