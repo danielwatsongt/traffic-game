@@ -25,6 +25,13 @@ namespace Commute.Presentation
             {
                 if (++problems <= 24) Debug.LogError("RAIL " + message);
             }
+            if (layout.Breakwater)
+            {
+                yield return BreakwaterRailAudit(Fail);
+                Debug.Log($"BREAKWATER rail audit problems={problems} gates={layout.Crossings.Length}");
+                Application.Quit(problems == 0 ? 0 : 5);
+                yield break;
+            }
             // Probe through the real Unity static-clearance provider. The
             // approaches and the crossing remain reachable in both directions.
             var pair = layout.Crossings.Single(c => c.Id == "H3").Lanes;
@@ -135,6 +142,54 @@ namespace Commute.Presentation
                 Physics.Simulate(PhysicsTick);
                 physical.Observe(traffic.Rail);
             }
+        }
+
+        private IEnumerator BreakwaterRailAudit(Action<string> fail)
+        {
+            var layout = graph.Rail;
+            var physical = new Railway.Audit(railway, graph, fail);
+            var hits = new Collider[32];
+            int samples = 0, roadContacts = 0;
+            for (int line = 0; line < layout.Lines; ++line)
+            for (float s = 1; s < layout.LineLength(line); s += 2)
+            for (int side = -1; side <= 1; side += 2)
+            {
+                var p = CityGeometry.Unity(layout.LinePoint(line, s, side)) + Vector3.up * City.RoadHeight;
+                var f = CityGeometry.Unity(layout.LinePoint(line, s + 1, side) - layout.LinePoint(line, s - 1, side));
+                if (!Physics.Raycast(p + Vector3.up * .3f, Vector3.down, out var hit, .6f, (1 << 9) | (1 << 10)) ||
+                    Mathf.Abs(hit.point.y - p.y) > .2f)
+                    fail($"missing track support line={line} side={side} station={s} point={p}");
+                float half = line == 0 ? 2.03f : 1.60f;
+                int count = Physics.OverlapBoxNonAlloc(p + Vector3.up * (half + .19f),
+                    new Vector3(line == 0 ? 1.56f : 1.42f, half, 1.01f), hits,
+                    Quaternion.LookRotation(f), ~PlayerCar.GroundLayers, QueryTriggerInteraction.Ignore);
+                for (int j = 0; j < count; ++j)
+                    if (!hits[j].attachedRigidbody)
+                        fail($"static obstruction {hits[j].name} line={line} side={side} s={s} p={p}");
+                samples++;
+            }
+            foreach (var crossing in layout.Crossings)
+            foreach (var binding in crossing.Lanes)
+            {
+                var lane = graph.Lanes[binding.Lane];
+                var p = lane.At(binding.Stop - 5, out var forward);
+                var route = new Navigation(graph) { CanReach = RoadAccess.Clear };
+                route.Match(p + System.Numerics.Vector3.UnitY * .64f, forward, forward * 10);
+                route.Update(traffic, route.MatchedLane, route.Remaining, 0);
+                if (route.MatchedLane != lane.Id || !route.HasEta)
+                    fail($"gate approach {crossing.Id} anchor={route.MatchedLane} expected={lane.Id} ETA={route.HasEta}");
+                roadContacts++;
+            }
+            Debug.Log($"BREAKWATER rail static samples={samples} gateApproaches={roadContacts}");
+            player.DriveForSmokeTest(0, 1, 0);
+            for (int frame = 0; frame < 90000 && !physical.Complete; ++frame)
+            {
+                StepSimulation(PhysicsTick);
+                Physics.Simulate(PhysicsTick);
+                physical.Observe(traffic.Rail);
+                if (frame % 250 == 0) yield return null;
+            }
+            physical.Finish();
         }
     }
 }

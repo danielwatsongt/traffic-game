@@ -165,6 +165,7 @@ namespace Commute.Simulation
                 AddCivicSites();
                 Circle("Oaks Circle",At(4480,7980),31,1);
                 Circle("Layover Circle",At(4080,2520),53,2);
+                RailOverpasses();
                 var trips = city.Trips;
                 trips.Places = places;
                 int[] Group(string prefix) => places.Where(p=>p.Key.StartsWith(prefix,StringComparison.Ordinal)).Select(p=>p.Value).ToArray();

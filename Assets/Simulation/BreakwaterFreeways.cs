@@ -537,6 +537,15 @@ namespace Commute.Simulation
                     (5070,4130,8),(5780,4210,8),(6500,4130,7),(7120,4080,9),
                     (7450,4130,9),(8140,4220,10),(8800,4130,11),(9440,4030,11),
                     (10250,4130,12),(11160,4290,15),(12000,4130,17)), "Wash",3,19);
+                // The metro must interpolate the same curve as the flanking
+                // carriageways. Sharing control points alone produces a chord
+                // error larger than the entire median along the east bend.
+                var axis = wash.forward.Axis;
+                float metroStart = axis.Near(7770,4180), metroEnd = axis.Near(9280,4050);
+                var median = new List<Vector3>();
+                for (float s = metroStart; s < metroEnd; s += 9)
+                    median.Add(axis.Point(s));
+                city.WashMedian = median.ToArray();
                 var spine = Pair(new Alignment(
                     (6140,0,20),(6270,680,22),(6420,1290,26),(6500,1850,20),(6500,3000,31),
                     (6420,3650,25),(6500,4130,16),(6660,4780,18),(6640,5180,40),

@@ -23,7 +23,7 @@ if (args.Contains("--freight-checks"))
     FreightChecks.Run(graph, Option("--density", 3000), Option("--seconds", 60));
     return;
 }
-if (args.Contains("--breakwater-rail")) { BreakwaterRailChecks.Run(graph.Rail); return; }
+if (args.Contains("--breakwater-rail")) { BreakwaterRailChecks.Run(graph); return; }
 if (args.Contains("--priority-checks"))
 {
     PriorityChecks.Run(graph);

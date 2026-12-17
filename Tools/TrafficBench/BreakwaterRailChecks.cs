@@ -3,8 +3,9 @@ using System.Numerics;
 
 internal static class BreakwaterRailChecks
 {
-    public static void Run(RailLayout layout)
+    public static void Run(RoadNetwork graph)
     {
+        var layout = graph.Rail;
         if (!layout.Breakwater || layout.Crossings.Length != 9) throw new Exception("Expected nine gates");
         foreach (var gate in layout.Crossings)
         {
@@ -17,8 +18,35 @@ internal static class BreakwaterRailChecks
             float grade=0;
             for (float s=0;s<layout.LineLength(line)-10;s+=5)
                 grade=Math.Max(grade,Math.Abs(layout.LinePoint(line,s,0).Y-layout.LinePoint(line,s+10,0).Y)*10);
+            if (grade >= (line == 0 ? 1.5f : 4f)) throw new Exception($"Grade {grade:F2}% on line {line}");
             Console.WriteLine($"Line {line}: {layout.LineLength(line):F0}m, {layout.LineStations(line).Length} stations, max 10m grade {grade:F2}%");
         }
+        // Check the track pair as an envelope, including the transition
+        // above both Wash carriageways. Exclude only protected gate boxes.
+        var nearby = new HashSet<int>();
+        int sampled = 0;
+        float separation = float.PositiveInfinity;
+        for (int line = 0; line < layout.Lines; line++)
+        for (float s = 0; s < layout.LineLength(line); s += 2)
+        {
+            var p = layout.LinePoint(line, s, 0);
+            graph.Nearby(p, 10, nearby);
+            foreach (int id in nearby)
+            {
+                var lane = graph.Lanes[id];
+                if (layout.Crossings.Any(c => c.Road == lane.Road && Vector3.DistanceSquared(c.Position, p) < 40 * 40))
+                    continue;
+                lane.Project(p, out var q);
+                var delta = p - q;
+                if (delta.X * delta.X + delta.Z * delta.Z > 8.1f * 8.1f) continue;
+                sampled++;
+                separation = Math.Min(separation, Math.Abs(delta.Y));
+                if (Math.Abs(delta.Y) < 7.8f)
+                    throw new Exception($"Clearance {delta.Y:F2} m line {line} at {s:F0} m on {lane.Name} lane {id}");
+            }
+        }
+        if (sampled == 0) throw new Exception("Missing road and rail overlap samples.");
+        Console.WriteLine($"Rail deck checks {sampled} across tracks and lanes, minimum separation {separation:F2} m");
         int doubles=0;
         foreach (int seed in new[]{197,311,509})
         {

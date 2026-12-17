@@ -5,6 +5,11 @@ using System.Numerics;
 
 namespace Commute.Simulation
 {
+    public sealed partial class City
+    {
+        internal Vector3[] WashMedian;
+    }
+
     public sealed partial class RailLayout
     {
         public bool Breakwater => routes != null;
@@ -26,6 +31,11 @@ namespace Commute.Simulation
                 for (int i=1;i<controls.Length-1;i++)
                 {
                     Vector3 p = controls[i], before = controls[i-1]-p, after = controls[i+1]-p;
+                    if (before.LengthSquared() < 144 && after.LengthSquared() < 144)
+                    {
+                        list.Add(p);
+                        continue;
+                    }
                     float radius = Math.Min(105, Math.Min(before.Length(),after.Length())*.32f);
                     var a = p+Vector3.Normalize(before)*radius;
                     var b = p+Vector3.Normalize(after)*radius;
@@ -128,13 +138,24 @@ namespace Commute.Simulation
         private RailCrossing[] BuildBreakwaterRail(City city,RoadNetwork network)
         {
             Vector3 P(float e,float n,float y) => Survey(e,n,y);
-            var trunk=new[]{P(4660,1180,3),P(4660,1600,4),P(4660,2240,14),P(4660,2978,15.89f),
+            var trunk=new[]{P(4660,1180,3),P(4660,1600,4),P(4660,2080,6),P(4660,2430,14),P(4660,2978,15.89f),
                 P(4660,3550,23),P(4420,4510,29),P(4480,5940,50),P(5190,6450,56)};
-            var green=trunk.Concat(new[]{P(5180,7310,64),P(5180,7500,64.07f),P(5180,7670,62),P(5303,7980,58.92f),P(5450,8350,58),
-                P(6810,8970,53),P(8400,9160,51)}).ToArray();
-            var blue=trunk.Concat(new[]{P(5940,6450,60),P(6800,5950,39),P(7070,5140,20),
-                P(7220,4400,17),P(7450,4130,11),P(8140,4220,10),P(8800,4130,11),P(9440,4030,11),
-                P(9760,4510,20),P(9690,5630,23),P(9588,6240,35.92f),P(9450,7060,39)}).ToArray();
+            var green=trunk.Concat(new[]{P(5180,7190,58),P(5180,7500,64.07f),P(5180,7670,62),P(5303,7980,58.92f),P(5378,8160,63.4f),P(5450,8350,70.4f),
+                P(6810,8970,53),P(8400,9160,61)}).ToArray();
+            // Cross the westbound freeway on a flyover at each end. Keep
+            // the intervening pair on the median, with elevation independent
+            // of the adjoining roads and a level boarding area at Milk.
+            var median = city.WashMedian.Select(p =>
+            {
+                float e = p.X + 6000;
+                p.Y = Math.Max(11, Math.Max(18.8f - (e - 7770) * .030f,
+                    20.5f - (9280 - e) * .029f));
+                return p;
+            });
+            var blue=trunk.Concat(new[]{P(5940,6450,60),P(6800,5950,39),P(7070,5140,18),
+                P(7440,4460,10),P(7640,4210,18.4f)})
+                .Concat(median).Concat(new[]{P(9390,4030,20.5f),P(9520,4090,20.5f),
+                    P(9760,4510,20),P(9690,5630,23),P(9588,6240,35.92f),P(9450,7060,39)}).ToArray();
             routes=new[]{
                 new Track(P(2850,0,12),P(2850,2020,12.4954f),P(2850,2630,12),P(3220,3310,13),
                     P(3860,3550,13),P(12000,3550,13)),

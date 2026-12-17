@@ -38,6 +38,34 @@ namespace Commute.Simulation
                 Route("Crown",2,50,At(2430,6450,18),At(3450,6450,39),At(4400,6450));
             }
 
+            // Three major arterials pass above the tracks. Grade from the
+            // existing approaches to a level bridge table, then ease onto the
+            // next junction. Apply after the Layover circle has trimmed its arms.
+            private void RailOverpasses()
+            {
+                Span("Juniper Parkway", 3044, 2987, 23);
+                Span("Shore", 3657, 3474, 23);
+                Span("Juniper Parkway", 4660, 2816, 25);
+
+                void Span(string name, int east, int north, float deck)
+                {
+                    var p = RailLayout.Survey(east, north, deck);
+                    var street = city.Streets.Where(s => s.Name == name)
+                        .OrderBy(s => s.Alignment.Min(v => System.Numerics.Vector3.DistanceSquared(v, p))).First();
+                    var path = street.Alignment;
+                    street.Structure = true;
+                    float Station(System.Numerics.Vector3 q) =>
+                        MathF.Sqrt((q.X - p.X)*(q.X - p.X) + (q.Z - p.Z)*(q.Z - p.Z));
+                    int middle = Array.IndexOf(path, path.OrderBy(Station).First());
+                    for (int i = 1; i < path.Length - 1; i++)
+                    {
+                        var end = i < middle ? path[0] : path[^1];
+                        float u = Math.Clamp((Station(path[i]) - 25) / (Station(end) - 25), 0, 1);
+                        path[i].Y = deck + (end.Y - deck) * u * u * (3 - 2 * u);
+                    }
+                }
+            }
+
             private void Basin()
             {
                 Route("Juniper Parkway",2,60,exits[1],Signal(9650,3000,39),At(8800,3000,31),
@@ -119,7 +147,9 @@ namespace Commute.Simulation
                 for(int i=0;i<cols.Length;i++)
                 {
                     int e=cols[i],n=rows[j];
-                    int id=At(e,n,54+(8160-n)*.012f+(e-4750)*.005f);
+                    // Lower the last two northern blocks to clear the Green viaduct.
+                    float cut = n == 8160 && e >= 5000 ? 2.2f : 0;
+                    int id=At(e,n,54+(8160-n)*.012f+(e-4750)*.005f-cut);
                     if(i>0 && !(j==2 && i==5))
                         Link("Oaks "+j,ports[(cols[i-1],n)],id,speed:35,kind:RoadClass.Local,
                             treatment:StreetTreatment.Parking, bend:i<3?16:0);
