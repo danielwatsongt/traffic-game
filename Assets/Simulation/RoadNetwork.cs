@@ -636,8 +636,30 @@ namespace Commute.Simulation
                 heading.Z * departure.X - heading.X * departure.Z < -.2f;
         }
 
+        // Route entries identify a directed road. Only the local handoff requires
+        // a particular legal lane pair, including signed fans and turn pockets.
+        internal bool Feeds(Lane lane, Lane exit)
+        {
+            foreach (int id in LegalMovements[lane.Id])
+                if (Lanes[id].Road == exit.Road && Lanes[id].To == exit.To) return true;
+            return false;
+        }
+
         public Lane LaneForPocket(Lane lane, Lane exit)
         {
+            if (IsBreakwater && !IsFreewayPort(lane.To) && Controls[lane.To] != Control.Roundabout)
+            {
+                if (Feeds(lane, exit)) return lane;
+                Lane best = null;
+                foreach (int id in Incoming[lane.To])
+                {
+                    var candidate = Lanes[id];
+                    if (candidate.Road != lane.Road || !Feeds(candidate, exit)) continue;
+                    if (best == null || Math.Abs(candidate.Side - lane.Side) < Math.Abs(best.Side - lane.Side))
+                        best = candidate;
+                }
+                return best ?? lane;
+            }
             if (IsRampTurnLane(lane))
             {
                 if (IsDualRampRightTurn(lane, exit)) return lane;

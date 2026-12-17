@@ -147,7 +147,8 @@ namespace Commute.Simulation
             {
                 // Preserve the requested destination through signed lane fans.
                 // The express approach needs the median lane, not the outside.
-                for (int i = car.RouteIndex; i < car.Route.Length && distance < 720; i++)
+                float horizon = car.Rig != null ? 720 : 500 + 220 * car.Courtesy;
+                for (int i = car.RouteIndex; i < car.Route.Length && distance < horizon; i++)
                 {
                     var next = Network.Lanes[car.Route[i]];
                     if (next.From != road.To || !Network.IsFreewayPort(road.To)) break;

@@ -368,7 +368,7 @@ namespace Commute.Simulation
                 if (Network.IsFreewayPort(lane.To) || car.Next < 0 || (lane.Freeway &&
                     !Network.Lanes[car.Next].Freeway && lane.Length - car.Along < 42))
                     car.Next = NextLane(car, lane);
-                if (car.Next >= 0 && Network.Trips != null && lane.Class == RoadClass.Ramp &&
+                if (car.Next >= 0 && !Network.IsBreakwater && Network.Trips != null && lane.Class == RoadClass.Ramp &&
                     Network.Controls[lane.To] == Control.Signal && !Network.IsDualRampRightTurn(lane, Network.Lanes[car.Next]) &&
                     car.WaitTicks >= 80 &&
                     !DownstreamClear(car.Next) && (Tick + car.Id) % 20 == 0)
@@ -479,7 +479,13 @@ namespace Commute.Simulation
                 {
                     int exitLane = -1;
                     if (freewayPort && (lane.Freeway || lane.Distributor))
+                    {
                         exitLane = FreewayPreparation(car, lane);
+                        // A through assignment may have several equivalent legal feeders.
+                        if (Network.IsBreakwater && exitLane == lane.Id && car.RouteIndex < car.Route.Length &&
+                            Network.Feeds(lane, Network.Lanes[car.Route[car.RouteIndex]]) &&
+                            !Network.IsExitOnlyLane(lane)) exitLane = -1;
+                    }
                     else if ((lane.Freeway || lane.Distributor) && remaining < 235 && car.RouteIndex < car.Route.Length)
                     {
                         var next = Network.Lanes[car.Route[car.RouteIndex]];
@@ -490,7 +496,14 @@ namespace Commute.Simulation
                     }
                     if (car.Rig != null && exitLane < 0 && lane.Freeway && Network.Lanes[Network.OutsideLane[lane.Id]].Side > lane.Side + 1)
                         exitLane = Network.OutsideLane[lane.Id] - 1;
-                    if (Network.Trips != null && (lane.Class == RoadClass.Arterial || Network.IsRampTurnLane(lane)) && remaining < 260 &&
+                    if (Network.IsBreakwater && !freewayPort && Network.LaneChanges[lane.Id].Length > 0 &&
+                        car.RouteIndex < car.Route.Length && remaining < 260)
+                    {
+                        var turn = Network.Lanes[car.Route[car.RouteIndex]];
+                        var pocket = Network.LaneForPocket(lane, turn);
+                        if (pocket != lane) exitLane = pocket.Id;
+                    }
+                    else if (Network.Trips != null && (lane.Class == RoadClass.Arterial || Network.IsRampTurnLane(lane)) && remaining < 260 &&
                         car.RouteIndex < car.Route.Length)
                         exitLane = Network.LaneForPocket(lane, Network.Lanes[car.Route[car.RouteIndex]]).Id;
                     if (car.Character?.Style == DrivingStyle.Indecisive && lane.Freeway && remaining > 95)
@@ -907,6 +920,16 @@ namespace Commute.Simulation
                 else if (!mandatory && (other.Auxiliary || NoArterialExit(other))) continue;
                 if (mandatory && Math.Abs(other.Side - Network.Lanes[exitLane].Side) >=
                     Math.Abs(lane.Side - Network.Lanes[exitLane].Side)) continue;
+                if (!mandatory && Network.IsBreakwater && car.RouteIndex < car.Route.Length)
+                {
+                    if (Network.IsFreewayPort(lane.To))
+                    {
+                        int required = FreewayPreparation(car, other);
+                        if (required >= 0 && required != other.Id) continue;
+                    }
+                    else if (lane.Length - car.Along < 260 &&
+                        !Network.Feeds(other, Network.Lanes[car.Route[car.RouteIndex]])) continue;
+                }
                 var cars = occupancy[id];
                 var position = lane.At(car.Along, out var heading);
                 float along = other.Project(position, out var parallel);
@@ -930,6 +953,10 @@ namespace Commute.Simulation
                 Leader(car, id, out float frontGap, out float frontSpeed, along);
                 if (frontGap < (car.Rig == null ? 8 + car.Speed * .35f : 12 + car.Speed * .65f)) continue;
                 float incentive = car.IncentiveLane == id ? car.LaneIncentive : 0;
+                // A queue visible ahead matters even before car-following forces braking.
+                // Require a real advantage and retain the normal front/rear gap tests.
+                if (!mandatory && Network.IsBreakwater && cars.Count + 2 < occupancy[lane.Id].Count)
+                    incentive += Math.Clamp((speeds[id] - speeds[lane.Id]) * .12f, 0, 1);
                 if (car.Character != null) incentive += PersonalIncentive(car, lane, other);
                 if (!mandatory && incentive > 0)
                 {
@@ -1044,6 +1071,12 @@ namespace Commute.Simulation
             if (Network.IsFreewayPort(lane.To)) return FreewayNext(car, lane, candidate);
             if (Network.IsBreakwater && Network.Controls[lane.To] == Control.Roundabout)
                 return RoundaboutNext(car, lane, candidate);
+            if (Network.IsBreakwater)
+            {
+                int receiving = SurfaceReceiver(car, lane, candidate);
+                if (receiving >= 0) return receiving;
+                return lane.Length - car.Along > 40 ? -1 : RecoverMissedSurfaceTurn(car, lane);
+            }
             // A long tractor turning into a multi-lane road needs a wider
             // receiving arc to keep its trailer clear of the opposing queue.
             // Retain protected approach assignments and through continuity.
@@ -1053,11 +1086,6 @@ namespace Commute.Simulation
                 int outer = Network.OutsideLane[candidate.Id];
                 if (Network.AllowsMovement(lane.Id,outer)) return outer;
             }
-            if (Network.IsBreakwater && Network.Controls[lane.To] == Control.Priority &&
-                lane.Class != RoadClass.Arterial && candidate.Class == RoadClass.Arterial)
-                foreach (int id in Network.LegalMovements[lane.Id])
-                    if (Network.Lanes[id].Road == candidate.Road && Network.Lanes[id].To == candidate.To)
-                        return id;
             if (Network.IsDualRampRightTurn(lane, candidate))
                 return Network.DualRampReceivingLane(lane, candidate);
             var through = Network.SignalThroughLane(lane, candidate);
@@ -1102,6 +1130,25 @@ namespace Commute.Simulation
             if (lane.Class == RoadClass.Freeway && candidate.Class == RoadClass.Freeway)
                 return Network.OutsideLane[candidate.Id];
             return candidate.Id;
+        }
+
+        private int SurfaceReceiver(Driver car, Lane lane, Lane road)
+        {
+            int best = -1;
+            float bestCost = float.PositiveInfinity;
+            foreach (int id in Network.LegalMovements[lane.Id])
+            {
+                var next = Network.Lanes[id];
+                if (next.Road != road.Road || next.To != road.To) continue;
+                float cost = Cost(next) + (next.Side == lane.Side ? 0 : 1);
+                if (!DownstreamClear(id)) cost += 10;
+                if (car.RouteIndex + 1 < car.Route.Length &&
+                    !Network.Feeds(next, Network.Lanes[car.Route[car.RouteIndex + 1]])) cost += 5;
+                if (cost >= bestCost) continue;
+                best = id;
+                bestCost = cost;
+            }
+            return best;
         }
 
         private int RecoverMissedSurfaceTurn(Driver car, Lane lane)

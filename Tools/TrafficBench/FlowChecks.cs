@@ -77,6 +77,25 @@ internal static class FlowChecks
         }
         if (graph.MovementsConflict(424,426,427,425)) throw new Exception("Milk bend pinches opposing lanes");
         Console.WriteLine($"{graph.Continuous.Count(b => b)} continuous nodes");
+        var sim = new Traffic(graph, 197, 0);
+        var gps = new Navigation(graph);
+        // A last-second lateral move can still continue on Crown without
+        // returning to the exact departure lane chosen by the original search.
+        void Match(int id)
+        {
+            var lane = graph.Lanes[id];
+            var point = lane.At(lane.Length - 12, out var heading);
+            gps.Match(point, heading);
+            gps.Update(sim, gps.MatchedLane, gps.Remaining, 0);
+            if (gps.MatchedLane != id || !gps.HasEta || gps.ActualEta != gps.Eta)
+                throw new Exception($"GPS lost lane {id}");
+        }
+        Match(225);
+        int revision = gps.RouteRevision;
+        var roads = gps.ActiveRoute.Legs.Select(l => graph.Lanes[l.EntryLane].Road).ToArray();
+        Match(226);
+        if (gps.RouteRevision != revision || !roads.SequenceEqual(gps.ActiveRoute.Legs.Select(l => graph.Lanes[l.EntryLane].Road)))
+            throw new Exception("Ordinary lane change lost the itinerary");
         Queue(graph, 5);
         Queue(graph, 20);
     }
