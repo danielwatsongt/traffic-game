@@ -32,6 +32,8 @@ namespace Commute.Simulation
         private readonly Dictionary<Driver,ParkingVisit> drivingVisits = new();
         private Random tripClock;
         private int dwellTicks;
+        private int[] preferredDestinations = Array.Empty<int>();
+        private int preferredShare;
         public IReadOnlyList<ParkingVisit> Visits => visits;
         public bool IsFacilityCar(Driver car) => parked.Contains(car);
         public int FacilityExits { get; private set; }
@@ -45,9 +47,26 @@ namespace Commute.Simulation
 
         // For a debug wave, preload 200 actual stalls per building. Only the release
         // clock is compressed: every ramp, aisle, conflict and road gap remains live.
-        public void ScheduleParking(int seed, bool garageWave=false, int windowSeconds=1800, int dwellSeconds=900)
+        public void ScheduleParking(int seed, bool garageWave=false, int windowSeconds=1800, int dwellSeconds=900,
+            int householdsPercent=100, string destinationPrefix=null, int destinationPercent=100)
         {
             if (!Network.IsBreakwater || spaces.Count!=0) throw new InvalidOperationException("Schedule once on Breakwater");
+            if (householdsPercent < 0 || householdsPercent > 100 || destinationPercent < 0 || destinationPercent > 100)
+                throw new ArgumentException("Parking shares must be percentages from 0 to 100.");
+            if (!string.IsNullOrWhiteSpace(destinationPrefix))
+            {
+                preferredDestinations = Enumerable.Range(0, Network.Facilities.Length).Where(i =>
+                {
+                    var f = Network.Facilities[i];
+                    return f.Name.StartsWith(destinationPrefix, StringComparison.OrdinalIgnoreCase) &&
+                        !f.Name.StartsWith("Apartment ", StringComparison.Ordinal) &&
+                        (f.Kind is FacilityKind.Lot or FacilityKind.Garage || f.Name.StartsWith("Crown ", StringComparison.Ordinal));
+                }).ToArray();
+                if (preferredDestinations.Length == 0)
+                    throw new ArgumentException("Unknown parking destination prefix: " + destinationPrefix);
+                preferredShare = destinationPercent;
+            }
+            var inventory = new Random(seed ^ 0x58ef);
             tripClock=new Random(seed^0x23abc);
             dwellTicks=Math.Max(20,dwellSeconds*20);
             foreach(var site in Network.Facilities)
@@ -61,6 +80,8 @@ namespace Commute.Simulation
                 if(initial>site.Capacity)throw new InvalidOperationException("Insufficient inventory at "+site.Name);
                 for(int j=0;j<initial;j++)
                 {
+                    if ((apartment || site.Name.StartsWith("Home ",StringComparison.Ordinal)) &&
+                        householdsPercent < 100 && inventory.Next(100) >= householdsPercent) continue;
                     int bay=j;
                     if(garage)
                     {
@@ -98,6 +119,10 @@ namespace Commute.Simulation
             // only the driver's own registered bay can receive it.
             int dice=tripClock.Next(100);
             int start=dice<48 ? tripClock.Next(5) : dice<76 ? 5+tripClock.Next(Math.Max(1,Array.FindLastIndex(sites,f=>f.Name.StartsWith("Crown ",StringComparison.Ordinal))-4)) : tripClock.Next(sites.Length);
+            // Bias the first choice only. A full destination still requires
+            // an actual alternative stall before the household may leave.
+            if (v.Site == v.Home && preferredShare > 0 && tripClock.Next(100) < preferredShare)
+                start = preferredDestinations[tripClock.Next(preferredDestinations.Length)];
             for(int i=0;i<sites.Length;i++)
             {
                 var goal=sites[(start+i)%sites.Length];

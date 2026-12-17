@@ -420,7 +420,10 @@ namespace Commute.Presentation
                     bool surge=System.Array.IndexOf(Environment.GetCommandLineArgs(),"-commute-garage-wave")>=0;
                     traffic.ScheduleParking(seed,surge,
                         int.TryParse(Argument("-commute-window"),out int window) ? window : surge ? 300 : 1800,
-                        int.TryParse(Argument("-commute-dwell"),out int dwell) ? dwell : 900);
+                        int.TryParse(Argument("-commute-dwell"),out int dwell) ? dwell : 900,
+                        int.TryParse(Argument("-commute-households"),out int households) ? households : 100,
+                        Argument("-commute-parking-focus"),
+                        int.TryParse(Argument("-commute-parking-share"),out int share) ? share : 100);
                 }
                 ApplyFleetSchedule(traffic.Fleet);
             }

@@ -18,7 +18,9 @@ if (args.Contains("--breakwater-guides")) { Environment.ExitCode = BreakwaterGui
 if (args.Contains("--breakwater-world")) { BreakwaterWorldChecks.Run(city,graph,args.Contains("--export-atlas") ? args[Array.IndexOf(args,"--export-atlas")+1] : null); return; }
 if (args.Contains("--breakwater-parking"))
 {
-    BreakwaterParkingChecks.Run(graph,Option("--density",3000),Option("--seconds",3600),args.Contains("--wave"));
+    BreakwaterParkingChecks.Run(graph,Option("--density",3000),Option("--seconds",3600),args.Contains("--wave"),
+        Option("--traffic-seed",197), Option("--households",100),
+        args.Contains("--parking-focus") ? args[Array.IndexOf(args,"--parking-focus")+1] : null, Option("--parking-share",100));
     return;
 }
 if (args.Contains("--freight-checks"))
