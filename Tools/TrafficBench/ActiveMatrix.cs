@@ -207,19 +207,22 @@ internal static class ActiveMatrix
         return station;
     }
 
-    public static int Run(RoadNetwork graph, int seed, int seconds, int[] targets, bool replay, int drainSeconds, bool parking)
+    public static int Run(RoadNetwork graph, int seed, int seconds, int[] targets, bool replay, int drainSeconds,
+        bool parking, int[] traceLanes)
     {
         if (seconds < 1 || seconds > 3600 || targets.Any(v => v < 1) || drainSeconds < 0 || drainSeconds > 3600)
             throw new ArgumentOutOfRangeException("Use positive targets and 1..3600 measured seconds.");
+        if (traceLanes.Any(id => (uint)id >= graph.Lanes.Length))
+            throw new ArgumentOutOfRangeException(nameof(traceLanes), "Lane ID outside this graph.");
         Console.WriteLine($"Active matrix | seed {seed} | {seconds}s after 600 ticks | director off | fleet on | schedule {parking} | " +
             $"nodes {graph.Nodes.Length}, lanes {graph.Lanes.Length}, lane km {graph.Lanes.Sum(l => l.Length) / 1000:F1}");
         bool passed = true;
         foreach (int target in targets)
         {
-            var first = Drive(graph, seed, seconds, target, drainSeconds, parking);
+            var first = Drive(graph, seed, seconds, target, drainSeconds, parking, traceLanes);
             passed &= first.Passed;
             if (!replay) continue;
-            var second = Drive(graph, seed, seconds, target, drainSeconds, parking);
+            var second = Drive(graph, seed, seconds, target, drainSeconds, parking, traceLanes);
             bool match = first.Hash == second.Hash;
             Console.WriteLine($"Replay {target}: {(match ? "MATCH" : "MISMATCH")}");
             passed &= match && second.Passed;
@@ -227,7 +230,33 @@ internal static class ActiveMatrix
         return passed ? 0 : 1;
     }
 
-    private static Result Drive(RoadNetwork graph, int seed, int seconds, int target, int drainSeconds, bool parking)
+    // Include both connecting tapers when identifying the current tail of a
+    // queue. Adjacent probes overlap and must never be added to the census.
+    private static void Trace(Traffic sim, int[] lanes, int[] departures, int seconds)
+    {
+        foreach (int id in lanes)
+        {
+            int total = 0, stopped = 0;
+            Driver worst = null;
+            foreach (var car in sim.Drivers)
+            {
+                if (car.Displaced || car.Decision == "Arrived" ||
+                    car.Lane != id && !(car.InJunction && car.Next == id)) continue;
+                total++;
+                if (car.Speed < .25f) stopped++;
+                if (car.StoppedTicks > (worst?.StoppedTicks ?? 0)) worst = car;
+            }
+            string detail = worst == null ? "no hold" :
+                $"hold {worst.StoppedTicks * Traffic.Dt:F1}s driver {worst.Id} {worst.Lane}->{worst.Next} " +
+                $"{worst.StopReason} blocker {worst.BlockingId}";
+            Console.WriteLine($"  trace {seconds}s {sim.Network.Lanes[id].Name} {id} out={departures[id]} " +
+                $"queue={stopped}/{total} {detail}");
+            departures[id] = 0;
+        }
+    }
+
+    private static Result Drive(RoadNetwork graph, int seed, int seconds, int target, int drainSeconds,
+        bool parking, int[] traceLanes)
     {
         using var process = Process.GetCurrentProcess();
         int ticks = seconds * 20;
@@ -254,6 +283,7 @@ internal static class ActiveMatrix
         int completed = sim.CompletedJourneys;
         int queries = sim.RouteQueries, laneChanges = sim.LaneChangesStarted;
         int narrowsExits = 0, expressExits = 0;
+        var departures = traceLanes.Length == 0 ? null : new int[graph.Lanes.Length];
         int blockJourneys = completed, blockNarrows = 0, blockExpress = 0, stalledBlocks = 0;
         int[] closedTicks = new int[sim.Rail?.Gates.Length ?? 0];
         var narrows = graph.Lanes.Select(lane => lane.Name == "Narrows").ToArray();
@@ -272,6 +302,7 @@ internal static class ActiveMatrix
                 if (driver.ScheduledTrip) scheduled[i]++;
                 if (driver.InJunction && driver.JunctionTick == sim.Tick && driver.Next >= 0)
                 {
+                    if (departures != null) departures[driver.Lane]++;
                     if (narrows[driver.Lane] && !narrows[driver.Next]) narrowsExits++;
                     if (express[driver.Lane] && !express[driver.Next]) expressExits++;
                 }
@@ -291,6 +322,8 @@ internal static class ActiveMatrix
                 Add(BitConverter.SingleToInt32Bits(driver.ConnectorT));
                 Add(BitConverter.SingleToInt32Bits(driver.Speed));
             }
+            if (departures != null && ((i + 1) % 2400 == 0 || i + 1 == ticks))
+                Trace(sim, traceLanes, departures, (i + 1) / 20);
             Add(sim.CompletedJourneys);
             for (int g = 0; g < closedTicks.Length; g++)
             {

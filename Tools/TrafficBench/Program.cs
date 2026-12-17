@@ -48,7 +48,9 @@ if (args.Contains("--active-matrix"))
         .TakeWhile(arg => !arg.StartsWith("--", StringComparison.Ordinal)).Select(int.Parse).ToArray();
     Environment.ExitCode = ActiveMatrix.Run(graph, Option("--traffic-seed", 197), Option("--seconds", 600),
         targets.Length == 0 ? new[] { 3000, 5000, 10000 } : targets, args.Contains("--replay"),
-        Option("--drain-seconds", 0), graph.IsBreakwater && !args.Contains("--no-parking"));
+        Option("--drain-seconds", 0), graph.IsBreakwater && !args.Contains("--no-parking"),
+        args.Contains("--trace-lanes") ? args[Array.IndexOf(args, "--trace-lanes") + 1]
+            .Split(',').Select(int.Parse).Distinct().ToArray() : Array.Empty<int>());
     return;
 }
 if (args.Contains("--patrol-pass-check"))
