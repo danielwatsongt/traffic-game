@@ -102,3 +102,5 @@ The single measured TrafficBench run used simulation 47aa875, sprint branch work
 - Local evidence is in Logs/TwoHour, Logs/TwoHourCheck and Logs/verifyTwoHour.log. Reproduce the primary run from the Unity project root with the existing bench.
 
     dotnet run -c Release --project Tools/TrafficBench -- --breakwater --active-matrix 5000 --traffic-seed 197 --seconds 7200 --flow-export Logs/TwoHour --drain-seconds 10800
+
+The diagnostic replay used the same 7,200 s inputs without the export or release. All 12 ten-minute summaries and the final motion hash ae7e5c670ef56c62 matched. Both runs recorded exactly three invalid samples. The replay provides the driver-level error details only and is not counted as additional exposure.
