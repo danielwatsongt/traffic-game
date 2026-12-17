@@ -94,6 +94,14 @@ namespace Commute.Simulation
 
         private bool LegalMovement(Lane from, Lane to)
         {
+            if (IsBreakwater && Controls[from.To] == Control.Roundabout)
+                return CircleMovement(from, to);
+            if (IsBreakwater && Controls[from.To] == Control.Priority && from.Class == RoadClass.Arterial)
+            {
+                if (to.To == from.From) return false;
+                if (to.Class != RoadClass.Arterial)
+                    return SignalLeftTurn(from, to) ? from.Side == 0 : OutsideLane[from.Id] == from.Id;
+            }
             if (Trips?.FreewayTurns != null && IsFreewayPort(from.To))
                 return Trips.FreewayTurns.TryGetValue((from.Road, to.Road), out ulong mask) &&
                     (mask & (1UL << (8 * from.Side + to.Side))) != 0;
@@ -454,7 +462,8 @@ namespace Commute.Simulation
             Lanes[OutsideLane[lane.Id]].Side - lane.Side < (lane.To == Trips.TwoLaneExitPort ? 2 : 1);
 
         public bool HasArterialTurnLanes(Lane lane) =>
-            Trips != null && lane.Class == RoadClass.Arterial && Controls[lane.To] == Control.Signal &&
+            Trips != null && lane.Class == RoadClass.Arterial &&
+            (Controls[lane.To] == Control.Signal || IsBreakwater && Controls[lane.To] == Control.Priority) &&
             Lanes[OutsideLane[lane.Id]].Side > 0;
 
         public Lane SignalThroughLane(Lane approach, Lane exit)
@@ -498,7 +507,8 @@ namespace Commute.Simulation
                 var right = Lanes[OutsideLane[lane.Id]];
                 return SignalLeftTurn(lane, exit) ? Lanes[right.Adjacent] : right;
             }
-            if (Trips != null && lane.Class == RoadClass.Arterial && Controls[lane.To] == Control.Signal)
+            if (Trips != null && lane.Class == RoadClass.Arterial &&
+                (Controls[lane.To] == Control.Signal || IsBreakwater && Controls[lane.To] == Control.Priority))
             {
                 lane.At(lane.Length, out var heading);
                 exit.At(0, out var departure);

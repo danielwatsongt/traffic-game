@@ -19,6 +19,8 @@ namespace Commute.Simulation
     public sealed partial class City
     {
         public bool IsBreakwater => Trips?.Breakwater == true;
+        public IReadOnlyList<(Vector3 Center,float Radius)> Roundabouts => circles;
+        private readonly List<(Vector3 Center,float Radius)> circles = new();
 
         public static City Breakwater(int seed = DefaultWorldSeed, float frontage = 1)
         {
@@ -84,6 +86,17 @@ namespace Commute.Simulation
                     float t = i/(float)count;
                     path[i] = Vector3.Lerp(start,end,t) + normal*(bend*MathF.Sin(MathF.PI*t));
                 }
+                if (name is "Milk" or "West" or "Produce" or "Dock Lane" && start.Z < -1450 && end.Z > -1450)
+                {
+                    for (int i=1;i<count;i++)
+                    {
+                        float z=path[i].Z;
+                        float target=z < -1450 ? start.Y : end.Y;
+                        float limit=z < -1450 ? start.Z : end.Z;
+                        float t=Math.Clamp((Math.Abs(z+1450)-18)/(Math.Abs(limit+1450)-18),0,1);
+                        path[i].Y=13+(target-13)*t;
+                    }
+                }
                 city.Road(a,b,speed/3.6f,lanes,oneWay:one,roadClass:kind,name:name);
                 var road = city.Streets[^1];
                 road.Structure = bridge;
@@ -95,6 +108,45 @@ namespace Commute.Simulation
             {
                 for (int i=1; i<nodes.Length; i++)
                     Link(name,nodes[i-1],nodes[i],lanes,speed,lanes>1 ? RoadClass.Arterial : RoadClass.Collector);
+            }
+
+            private void Circle(string name,int centerNode,float radius,int lanes)
+            {
+                var center=city.Nodes[centerNode];
+                var arms=city.Streets.Where(r=>r.From==centerNode || r.To==centerNode).Select(r=>
+                {
+                    var dir=city.Nodes[r.From==centerNode ? r.To:r.From]-center;
+                    return (road:r,angle:MathF.Atan2(dir.Z,dir.X));
+                }).OrderBy(p=>p.angle).ToArray();
+                Vector3 Point(float angle) => center + new Vector3(MathF.Cos(angle)*radius,0,MathF.Sin(angle)*radius);
+                var ring=new int[arms.Length];
+                for(int i=0;i<arms.Length;i++)
+                {
+                    var (road,angle)=arms[i];
+                    if(i==0)
+                    {
+                        ring[i]=centerNode; city.Nodes[centerNode]=Point(angle);
+                        city.Controls[centerNode]=Control.Roundabout;
+                    }
+                    else
+                    {
+                        ring[i]=city.Nodes.Count;
+                        city.Nodes.Add(Point(angle)); city.Controls.Add(Control.Roundabout);
+                    }
+                    if(road.From==centerNode) road.From=ring[i]; else road.To=ring[i];
+                    for(int j=0;j<road.Alignment.Length;j++)
+                        road.Alignment[j]=Vector3.Lerp(city.Nodes[road.From],city.Nodes[road.To],j/(float)(road.Alignment.Length-1));
+                }
+                for(int i=0;i<arms.Length;i++)
+                {
+                    int next=(i+1)%arms.Length;
+                    Link(name,ring[i],ring[next],lanes,lanes==1?25:35,RoadClass.Circulating,true);
+                    var road=city.Streets[^1];
+                    float start=arms[i].angle, end=arms[next].angle+(next==0 ? 2*MathF.PI:0);
+                    int segments=Math.Max(16,(int)((end-start)*radius/2));
+                    road.Alignment=Enumerable.Range(0,segments+1).Select(k=>Point(start+(end-start)*k/segments)).ToArray();
+                }
+                city.circles.Add((center,radius-lanes*1.75f-1.2f));
             }
 
             public void Build()
@@ -110,6 +162,8 @@ namespace Commute.Simulation
                 Juniper();
                 North();
                 West();
+                Circle("Oaks Circle",At(4480,7980),31,1);
+                Circle("Layover Circle",At(4080,2520),53,2);
                 var trips = city.Trips;
                 trips.Places = places;
                 int[] Group(string prefix) => places.Where(p=>p.Key.StartsWith(prefix,StringComparison.Ordinal)).Select(p=>p.Value).ToArray();

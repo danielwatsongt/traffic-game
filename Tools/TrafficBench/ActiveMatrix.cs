@@ -43,19 +43,19 @@ internal static class ActiveMatrix
         Console.WriteLine("2,000 route parity queries and parking ownership checks passed.");
     }
 
-    public static int Run(RoadNetwork graph, int seed, int seconds, int[] targets, bool replay)
+    public static int Run(RoadNetwork graph, int seed, int seconds, int[] targets, bool replay, int drainSeconds)
     {
-        if (seconds < 1 || seconds > 3600 || targets.Any(v => v < 1))
+        if (seconds < 1 || seconds > 3600 || targets.Any(v => v < 1) || drainSeconds < 0 || drainSeconds > 3600)
             throw new ArgumentOutOfRangeException("Use positive targets and 1..3600 measured seconds.");
         Console.WriteLine($"Active matrix | seed {seed} | {seconds}s after 600 ticks | director off | fleet on | " +
             $"nodes {graph.Nodes.Length}, lanes {graph.Lanes.Length}, lane km {graph.Lanes.Sum(l => l.Length) / 1000:F1}");
         bool passed = true;
         foreach (int target in targets)
         {
-            var first = Drive(graph, seed, seconds, target);
+            var first = Drive(graph, seed, seconds, target, drainSeconds);
             passed &= first.Passed;
             if (!replay) continue;
-            var second = Drive(graph, seed, seconds, target);
+            var second = Drive(graph, seed, seconds, target, drainSeconds);
             bool match = first.Hash == second.Hash;
             Console.WriteLine($"Replay {target}: {(match ? "MATCH" : "MISMATCH")}");
             passed &= match && second.Passed;
@@ -63,7 +63,7 @@ internal static class ActiveMatrix
         return passed ? 0 : 1;
     }
 
-    private static Result Drive(RoadNetwork graph, int seed, int seconds, int target)
+    private static Result Drive(RoadNetwork graph, int seed, int seconds, int target, int drainSeconds)
     {
         using var process = Process.GetCurrentProcess();
         int ticks = seconds * 20;
@@ -85,6 +85,11 @@ internal static class ActiveMatrix
         var gc = Enumerable.Range(0, 3).Select(GC.CollectionCount).ToArray();
         long allocated = GC.GetAllocatedBytesForCurrentThread();
         int completed = sim.CompletedJourneys;
+        int queries = sim.RouteQueries, laneChanges = sim.LaneChangesStarted;
+        int narrowsExits = 0, expressExits = 0;
+        int[] closedTicks = new int[sim.Rail?.Gates.Length ?? 0];
+        var narrows = graph.Lanes.Select(lane => lane.Name == "Narrows").ToArray();
+        var express = graph.Lanes.Select(lane => lane.Name?.Contains("Express") == true).ToArray();
         for (int i = 0; i < ticks; i++)
         {
             long start = Stopwatch.GetTimestamp();
@@ -96,6 +101,11 @@ internal static class ActiveMatrix
             {
                 if (driver.Displaced || driver.Decision == "Arrived") continue;
                 active[i]++;
+                if (driver.InJunction && driver.JunctionTick == sim.Tick && driver.Next >= 0)
+                {
+                    if (narrows[driver.Lane] && !narrows[driver.Next]) narrowsExits++;
+                    if (express[driver.Lane] && !express[driver.Next]) expressExits++;
+                }
                 if (driver.Speed >= .25f) moving++;
                 else queued++;
                 peakStop = Math.Max(peakStop, driver.StoppedTicks);
@@ -113,6 +123,11 @@ internal static class ActiveMatrix
                 Add(BitConverter.SingleToInt32Bits(driver.Speed));
             }
             Add(sim.CompletedJourneys);
+            for (int g = 0; g < closedTicks.Length; g++)
+            {
+                if (sim.Rail.Gates[g].Closed) closedTicks[g]++;
+                Add((int)sim.Rail.Gates[g].Phase);
+            }
             if (sim.ParkedCount > 0)
             {
                 Add(sim.ParkedCount);
@@ -134,11 +149,29 @@ internal static class ActiveMatrix
             $"at target {targetTicks}/{ticks} ticks | mean moving {moving/(double)ticks:F1}, queued {queued/(double)ticks:F1} | " +
             $"journeys {journeys}, longest stop {peakStop * Traffic.Dt:F1}s, invalid {invalid}, repairs {sim.RouteRepairs} | " +
             $"parked {sim.ParkedCount}, pending {sim.PendingDepartures}, rejected {sim.RejectedAmbientTrips}");
+        Console.WriteLine($"  NPC searches {sim.RouteQueries - queries}, changes {sim.LaneChangesStarted - laneChanges} | " +
+            $"exits Narrows {narrowsExits}, express {expressExits} | closed gate ticks [{string.Join(",", closedTicks)}]");
+        foreach (var driver in sim.Drivers.Where(d => d.StoppedTicks > 2400 && d.StopReason != "Following gap")
+            .OrderByDescending(d => d.StoppedTicks).Take(5))
+            Console.WriteLine($"  waiting {driver.StoppedTicks * Traffic.Dt:F1}s {driver.Id} {graph.Lanes[driver.Lane].Name} " +
+                $"{driver.Lane}->{driver.Next} {driver.StopReason} blocker {driver.BlockingId}");
         Console.WriteLine($"  step p50/p95/p99/max ms {P(.5):F2}/{P(.95):F2}/{P(.99):F2}/{P(1):F2} | " +
             $"rate {rate:F2}x | peak/final debt {peakDebt:F1}/{debt:F1}ms | " +
             $"allocated {allocated / ticks} B/tick | GC {string.Join("/", gc)} | " +
             $"process peak {process.PeakWorkingSet64 / 1048576d:F1} MiB | hash {hash:x16} | " +
             $"sustained {sustained}, realtime {realtime}");
+        if (drainSeconds > 0)
+        {
+            sim.Target = 0;
+            int before = sim.CountedRoadActive;
+            for (int i = 0; i < drainSeconds * 20 && sim.Active > 0; i++)
+            {
+                sim.Step(Array.Empty<Obstacle>());
+                Add(sim.Active);
+            }
+            Console.WriteLine($"  drain {drainSeconds}s {before}->{sim.CountedRoadActive} active, " +
+                $"{sim.Drivers.Count(d => d.StoppedTicks > 2400)} stopped over 120s");
+        }
         return new Result(hash, sustained && realtime && invalid == 0 && journeys > 0);
     }
 }

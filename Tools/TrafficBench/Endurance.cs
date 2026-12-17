@@ -25,6 +25,7 @@ internal static class Endurance
             string longestStop = "";
             var priorContacts = new HashSet<(int, int)>();
             var contacts = new HashSet<(int, int)>();
+            var contactSites = new Dictionary<(int fromA, int toA, int fromB, int toB), (int ticks, Vector3 first)>();
             using var process = Process.GetCurrentProcess();
             long managedStart = GC.GetTotalMemory(true);
             for (int i = 0; i < ticks; i++)
@@ -81,6 +82,11 @@ internal static class Endurance
                             overlaps++;
                             if (!priorContacts.Contains(pair)) continue;
                             persistent++;
+                            var first = sample.Lane < candidate.Lane ? sample : candidate;
+                            var second = sample.Lane < candidate.Lane ? candidate : sample;
+                            var key = (first.Lane, first.Crossing ? first.Next : -1, second.Lane, second.Crossing ? second.Next : -1);
+                            contactSites.TryGetValue(key, out var hit);
+                            contactSites[key] = (hit.ticks + 1, hit.ticks == 0 ? first.Position : hit.first);
                             if (persistent == 1)
                                 Console.WriteLine($"First consecutive overlap at {i * Traffic.Dt:F1}s: {sample} and {candidate}");
                         }
@@ -105,6 +111,13 @@ internal static class Endurance
                             .GroupBy(car => car.StopReason).Select(group => $"{group.Key}={group.Count()}")));
             }
             var longest = sim.Drivers.MaxBy(car => car.StoppedTicks);
+            foreach (var site in contactSites.OrderByDescending(item => item.Value.ticks).Take(12))
+            {
+                var (fromA, toA, fromB, toB) = site.Key;
+                Console.WriteLine($"Contact {site.Value.ticks} consecutive samples | " +
+                    $"{graph.Lanes[fromA].Name} {fromA}->{toA} vs {graph.Lanes[fromB].Name} {fromB}->{toB} " +
+                    $"first at {site.Value.first}");
+            }
             if (longest != null && longest.StoppedTicks * Traffic.Dt > 120)
             {
                 int node = graph.Lanes[longest.Lane].To;

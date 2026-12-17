@@ -48,6 +48,7 @@ namespace Commute.Simulation
             if (CanTurnRightOnRed(car, lane)) return float.NegativeInfinity;
             int age = RequiresStop(lane) ? car.SurfaceStopTicks : car.WaitTicks;
             float rank = age - (lane.Length - car.Along - StopSetback(lane)) * 2;
+            if (Network.IsBreakwater && HasRightOfWay(lane)) return 1_000_000 + rank;
             if (HasRightOfWay(lane)) rank += 65;
             if (Network.Controls[lane.To] != Control.Signal || car.WaitTicks >= DrainWaitTicks)
                 return rank;
@@ -163,6 +164,8 @@ namespace Commute.Simulation
         private bool YieldsToPriorityTraffic(Driver car, Lane lane)
         {
             var control = Network.Controls[lane.To];
+            if (Network.IsBreakwater && (control == Control.Priority || control == Control.Roundabout))
+                return WaitingForGap(car, lane);
             if ((control != Control.Priority && control != Control.Roundabout) ||
                 HasRightOfWay(lane) || car.WaitTicks >= DrainWaitTicks) return false;
             foreach (int id in Network.Incoming[lane.To])

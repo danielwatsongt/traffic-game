@@ -108,6 +108,8 @@ namespace Commute.Simulation
         public int Target { get; set; }
         public int Active => Drivers.Count;
         public int RejectedAmbientTrips { get; private set; }
+        public int RouteQueries { get; private set; }
+        public int LaneChangesStarted { get; private set; }
         public int CompletedJourneys { get; private set; }
         public int CompletedMovements { get; private set; }
         public int Incidents { get; private set; }
@@ -230,8 +232,11 @@ namespace Commute.Simulation
             return red * red * Dt / (2 * cycle);
         }
 
-        private int[] TrafficRoute(int from, int to, Func<Lane, float> cost, int avoidFirstReturn = -1) =>
-            routing.Find(from, to, cost, avoidFirstReturn);
+        private int[] TrafficRoute(int from, int to, Func<Lane, float> cost, int avoidFirstReturn = -1)
+        {
+            RouteQueries++;
+            return routing.Find(from, to, cost, avoidFirstReturn);
+        }
 
         internal IReadOnlyList<Driver> OnLane(int lane) => occupancy[lane];
         public int Count(int lane) => occupancy[lane].Count;
@@ -602,7 +607,7 @@ namespace Commute.Simulation
                 // The legacy loop re-evaluates a shrinking deficit, so even a perfect
                 // supply can leave half the required slots empty. In Breakwater,
                 // bound attempts, not admissions, and leave room for scheduled cars.
-                int attempts = InitialFill && Tick < 600 ? 128 : 96;
+                int attempts = InitialFill && Tick < 600 ? 128 : 256;
                 for (int count = 0; Network.IsBreakwater
                     ? count < attempts && Active < admissionLimit
                     : count < Math.Min(Network.Trips != null && InitialFill ? 32 : 8, admissionLimit - Active); count++)
@@ -823,6 +828,7 @@ namespace Commute.Simulation
                 car.ObservedPreviousAlong = car.ObservedAlong;
                 car.ObservedAlong = car.Along = along;
                 car.ChangeTick = Tick;
+                LaneChangesStarted++;
                 car.Lane = id;
                 car.Next = -1;
                 cars.Insert(index, car);
@@ -884,6 +890,8 @@ namespace Commute.Simulation
             var candidate = Network.Lanes[car.Route[car.RouteIndex]];
             if (!ValidNext(lane, candidate)) return -1;
             if (Network.IsFreewayPort(lane.To)) return FreewayNext(car, lane, candidate);
+            if (Network.IsBreakwater && Network.Controls[lane.To] == Control.Roundabout)
+                return RoundaboutNext(car, lane, candidate);
             if (Network.IsDualRampRightTurn(lane, candidate))
                 return Network.DualRampReceivingLane(lane, candidate);
             var through = Network.SignalThroughLane(lane, candidate);
@@ -1136,7 +1144,7 @@ namespace Commute.Simulation
         private bool HasRightOfWay(Lane lane) => Network.Controls[lane.To] == Control.Roundabout
             ? lane.Class == RoadClass.Circulating
             : Network.Controls[lane.To] == Control.Priority &&
-                (lane.Class == RoadClass.Arterial || lane.Class == RoadClass.Collector);
+                (lane.Class == RoadClass.Arterial || !Network.IsBreakwater && lane.Class == RoadClass.Collector);
 
         private bool MovementAllowed(Driver car, Lane lane)
         {
