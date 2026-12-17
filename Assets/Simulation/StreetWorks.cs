@@ -26,6 +26,8 @@ namespace Commute.Simulation
         public StreetTreatment this[City.Street street] =>
             sites.TryGetValue(street, out var treatment) ? treatment : StreetTreatment.None;
 
+        internal StreetWorks(Dictionary<City.Street, StreetTreatment> treatments) => sites = treatments;
+
         internal StreetWorks(City city, Dictionary<string, int> nodes)
         {
             void Mark(StreetTreatment treatment, params string[] route)

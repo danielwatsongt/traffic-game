@@ -229,6 +229,7 @@ namespace Commute.Simulation
                     road.CrossGrade[i] = Vector3.Dot(grades[road.From] * start + grades[road.To] * finish, right)
                         + crossGrade * Math.Max(0, 1 - start - finish);
                 }
+                if (IsBreakwater && road.Class == RoadClass.Ramp) EaseBreakwaterRamp(road);
                 if (reviseCut && Terrain != null) Terrain.FitRoad(road, pavement: true);
                 int finishIndex = road.Pavement.Length - 1;
                 edges[road.From].Add(DeckPoint(road, 0, -road.HalfPavement));
@@ -306,7 +307,7 @@ namespace Commute.Simulation
                 return ConvexOutline(edge, origin);
             }).ToArray();
             var network = new RoadNetwork(junctions, lanes.ToArray(), Controls.ToArray(), Home, Work, JunctionEdges, Trips);
-            if (IsFreewayRevolution) network.Rail = Rail = new RailLayout(this, network);
+            if (IsFreewayRevolution && !IsBreakwater) network.Rail = Rail = new RailLayout(this, network);
             network.BindConstraints(this);
             if (IsFreewayRevolution) network.Crosswalks = new CrossingLayout(this, network);
             return network;

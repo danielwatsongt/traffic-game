@@ -27,6 +27,11 @@ namespace Commute.Simulation
 
         public static Workplace Find(City city, RoadNetwork graph, int capacity = 10)
         {
+            if (city.IsBreakwater)
+            {
+                var lane = graph.Outgoing[graph.Work].Select(id => graph.Lanes[id]).Single(l => l.Name == "Finch" && l.Side == 0);
+                return new Workplace(lane, capacity);
+            }
             if (city.StreetWorks == null) return null;
             foreach (int id in graph.Outgoing[graph.Work])
             {

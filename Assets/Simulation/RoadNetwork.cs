@@ -94,6 +94,9 @@ namespace Commute.Simulation
 
         private bool LegalMovement(Lane from, Lane to)
         {
+            if (Trips?.FreewayTurns != null && IsFreewayPort(from.To))
+                return Trips.FreewayTurns.TryGetValue((from.Road, to.Road), out ulong mask) &&
+                    (mask & (1UL << (8 * from.Side + to.Side))) != 0;
             if (IsRampTurnLane(from))
             {
                 if (IsDualRampRightTurn(from, to))

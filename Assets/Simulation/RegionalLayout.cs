@@ -5,7 +5,7 @@ using System.Numerics;
 
 namespace Commute.Simulation
 {
-    public sealed class RegionalTrips
+    public sealed partial class RegionalTrips
     {
         public int[] Residential, Employment, Freight, Shops;
         public (int Inbound, int Outbound)[] Gateways;
@@ -55,6 +55,7 @@ namespace Commute.Simulation
 
         public District LandUse(float x, float z)
         {
+            if (IsBreakwater) return BreakwaterLand.DistrictAt(x, z);
             if (!IsFreewayRevolution) return DistrictAt(x, z);
             bool Within(float cx, float cz, float width, float depth) =>
                 (x - cx) * (x - cx) / (width * width) + (z - cz) * (z - cz) / (depth * depth) < 1;

@@ -117,6 +117,39 @@ namespace Commute.Simulation
         {
             float distance = lane.Length - car.Along;
             var road = lane;
+            if (Network.Trips.FreewayTurns != null)
+            {
+                // Preserve the requested destination through signed lane fans.
+                // The express approach needs the median lane, not the outside.
+                for (int i = car.RouteIndex; i < car.Route.Length && distance < 720; i++)
+                {
+                    var next = Network.Lanes[car.Route[i]];
+                    if (next.From != road.To || !Network.IsFreewayPort(road.To)) break;
+                    if (Network.FreewayDiverge[road.To])
+                    {
+                        int bestSide = -1, bestDelta = int.MaxValue;
+                        foreach (int id in Network.Incoming[road.To])
+                        {
+                            var feeder = Network.Lanes[id];
+                            if (feeder.Road != road.Road) continue;
+                            foreach (int legal in Network.LegalMovements[id])
+                            {
+                                if (Network.Lanes[legal].Road != next.Road) continue;
+                                int delta = Math.Abs(feeder.Side - lane.Side);
+                                if (delta < bestDelta) { bestDelta = delta; bestSide = feeder.Side; }
+                            }
+                        }
+                        if (bestSide >= 0)
+                        {
+                            int outside = Network.OutsideLane[lane.Id];
+                            return outside - Math.Max(0, Network.Lanes[outside].Side - bestSide);
+                        }
+                    }
+                    distance += next.Length;
+                    road = next;
+                }
+                return -1;
+            }
             for (int i = car.RouteIndex; i < car.Route.Length && distance < 430; i++)
             {
                 var next = Network.Lanes[car.Route[i]];
