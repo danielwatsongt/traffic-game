@@ -374,6 +374,11 @@ namespace Commute.Simulation
             car.TargetSpeed = desired;
             bool tightMerge = lead.Vehicle && IsZipperMerge(lane.To, car.Next);
             float acceleration = Follow(car, desired, lead.Gap, lead.Speed, MergeFollowingBlend(car, lane), tightMerge);
+            if (car.Rig != null)
+            {
+                movement.At(car.ConnectorT,out var heading);
+                acceleration = car.Rig.Limit(car.Speed,acceleration,heading.Y);
+            }
             car.BrakeReason = acceleration < -.3f ? (float.IsPositiveInfinity(lead.Gap) ? "Ramp curve speed" : lead.Reason) : "";
             car.Speed = Math.Max(0, car.Speed + acceleration * Dt);
             if (car == respondingOfficer) car.Speed = Math.Min(car.Speed, ResponseSpeed);

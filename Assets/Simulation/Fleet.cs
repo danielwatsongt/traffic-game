@@ -4,7 +4,7 @@ using System.Numerics;
 
 namespace Commute.Simulation
 {
-    public enum VehicleKind { Car, Truck, Bike, Police }
+    public enum VehicleKind { Car, Truck, Bike, Police, Semi }
     public enum DrivingStyle { Ordinary, Competitive, Cautious, Aggressive, Indecisive, Distracted, Rider, Pursuit }
 
     public sealed class NamedDriver
@@ -46,6 +46,7 @@ namespace Commute.Simulation
         public bool Enabled, Motorcycles = true, Characters = true, KevinParked, CollectionDay;
         public int FleetSize = 5, StopTicks = 115;
         public float MotorcycleShare = .035f, FilteringSpeed = 6, RiderCaution = 1;
+        public float HeavyShare = .07f, LoadedShare = .65f;
         public bool Police = true;
         public int PoliceRoad = -1, PoliceHoldTicks = 140, PoliceCooldown = 2400;
         public float PoliceChance = .18f, PoliceIntensity = .7f;
@@ -64,6 +65,7 @@ namespace Commute.Simulation
             if (Fleet.Enabled) return;
             Fleet.Enabled = true;
             fleetRandom = new Random(seed ^ 0x31c748);
+            freightRandom = new Random(seed ^ 0x5ade2);
             Fleet.CollectionDay = (uint)seed % 3 == 2;
         }
 

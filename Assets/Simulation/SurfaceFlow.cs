@@ -244,6 +244,11 @@ namespace Commute.Simulation
             float desired = SurfaceConnectorSpeed(lane, Network.Lanes[car.Next]) * car.Desired;
             car.TargetSpeed = desired;
             float acceleration = Follow(car, desired, gap, speed);
+            if (car.Rig != null)
+            {
+                movement.At(car.ConnectorT,out var heading);
+                acceleration = car.Rig.Limit(car.Speed,acceleration,heading.Y);
+            }
             car.BrakeReason = acceleration < -.3f ?
                 (float.IsPositiveInfinity(gap) ? "Surface connector speed" : "Connector clearance") : "";
             float progress = Math.Max(0, car.Speed + acceleration * Dt) * Dt;
