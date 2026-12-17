@@ -127,6 +127,17 @@ namespace Commute.Simulation
                     trims[node] = Math.Max(trims[node], FreewayTaper);
                 foreach (int node in Trips.FreewayPorts)
                 {
+                    // Breakwater's forks include five-lane splits and parallel
+                    // collector roads. Keep the full mouth clear of both bridges.
+                    if (IsBreakwater)
+                    {
+                        if (approaches[node].Count > 2)
+                        {
+                            int minimum = approaches[node].Any(a => a.road.Distributor || a.road.Lanes >= 5) ? 72 : 54;
+                            trims[node] = Math.Max(minimum, Math.Min(82,trims[node]));
+                        }
+                        continue;
+                    }
                     var incoming = approaches[node].Where(mouth => mouth.road.To == node).ToArray();
                     if (incoming.Any(m => m.road.Freeway) && incoming.Any(m => !m.road.Freeway))
                         trims[node] = Math.Min(trims[node], 24);
@@ -229,7 +240,7 @@ namespace Commute.Simulation
                     road.CrossGrade[i] = Vector3.Dot(grades[road.From] * start + grades[road.To] * finish, right)
                         + crossGrade * Math.Max(0, 1 - start - finish);
                 }
-                if (IsBreakwater && road.Class == RoadClass.Ramp) EaseBreakwaterRamp(road);
+                if (IsBreakwater && (road.Freeway || road.Class == RoadClass.Ramp)) EaseBreakwaterRamp(road);
                 if (reviseCut && Terrain != null) Terrain.FitRoad(road, pavement: true);
                 int finishIndex = road.Pavement.Length - 1;
                 edges[road.From].Add(DeckPoint(road, 0, -road.HalfPavement));

@@ -29,7 +29,7 @@ namespace Commute.Simulation
                 d[i] = d[i-1] + MathF.Sqrt(v.X * v.X + v.Z * v.Z);
             }
             float rise = Math.Abs(points[^1].Y - points[0].Y);
-            float grade = Math.Max(.082f,rise / d[^1]);
+            float grade = Math.Max(road.Freeway ? .068f : .082f,rise / d[^1]);
             // Smallest grade-limited upper envelope, intersected with the
             // cones reachable from the two fixed landing pads.
             float a = points[0].Y, b = points[^1].Y;
@@ -223,7 +223,7 @@ namespace Commute.Simulation
                 for (int i = 0; i <= count; i++)
                 {
                     float w = Math.Min(1, Math.Abs(end - start) / 115);
-                    float samples = Math.Max(1, Math.Min(count / 2, extra != 0 ? 10 : 22 * w));
+                    float samples = Math.Max(1, Math.Min(count / 2, extra != 0 ? 10 : 17 * w));
                     // Vertically stagger opposing merges where the left
                     // branch passes across the reverse carriageway.
                     float deck = Math.Min(525, Math.Abs(end-start));
@@ -291,6 +291,10 @@ namespace Commute.Simulation
                     var outboard = Side(way.Forward(d));
                     var start = p + direction * (length * .38f) + outboard * 22;
                     var end = center - direction * (length * .24f) + outboard * 42;
+                    // In these two districts a diagonal local also meets the
+                    // signal. Rotate the ramp mouth away from the local.
+                    if (depart && way.Sign < 0 && number == 5) end = center + new Vector3(-48,0,115);
+                    if (depart && way.Sign > 0 && number == 6) end = center + new Vector3(45,0,-113);
                     string label = $"Exit {number} {way.Name} {(depart ? "off" : "on")}";
                     if (depart) Ramp(port, terminal, label, Curve(p, start, end, center), 54);
                     else Ramp(terminal, port, label, Curve(center, end, start, p), 62);
@@ -332,9 +336,14 @@ namespace Commute.Simulation
             {
                 bool left = Vector3.Dot(Side(from.Forward(source)), to.Forward(target)) < 0;
                 bool loop = key == "C" && left;
-                float span = loop ? -127 : key == "C" ? 395 : left ? 510 : 285;
+                float span = loop ? -127 : key == "C" ? 395 : left ? key == "N" ? 545 : 510 : 285;
                 float start = source - span * from.Sign;
                 float end = target + span * to.Sign;
+                if (key == "N" && left && deck > 25)
+                {
+                    start -= 70 * from.Sign;
+                    end += 64 * to.Sign;
+                }
                 int a = Port(from,start), b = Port(to,end);
                 Vector3 p = city.Nodes[a], q = city.Nodes[b];
                 Vector3 u = from.Forward(start), v = to.Forward(end);
@@ -355,14 +364,15 @@ namespace Commute.Simulation
                     return;
                 }
                 float arm = span * (left ? .82f : key == "C" ? .22f : .42f);
-                float flare = left ? (key == "N" ? 100 : 110) : key == "C" ? 172 : 20;
+                float flare = left ? (key == "N" ? 85 : 110) : key == "C" ? 172 : 20;
                 var c1 = p + u * arm + Side(u) * flare;
                 var c2 = q - v * arm + Side(v) * flare;
                 float? height = null;
                 if (left)
                 {
                     float baseHeight = Math.Max(from.Axis.Point(source).Y, to.Axis.Point(target).Y);
-                    height = key == "S" ? deck + 1.4f : baseHeight + (deck - 14);
+                    height = key == "S" ? deck + 3.4f : key == "N" ?
+                        (deck == 25 ? 96.5f : 109) : baseHeight + (deck - 13);
                     if (key == "S" && from.Name == "Wash" && from.Sign == 1)
                         trips.StackTransfer = (a,b);
                 }
@@ -489,7 +499,7 @@ namespace Commute.Simulation
                                 Allow(0,target.Lanes - 1);
                                 Allow(1,target.Lanes - 1);
                             }
-                            else Allow(source.Lanes - 1, target.Distributor ? 0 : target.Lanes - 1);
+                            else Allow(source.Lanes - 1, target.Lanes - 1);
                         }
                         else
                         {
@@ -512,8 +522,8 @@ namespace Commute.Simulation
             internal void Build(IReadOnlyDictionary<int,int> terminals)
             {
                 var ring = Pair(new Alignment(
-                    (3630,7430,59),(3760,7740,55),(4030,7980,42),(4700,8390,42),(5450,8350,60),
-                    (5920,8330,71),(6140,8350,74),(6500,8350,74),(6890,8350,74),(7310,8450,72),(8280,8350,62),
+                    (3630,7430,59),(3760,7740,57),(4030,7980,42),(4700,8390,42),(5450,8350,60),
+                    (5920,8330,75),(6140,8350,74),(6500,8350,74),(6890,8350,74),(7310,8450,72),(8280,8350,62),
                     (9120,8190,92),(9420,8050,98),(9870,7720,88),(10250,7150,70),
                     (10170,6540,58),(10040,5790,37),(10180,4830,19),(10250,4130,22),
                     (10250,3530,25),(10250,3000,44),(10000,2070,63),(9180,1570,52),
@@ -528,8 +538,8 @@ namespace Commute.Simulation
                 var spine = Pair(new Alignment(
                     (6140,0,20),(6270,680,22),(6420,1290,26),(6500,1850,20),(6500,3000,31),
                     (6420,3650,25),(6500,4130,16),(6660,4780,18),(6640,5180,40),
-                    (6500,6030,90),(6500,6450,90),(6440,7470,83),(6500,7880,83),(6500,8350,84),
-                    (6500,8810,80),(6650,9210,65),(6830,10000,47)), "Spine",3,14);
+                    (6500,6030,90),(6500,6450,90),(6500,7550,83),(6500,7880,83),(6500,8350,84),
+                    (6500,9040,83),(6590,9390,66),(6830,10000,47)), "Spine",3,14);
                 var coast = Pair(new Alignment((3630,7430,59),(3520,7770,55),(3060,8420,49),
                     (2860,8950,57),(2950,9520,53),(2920,10000,44)), "Coast",2,9);
                 var narrows = Pair(new Alignment((3540,4650,19),(3490,5040,21),(3350,5610,30),
