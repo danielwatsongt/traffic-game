@@ -4,7 +4,9 @@
 
 ## Drive it
 
-Use **Builds/Breakwater-Meadowbrook-2/BeThereInFive.exe** from this worktree. The default is a 2564 × 990 window. Start with Breakwater, traffic seed 197, normal (5,000) and Director off. Repeat on seed 311. For the first comparison, leave the commuter schedule and fleet unchanged.
+Use **Builds/Breakwater-Convoy/BeThereInFive.exe** from this worktree. The default is a 2564 × 990 window. Start with Breakwater, traffic seed 197, normal (5,000) and Director off. Repeat on seed 311. For the first comparison, leave the commuter schedule and fleet unchanged.
+
+[Opening commute diagnosis](endurance/meadowbrook/opening.md) covers the ramp and upstream signal. The map and schedules remain as in Meadowbrook-2. To try the freight pair, approach two side-by-side freeway vehicles at speed. Use F9, Powers, The Rolling Roadblock, Clear and Solo, then Trigger Now. The Director can also select it automatically. Existing semis can pair with another semi or a car. Staging still creates only ordinary cars. Watch for trailer clearance, release at a required lane change, and a seven-second hold at intensity 100 when conditions allow.
 
 Start at Water Tower and Juniper 3. Drivers should slow and carry on through a clear crossing, wait for conflicting traffic and stay outside a blocked exit. From Juniper take the Perimeter westbound. Look for Meadowbrook traffic joining on your right before Exit 8. At B, the first ramp is Spine South. Continue beyond the flyover for the relocated Spine North sign.
 
