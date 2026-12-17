@@ -104,7 +104,8 @@ namespace Commute.Gameplay
             CrossingFrontage();
             BuildWorkplace();
             var stageTimer = System.Diagnostics.Stopwatch.StartNew();
-            if (city.IsFreewayRevolution)
+            if (city.IsBreakwater) BuildBreakwaterWater();
+            else if (city.IsFreewayRevolution)
             {
                 creek = Tint(Grass, new Color(.20f, .43f, .52f));
                 var channel = RegionalTerrain.CreekCenterline.ToArray()
@@ -205,9 +206,11 @@ namespace Commute.Gameplay
             {
                 JoinRegionalBarriers(network);
                 RegionalConnectorMarkings(network);
-                RegionalSigns(network);
+                if (city.IsBreakwater) BreakwaterSigns();
+                else RegionalSigns(network);
             }
             else if (generatedCity) JoinFreewayBarriers(city, network);
+            if (city.IsBreakwater) FinishBarrierMeshes();
             MakeSurfaceCollider("Welded asphalt collision", pavementVertices, pavementTriangles, 9);
             if (generatedCity)
                 MakeSurfaceCollider("Welded sidewalk collision", sidewalkVertices, sidewalkTriangles, PlayerCar.SidewalkLayer);
@@ -233,6 +236,11 @@ namespace Commute.Gameplay
                 var lateral = Vector3.Cross(Vector3.up, forward).normalized;
                 var line = new[] { Numeric(end - forward * .23f), Numeric(end + forward * .23f) };
                 Strip(line, -lane.Width * .49f, lane.Width * .49f, City.RoadHeight + .023f, white, false);
+                if (city.IsBreakwater && control == Control.Signal)
+                {
+                    BreakwaterSignal(lane, end, forward, lateral);
+                    continue;
+                }
                 bool rampTurnLane = network.IsRampTurnLane(lane);
                 if (lane.LeftPocket || rampTurnLane)
                 {
@@ -301,13 +309,17 @@ namespace Commute.Gameplay
             driveways.Clear();
             currentSignals = new SignalAspect[signs.Count];
             if (!generatedCity) Populate(city, network);
-            if (city.StreetWorks != null && System.Environment.GetCommandLineArgs().Contains("-commute-street-audit"))
-                AuditStreetWorks();
+            if (System.Environment.GetCommandLineArgs().Contains("-commute-street-audit"))
+            {
+                if (city.IsBreakwater) AuditBreakwater();
+                else if (city.StreetWorks != null) AuditStreetWorks();
+            }
             Debug.Log($"COMMUTE scenery and rendering build {stageTimer.ElapsedMilliseconds} ms");
         }
 
         public void UpdateSignals(Traffic model)
         {
+            if (city.IsBreakwater) UpdateBreakwaterSignals(model);
             for (int i = 0; i < signs.Count; i++)
             {
                 var (lane, light, arrow) = signs[i];
@@ -343,14 +355,15 @@ namespace Commute.Gameplay
         {
             const int cells = 48;
             const float spacing = 12;
-            int radius = city.Terrain == null ? 4 : 6;
+            int radius = city.IsBreakwater ? 11 : city.Terrain == null ? 4 : 6;
+            int radiusZ = city.IsBreakwater ? 9 : radius;
             var timer = System.Diagnostics.Stopwatch.StartNew();
             int tiles = 0;
             for (int tileX = -radius; tileX < radius; tileX++)
-            for (int tileZ = -radius; tileZ < radius; tileZ++)
+            for (int tileZ = -radiusZ; tileZ < radiusZ; tileZ++)
             {
-                if (tiles++ % 4 == 0) yield return $"Building terrain ({tiles}/{4 * radius * radius})";
-                int stride = city.IsFreewayRevolution &&
+                if (tiles++ % 4 == 0) yield return $"Building terrain ({tiles}/{4 * radius * radiusZ})";
+                int stride = !city.IsBreakwater && city.IsFreewayRevolution &&
                     (tileX == -radius || tileX == radius - 1 || tileZ == -radius || tileZ == radius - 1) ? 2 : 1;
                 int resolution = cells / stride;
                 var vertices = new Vector3[(resolution + 1) * (resolution + 1)];
@@ -361,7 +374,7 @@ namespace Commute.Gameplay
                     float px = (tileX * cells + x * stride) * spacing, pz = (tileZ * cells + z * stride) * spacing;
                     int i = z * (resolution + 1) + x;
                     float height = EarthHeight(px, pz);
-                    if (stride == 1 && city.IsFreewayRevolution)
+                    if (stride == 1 && !city.IsBreakwater && city.IsFreewayRevolution)
                     {
                         if (x % 2 != 0 && ((tileZ == -radius + 1 && z == 0) || (tileZ == radius - 2 && z == resolution)))
                             height = (EarthHeight(px - spacing, pz) + EarthHeight(px + spacing, pz)) * .5f;
@@ -381,7 +394,7 @@ namespace Commute.Gameplay
         // undersides only to the treated spans and the two overpasses above freight.
         private bool RailOverpass(City.Street street)
         {
-            if (city.Rail == null || !street.Elevated) return false;
+            if (city.IsBreakwater || city.Rail == null || !street.Elevated) return false;
             foreach (var point in street.Pavement)
             {
                 if (point.Z < -310 || point.Z > 80 || Mathf.Abs(point.X) > 100) continue;
@@ -805,6 +818,11 @@ namespace Commute.Gameplay
 
         private void Guardrail(City.Street street, float side)
         {
+            if (city.IsBreakwater && IsExpress(street))
+            {
+                ExpressBarrier(street, side);
+                return;
+            }
             var deck = street.Pavement;
             var inset = side < 0 ? StackShoulder(street) : null;
             bool mainline = generatedCity && street.Freeway && !city.IsFreewayRevolution;
@@ -1136,6 +1154,11 @@ namespace Commute.Gameplay
         private void GuardrailSegment(Vector3 a, Vector3 b, bool parapet = false)
         {
             if (city.IsFreewayRevolution && !RailSpanClear(Numeric(a), Numeric(b))) return;
+            if (city.IsBreakwater)
+            {
+                BarrierBox(a, b, parapet);
+                return;
+            }
             var barrier = Box(parapet ? "Bridge parapet" : "Deck guardrail",
                 (a + b) * .5f + Vector3.up * (parapet ? .6f : .48f),
                 new Vector3(parapet ? .43f : .32f, parapet ? 1.14f : .73f, Vector3.Distance(a, b) + .12f), Concrete);
@@ -1347,6 +1370,7 @@ namespace Commute.Gameplay
         private readonly Dictionary<(int x, int z), List<(Vector3 center, float radius)>> parcels = new();
         private bool ReserveFrontage(Vector3 center, float radius)
         {
+            if (city.IsBreakwater && center.y < 1) return false;
             if (roads.Workplace?.Reserved(Numeric(center), radius) == true) return false;
             if (city.Rail != null && city.Rail.Intersects(Numeric(center), radius)) return false;
             foreach (var site in city.DevelopmentReserves)
@@ -1654,12 +1678,13 @@ namespace Commute.Gameplay
         {
             var random = new System.Random(unchecked(city.WorldSeed.Value * 43 + 1729));
             int count = 0;
-            int budget = Mathf.RoundToInt(740 * city.FrontageDensity);
+            int budget = Mathf.RoundToInt((city.IsBreakwater ? 1450 : 740) * city.FrontageDensity);
             // A shuffled lattice spreads infill across the map even when the object
             // budget is reached. Existing frontage and reserved sites own their space.
             var sites = new List<Vector2>();
-            int extent = city.IsFreewayRevolution ? 2780 : 1660;
-            for (int z = -extent; z <= extent; z += 77)
+            int extent = city.IsBreakwater ? 5600 : city.IsFreewayRevolution ? 2780 : 1660;
+            int extentZ = city.IsBreakwater ? 4810 : extent;
+            for (int z = -extentZ; z <= extentZ; z += 77)
             for (int x = -extent; x <= extent; x += 77)
                 sites.Add(new Vector2(x + random.Next(-20, 21), z + random.Next(-20, 21)));
             for (int i = sites.Count - 1; i > 0; i--)

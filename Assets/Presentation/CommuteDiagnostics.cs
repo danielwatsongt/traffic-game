@@ -14,6 +14,8 @@ namespace Commute.Presentation
         private int simulationStartTick, inspectedNpc = -1;
         private string debugWorldSeed;
         private int[] debugJunctions;
+        private (string name, int node)[] visitPlaces;
+        private int visitIndex;
         private int junctionCursor = -1;
         private bool junctionJumpBlocked;
         private static readonly float[] JunctionApproachDistances = { 32, 44, 22, 56, 14, 70, 86, 105, 130 };
@@ -100,7 +102,11 @@ namespace Commute.Presentation
             if (testing || count == 0) return;
             int current = junctionCursor >= 0 ? junctionCursor : NearestDebugJunction();
             junctionCursor = (current + direction + count) % count;
-            int node = debugJunctions[junctionCursor];
+            VisitNode(debugJunctions[junctionCursor]);
+        }
+
+        private void VisitNode(int node)
+        {
             junctionJumpBlocked = !TryJunctionApproach(graph.Incoming[node], incoming: true) &&
                 !TryJunctionApproach(graph.Outgoing[node], incoming: false);
             if (junctionJumpBlocked) return;
@@ -169,6 +175,21 @@ namespace Commute.Presentation
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("Previous junction")) JumpToJunction(-1);
                 if (GUILayout.Button("Next junction")) JumpToJunction(1);
+                GUILayout.EndHorizontal();
+            }
+            if (!testing && visitPlaces is { Length: > 0 })
+            {
+                GUILayout.Label($"Visit {visitPlaces[visitIndex].name}  •  junction {visitPlaces[visitIndex].node}");
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Previous site"))
+                    visitIndex = (visitIndex + visitPlaces.Length - 1) % visitPlaces.Length;
+                if (GUILayout.Button("Next site")) visitIndex = (visitIndex + 1) % visitPlaces.Length;
+                if (GUILayout.Button("Go"))
+                {
+                    int at = visitPlaces[visitIndex].node;
+                    junctionCursor = Array.IndexOf(debugJunctions, at);
+                    VisitNode(at);
+                }
                 GUILayout.EndHorizontal();
             }
             GUILayout.EndScrollView();

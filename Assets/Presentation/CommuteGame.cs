@@ -39,6 +39,7 @@ namespace Commute.Presentation
         [SerializeField, Min(0)] private float offerCooldown = 30;
         [SerializeField, Min(0)] private float offerExpiry = 12;
         [SerializeField, Min(0)] private float offerLeadTime = 5;
+        private int nextWaterCheck;
         private string recentRecovery;
         private float recoveryNotice;
         private static readonly string[] RouteLabels = { "Arterial", "Freeway", "Backroads" };
@@ -62,6 +63,20 @@ namespace Commute.Presentation
         private string seedEntry;
         private static int nextSeed;
         private static int nextDemand;
+        private static bool breakwater;
+
+        // Old automation retains its original fixture. Fresh Windows launches use the
+        // greenfield world. -breakwater is explicit for both editor and player probes.
+        internal static bool UseBreakwater(string[] args, bool standalone)
+        {
+            if (args.Any(a => a is "-commute-sprint-0" or "-commute-sprint-1" or "-commute-sprint-2" or "-commute-legacy"))
+                return false;
+            if (args.Contains("-breakwater")) return true;
+            return standalone && !args.Any(a => a is "-commute-audit" or "-commute-drive" or
+                "-commute-repro-at" or "-commute-movement" or "-commute-smoke" or "-commute-reverse" or
+                "-commute-lot-drive" or "-commute-lot-check" or "-commute-rail-check" or
+                "-commute-parking-audit" or "-commute-incident-audit" or "-commute-street-audit");
+        }
         private static bool provingGround;
         private static Vector3 destination;
         private int seed, demand;
@@ -104,9 +119,10 @@ namespace Commute.Presentation
         {
             nextSeed = 197;
             bool fixture = Environment.GetCommandLineArgs().Any(arg => arg == "-commute-sprint-0" || arg == "-commute-sprint-1");
-            lightDemand = fixture ? 100 : 1000;
-            nextDemand = normalDemand = fixture ? 300 : 3000;
-            heavyDemand = fixture ? 700 : 5000;
+            breakwater = UseBreakwater(Environment.GetCommandLineArgs(), !Application.isEditor);
+            lightDemand = fixture ? 100 : breakwater ? 3000 : 1000;
+            nextDemand = normalDemand = fixture ? 300 : breakwater ? 5000 : 3000;
+            heavyDemand = fixture ? 700 : breakwater ? 10000 : 5000;
             corridorDemand = .78f;
             smokePhase = 0;
             provingGround = Environment.GetCommandLineArgs().Contains("-commute-smoke");
@@ -153,7 +169,7 @@ namespace Commute.Presentation
                 auditTicks = Mathf.Clamp(seconds, 5, 3600) * 20 + 600;
             bool audit = auditTicks > 0;
             demand = int.TryParse(Argument("-commute-density"), out int requested)
-                ? Mathf.Clamp(requested, 0, 5000) : nextDemand;
+                ? Mathf.Clamp(requested, 0, 10000) : nextDemand;
             if (args.Contains("-commute-rail-check") || args.Contains("-commute-lot-check")) demand = 0;
             testing = provingGround;
             seedEntry = seed.ToString();
@@ -171,7 +187,7 @@ namespace Commute.Presentation
             view.farClipPlane = 1700;
             if (interactive)
             {
-                Setup = new CommuteSetup();
+                Setup = new CommuteSetup { Breakwater = breakwater };
                 if (int.TryParse(Argument("-commute-intensity"), out int initial))
                     Setup.Preview.Command("Intensity", value: initial);
                 OpenSetup();
@@ -206,7 +222,8 @@ namespace Commute.Presentation
                     (city.Home, city.Work) = (city.Work, city.Home);
                 graph = city.Bake();
             }
-            City Generate() => sprintOne ? City.BuildingTheCity(worldSeed, blocks, frontage) :
+            City Generate() => breakwater ? City.Breakwater(worldSeed, frontage) :
+                sprintOne ? City.BuildingTheCity(worldSeed, blocks, frontage) :
                 City.FreewayRevolution(worldSeed, frontage);
             if (!pathRequested && !args.Contains("-commute-reverse"))
             {
@@ -214,6 +231,17 @@ namespace Commute.Presentation
                 graph.Workplace = Workplace.Find(city, graph, capacity);
                 if (int.TryParse(Argument("-commute-occupied"), out int occupied)) parkingOccupancy = occupied;
                 doublePark = args.Contains("-commute-double-park");
+            }
+            if (city.IsBreakwater)
+            {
+                visitPlaces = graph.Trips.Places.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                    .Select(pair => (pair.Key, pair.Value)).ToArray();
+                var express = graph.Lanes.FirstOrDefault(l => l.Name?.StartsWith("Spine Express", StringComparison.Ordinal) == true);
+                if (express != null)
+                    visitPlaces = visitPlaces.Append(("Spine Express entry", express.From))
+                        .Append(("Spine Express end", express.To)).ToArray();
+                var narrows = graph.Lanes.FirstOrDefault(l => l.Name == "Narrows");
+                if (narrows != null) visitPlaces = visitPlaces.Append(("Narrows", narrows.From)).ToArray();
             }
             debugWorldSeed = legacy ? "fixed Sprint 0" : worldSeed.ToString();
             debugJunctions = Enumerable.Range(0, graph.Nodes.Length).Where(graph.IsJunction).ToArray();
@@ -230,7 +258,8 @@ namespace Commute.Presentation
             var (reachable, returning) = graph.CommuteConnectivity();
             float surfaceKm = Centerline(false), freewayKm = Centerline(true);
             int districts = legacy ? 0 : city.Nodes.Select(node => city.LandUse(node.X, node.Z)).Distinct().Count();
-            worldSummary = legacy ? "Sprint 0 world" : city.IsFreewayRevolution ? $"Sprint 2 world | seed {worldSeed} | 6 \u00d7 6 km | {districts} land uses" : $"World seed {worldSeed} | {blocks} blocks per axis | {districts} districts";
+            worldSummary = city.IsBreakwater ? $"Breakwater | seed {worldSeed} | 12 x 10 km | {districts} land uses" :
+                legacy ? "Sprint 0 world" : city.IsFreewayRevolution ? $"Sprint 2 world | seed {worldSeed} | 6 \u00d7 6 km | {districts} land uses" : $"World seed {worldSeed} | {blocks} blocks per axis | {districts} districts";
             connectivitySummary = $"From home {reachable}/{graph.Nodes.Length} | Return {returning}/{graph.Nodes.Length}";
             worldSummary += $"\n{surfaceKm:F1} km surface | {freewayKm:F1} km freeway | {graph.JunctionCount} junctions";
 
@@ -251,6 +280,8 @@ namespace Commute.Presentation
             if (graph.Rail != null) railway = new Railway(transform, world, graph);
             navigationMap = new NavigationMap(city, graph);
             deadline = city.IsFreewayRevolution ? RegionalCommuteDeadline : CommuteRun.Deadline;
+            if (city.IsBreakwater && int.TryParse(Argument("-commute-deadline"), out int budgetSeconds))
+                deadline = Mathf.Clamp(budgetSeconds, 1, 86400);
 
             var first = graph.Lanes[movement?[0] ?? graph.Route(graph.Home, graph.Work, lane => lane.Length / lane.Speed)[0]];
             if (lotDrive && graph.Workplace is { } site)
@@ -400,6 +431,7 @@ namespace Commute.Presentation
             if (!configuring && int.TryParse(Argument("-commute-intensity"), out int intensity))
                 director.Command("Intensity", value: intensity);
             run = new CommuteRun();
+            nextWaterCheck = 0;
             inspectedNpc = -1;
             junctionCursor = -1;
             junctionJumpBlocked = false;
@@ -460,7 +492,7 @@ namespace Commute.Presentation
             }
             smokePhase++;
             int smokeDemand = int.TryParse(Argument("-commute-smoke-density"), out int requested)
-                ? Mathf.Clamp(requested, 0, 5000) : 300;
+                ? Mathf.Clamp(requested, 0, 10000) : 300;
             Restart(false, smokeDemand);
         }
 
@@ -474,6 +506,18 @@ namespace Commute.Presentation
             driveValidation?.Step(gps, value => mapLarge = value, Recover, dt);
             player.PhysicsStep();
             bridge.PhysicsStep();
+            if (breakwater && !testing && auditTicks == 0 && !paused && traffic.Tick >= nextWaterCheck)
+            {
+                var p = player.Body.position;
+                bool sea = p.y < -.18f && BreakwaterLand.IsSea(p.x, p.z);
+                bool river = p.x >= -3150 && p.y < BreakwaterLand.RiverLevel(p.x) - .18f &&
+                    Mathf.Abs(p.z - BreakwaterLand.RiverZ(p.x)) < 60;
+                if (sea || river)
+                {
+                    nextWaterCheck = traffic.Tick + 20;
+                    Recover();
+                }
+            }
             if (paused && !step && tickTime < Traffic.Dt) RefreshNavigation(sampleTraffic: false);
             if (!paused) tickTime += dt * timeScale;
             while (step || tickTime >= Traffic.Dt)
@@ -1058,11 +1102,11 @@ namespace Commute.Presentation
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Empty")) Restart(false, 0);
             if (GUILayout.Button($"Light {lightDemand}")) Restart(false, lightDemand);
-            if (GUILayout.Button($"Medium {normalDemand}")) Restart(false, normalDemand);
+            if (GUILayout.Button($"Normal {normalDemand}")) Restart(false, normalDemand);
             if (GUILayout.Button($"Heavy {heavyDemand}")) Restart(false, heavyDemand);
             GUILayout.EndHorizontal();
-            normalDemand = Mathf.RoundToInt(Slider("Medium target (restart)", normalDemand, 80, 5000));
-            heavyDemand = Mathf.RoundToInt(Slider("Heavy target (restart)", heavyDemand, 350, 5000));
+            normalDemand = Mathf.RoundToInt(Slider("Normal target (restart)", normalDemand, 80, 10000));
+            heavyDemand = Mathf.RoundToInt(Slider("Heavy target (restart)", heavyDemand, 350, 10000));
             corridorDemand = Slider("Corridor concentration", corridorDemand, .1f, 1);
             traffic.CorridorDemand = corridorDemand;
             recoveryPenalty = Slider("Recovery penalty (seconds)", recoveryPenalty, 0, 60);
