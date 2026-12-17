@@ -20,6 +20,7 @@ namespace Commute.Simulation
 
     public sealed class RailCrossing
     {
+        public int Line { get; internal set; }
         public string Id { get; internal set; }
         public int Road { get; internal set; }
         public bool Light { get; internal set; }
@@ -31,7 +32,7 @@ namespace Commute.Simulation
 
     // Plan distance is measured north from the south end of each alignment.
     // Both routes are monotone in Z, so only adjacent samples need inspection.
-    public sealed class RailLayout
+    public sealed partial class RailLayout
     {
         private sealed class Line
         {
@@ -110,19 +111,26 @@ namespace Commute.Simulation
             new(910, 31, -950), new(1235, 32, -555), new(1520, 37, -300), new(1600, 43, 190),
             new(1750, 51, 730), new(1750, 52, 1112));
 
-        public float FreightLength => freight.Length;
-        public float LightLength => light.Length;
+        public float FreightLength => Breakwater ? routes[0].Length : freight.Length;
+        public float LightLength => Breakwater ? routes[1].Length : light.Length;
         public float[] Stations { get; }
         public RailCrossing[] Crossings { get; }
         public float DistanceAtZ(bool isLight, float z) => (isLight ? light : freight).AtZ(z);
         public float LoopOffset(float along)
         {
+            if (Breakwater) return 2.6f;
             float u = Math.Clamp((120 - Math.Abs(along - Stations[1])) / 65, 0, 1);
             return 2.6f * u * u * (3 - 2 * u);
         }
 
         internal RailLayout(City city, RoadNetwork network)
         {
+            if(city.IsBreakwater)
+            {
+                Crossings = BuildBreakwaterRail(city,network);
+                Stations = routes[1].Stops;
+                return;
+            }
             Stations = new[] { -1930f, -1050, -65, 1080 }.Select(light.AtZ).ToArray();
             var crossings = new List<RailCrossing>();
             foreach (bool electric in new[] { false, true })
@@ -204,6 +212,7 @@ namespace Commute.Simulation
 
         public Vector3 Point(bool light, float along, int direction = 1)
         {
+            if (Breakwater) return LinePoint(light ? 1 : 0, along, direction);
             var line = light ? this.light : freight;
             var p = line.At(along);
             if (!light || direction == 0) return p;
@@ -214,6 +223,7 @@ namespace Commute.Simulation
         }
 
         public bool Intersects(Vector3 center, float radius) =>
+            Breakwater ? NearTracks(center,radius) :
             Near(freight, center, radius + 6) || Near(light, center, radius + 10);
 
         private static bool Near(Line line, Vector3 p, float radius)
@@ -225,6 +235,7 @@ namespace Commute.Simulation
         public bool TryGround(float x, float z, out float ceiling)
         {
             ceiling = float.MaxValue;
+            if (Breakwater) return false;
             bool electric = x > 400;
             var line = electric ? light : freight;
             if (z < line.Points[0].Z - 3 || z > line.Points[^1].Z + 3) return false;

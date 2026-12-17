@@ -52,7 +52,7 @@ namespace Commute.Simulation
                 }
                 Route("High",3,55,a,At(7450,6450),Signal(7450,7500,60),exits[3],At(8280,9160,51));
                 Route("West",2,50,exits[7],At(4860,2060,15),At(4860,2690,16),At(5070,3000),
-                    At(5070,3550,13),At(5070,3860,8));
+                    At(5070,3860,8));
                 Link("West",At(5070,3860),exits[10],2,50,RoadClass.Arterial,bridge:true);
                 Link("West",exits[10],At(5070,4600,21),2,50,RoadClass.Arterial,bridge:true);
                 Link("West",At(5070,4600),At(5200,5260,35),2,50,RoadClass.Arterial,bridge:true);
@@ -63,8 +63,8 @@ namespace Commute.Simulation
                 Route("Dock Lane",1,40,exits[6],At(4120,3180,14),At(4120,3900));
                 Route("Produce",1,40,At(8100,3000),At(7980,3240,21),At(7980,3820));
                 Route("Cold Store",1,40,At(7450,3620),At(7890,3820));
-                Route("Foundry",1,35,At(5070,3000),At(5770,3030,15),At(6150,3210,14),exits[11]);
-                Route("Milk",1,55,At(8800,3000),At(8800,3550,13),At(8800,3820));
+                Route("Foundry",1,35,At(5070,3000),At(5770,3290,15),At(6150,3210,14),exits[11]);
+                Route("Milk",1,55,At(8800,3000),At(8800,3820));
                 Link("Milk",At(8800,3820),At(8800,4130,26),bridge:true);
                 Link("Milk",At(8800,4130),At(8800,4850,11),bridge:true);
                 Route("Milk",1,55,At(8800,4850),At(8640,5320,17));
@@ -72,7 +72,7 @@ namespace Commute.Simulation
                 Route("Milk",1,50,At(8950,5880),At(9160,6240,34),At(8800,6450));
                 Route("Orchard",1,45,At(9160,6240),At(10270,6240,39),At(10350,6540,50));
                 Site("cargo/yard",6150,3820); Site("cargo/dairy",8950,5880);
-                Site("cargo/produce",7980,3240); Site("job/foundry",5770,3030);
+                Site("cargo/produce",7980,3240); Site("job/foundry",5770,3290);
             }
 
             private void Juniper()
@@ -128,7 +128,7 @@ namespace Commute.Simulation
                 Route("West",2,45,At(5400,7100),At(5450,7190));
                 Route("West",2,45,At(5450,8160),exits[4],At(6500,8950,49),At(8280,9160));
                 Route("Clinic",2,45,At(5450,7500),At(6500,7500,66),At(7450,7500));
-                Route("Golf",1,40,At(2430,6450),At(3000,7360,34),At(3990,7750));
+                Route("Golf",1,40,At(3450,6450),At(3490,7330,41),At(3990,7750));
                 Route("Marina",2,40,At(2430,6450),At(2830,7120,28),exits[5],At(3570,8850,49),At(4480,8160));
                 Route("Saddle",1,50,At(9450,6950),At(9300,7690,59),At(9520,8230,66),
                     At(9460,9540,51),At(8280,9160));
@@ -137,7 +137,7 @@ namespace Commute.Simulation
                     At(11140,8910,123),At(10520,9390,86),At(9460,9540));
                 Route("Offices",1,35,At(8800,6450),At(8970,7080,46),At(9330,7290,48),At(9450,6950));
                 Route("Bowl",1,35,At(8280,9160),At(7620,8800,55),At(7450,7500));
-                Site("home/oaks",4480,8160); Site("visit/golf",3000,7360);
+                Site("home/oaks",4480,8160); Site("visit/golf",3490,7330);
                 Site("job/bowl",8280,9160); Site("visit/bowl",7620,8800); Site("job/mercy",7450,7500);
                 Site("job/summit",9450,6950); Site("job/office",9330,7290); Site("job/terrace",8970,7080);
             }

@@ -7,6 +7,8 @@ namespace Commute.Simulation
     // vertices are the approved atlas controls, shared by simulation and presentation.
     public static class BreakwaterLand
     {
+        public static ReadOnlySpan<Vector2> Coastline => Coast;
+        public static ReadOnlySpan<Vector2> Island => Kite;
         private static readonly Vector2[] Coast = {
             new(0,0),new(1050,0),new(940,1200),new(1080,2650),new(900,3520),new(830,4360),
             new(1060,4650),new(1150,4280),new(1220,3720),new(1670,3560),new(2160,3840),

@@ -161,7 +161,7 @@ namespace Commute.Simulation
             }
             RecoveryMeters = RecoveryTarget is not { } target ? 0 :
                 RecoveryCrossing is { } crossing
-                    ? Math.Abs(graph.Rail.DistanceAtZ(crossing.Light, position.Z) - crossing.Along)
+                    ? Math.Abs(graph.Rail.Project(graph.Rail.Breakwater ? crossing.Line : crossing.Light ? 1 : 0, position) - crossing.Along)
                     : Vector3.Distance(position, target);
             return true;
         }
@@ -170,29 +170,30 @@ namespace Commute.Simulation
         {
             var rail = graph.Rail;
             if (rail == null) return false;
-            bool light = position.X > 400;
-            float s = rail.DistanceAtZ(light, position.Z);
-            if (light && (s < 0 || s > rail.LightLength)) return false;
-            var p = rail.Point(light, s, 0);
+            int line = rail.ClosestLine(position);
+            bool light = line != 0;
+            float s = rail.Project(line, position);
+            if (light && (s < 0 || s > rail.LineLength(line))) return false;
+            var p = rail.LinePoint(line, s, 0);
             if (Math.Abs(position.Y - p.Y) > 2.4f ||
-                HorizontalDistance(p, position) > 3.4f + (light ? rail.LoopOffset(s) : 0)) return false;
+                HorizontalDistance(p, position) > 3.4f + (light || rail.Breakwater ? rail.LoopOffset(s) : 0)) return false;
 
             // A platform or parapet can separate a nearby pose from the track.
             // Probe the short access leg to either berth before tracing the line.
             bool OnTrack(Vector3 center) =>
                 HorizontalDistance(position, center) <= 1 && Math.Abs(position.Y - center.Y) < 1.25f ||
                 CanReach != null && CanReach(position, center);
-            if (!OnTrack(rail.Point(light, s)) &&
-                (!light || rail.LoopOffset(s) == 0 || !OnTrack(rail.Point(true, s, -1)))) return false;
+            if (!OnTrack(rail.LinePoint(line, s)) &&
+                (!light && !rail.Breakwater || rail.LoopOffset(s) == 0 || !OnTrack(rail.LinePoint(line, s, -1)))) return false;
 
             // Traced rail is only a distance estimate to known vehicle openings.
             // The route search starts on the crossing's road, never on a track.
             foreach (var crossing in rail.Crossings)
             {
-                if (crossing.Light != light) continue;
+                if (crossing.Light != light || rail.Breakwater && crossing.Line != line && crossing.Id != "L1") continue;
                 float delta = crossing.Along - s;
                 float distance = Math.Abs(delta);
-                if (delta * travel.Z < 0) distance += 90;
+                if (delta * (rail.Breakwater ? Vector3.Dot(travel, rail.LinePoint(line, s+1, 0) - p) : travel.Z) < 0) distance += 90;
                 foreach (var binding in crossing.Lanes)
                 {
                     var lane = graph.Lanes[binding.Lane];

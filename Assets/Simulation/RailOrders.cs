@@ -62,7 +62,7 @@ namespace Commute.Simulation
             // Limit the added delay on *every* crossing under the consist.
             // Interlocks always take precedence over the service target.
             foreach (var gate in Gates)
-                if (gate.Closed && gate.TrainId == t.Id && Tick - gate.WarningTick >= Ticks(t.Light ? 30 : 65))
+                if (gate.Closed && (layout.Breakwater ? gate.Protects(t.Id) : gate.TrainId == t.Id) && Tick - gate.WarningTick >= Ticks(t.Light ? 30 : 65))
                     order.Restored = true;
             if (order.Restored) order.Resume = 0;
         }
