@@ -159,7 +159,9 @@ namespace Commute.Gameplay
                         if (prior.Name != lane.Name || prior.Length < 310) continue;
                         ExpressBoard(prior, prior.Length - 278, guide, "NEXT JUNCTION");
                     }
-                ExpressBoard(lane, Mathf.Max(4, lane.Length - 205), guide,
+                // The Spine North board belongs past the adjacent South flyover.
+                float minStation = exit.Name?.StartsWith("B direct 1/1 ", System.StringComparison.Ordinal) == true ? 34 : 4;
+                ExpressBoard(lane, Mathf.Max(minStation, lane.Length - 205), guide,
                     fork ? "WEST AND EAST  /  FORK AHEAD" : null);
             }
         }
