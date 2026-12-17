@@ -992,6 +992,8 @@ namespace Commute.Simulation
                 var cars = occupancy[id];
                 var position = lane.At(car.Along, out var heading);
                 float along = other.Project(position, out var parallel);
+                if (car.ScheduledTrip && drivingVisits.TryGetValue(car, out var visit) &&
+                    visit.Goal?.Approach.Id == id && along + clearance > visit.Goal.EntryAlong) continue;
                 if (RailExclusion(id, along, other.Speed * 1.2f * duration) ||
                     SplitReserved(id, along, clearance)) continue;
                 if (!mandatory && IncidentRestricts(id, along)) continue;
@@ -1056,7 +1058,7 @@ namespace Commute.Simulation
                 return;
             if (drivingVisits.TryGetValue(car,out var visit) && visit.Goal!=null)
             {
-                if (visit.Goal.Approach.Id==lane.Id) return;
+                if (visit.Goal.Approach.Id == lane.Id && car.Along <= visit.Goal.EntryAlong) return;
                 // If a congestion diversion or missed turn led to the wrong face of a
                 // block, circle to the reserved door rather than retiring at the node.
                 var door=visit.Goal.Approach;
@@ -1082,6 +1084,9 @@ namespace Commute.Simulation
                     car.RouteIndex=0;
                     return;
                 }
+                // Never extend a reserved visit to a random destination.
+                car.Next = RecoverMissedSurfaceTurn(car, lane);
+                return;
             }
             if (CanFinish(car, lane)) return;
             bool extending = lane.To == car.Destination;

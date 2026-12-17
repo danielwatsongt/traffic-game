@@ -244,8 +244,12 @@ namespace Commute.Simulation
                 if(v.Phase==VisitPhase.OnRoad)
                 {
                     var car=v.Car;
-                    if(v.Goal==null || car.Lane!=v.Goal.Approach.Id || car.InJunction)continue;
-                    car.ParkingLimit=v.Goal.EntryAlong;
+                    car.ParkingLimit = float.PositiveInfinity;
+                    if (v.Goal == null || car.InJunction || car.Lane != v.Goal.Approach.Id) continue;
+                    // A lateral move or recovery can put us beyond the driveway.
+                    // Leave the reservation live and circle back via MaintainRoute.
+                    if (car.Along > v.Goal.EntryAlong) continue;
+                    car.ParkingLimit = v.Goal.EntryAlong;
                     if(car.Speed>.15f || Math.Abs(car.Along-car.ParkingLimit)>.25f)continue;
                     bool blocked=false;
                     foreach(var other in movingVisits)
