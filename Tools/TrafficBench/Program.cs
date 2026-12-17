@@ -13,6 +13,11 @@ var city = args.Contains("--breakwater") ? City.Breakwater(Option("--seed", City
     : args.Contains("--sprint-2") ? City.FreewayRevolution(Option("--seed", City.DefaultWorldSeed))
     : City.BuildingTheCity(Option("--seed", City.DefaultWorldSeed), Option("--blocks", 13));
 var graph = city.Bake();
+if (args.Contains("--publish-world"))
+{
+    BreakwaterPackage.Publish(graph, args[Array.IndexOf(args,"--publish-world")+1]);
+    return;
+}
 if (args.Contains("--curb-checks")) { CurbChecks.Run(graph); return; }
 if (args.Contains("--breakwater-guides")) { Environment.ExitCode = BreakwaterGuideChecks.Run(graph); return; }
 if (args.Contains("--breakwater-world")) { BreakwaterWorldChecks.Run(city,graph,args.Contains("--export-atlas") ? args[Array.IndexOf(args,"--export-atlas")+1] : null); return; }

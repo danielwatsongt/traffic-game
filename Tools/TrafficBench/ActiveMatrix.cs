@@ -214,6 +214,7 @@ internal static class ActiveMatrix
             throw new ArgumentOutOfRangeException("Use positive targets and 1..3600 measured seconds.");
         if (traceLanes.Any(id => (uint)id >= graph.Lanes.Length))
             throw new ArgumentOutOfRangeException(nameof(traceLanes), "Lane ID outside this graph.");
+        if (graph.IsBreakwater) Console.WriteLine($"Breakwater package v{BreakwaterManifest.Version} {graph.Manifest.Fingerprint}");
         Console.WriteLine($"Active matrix | seed {seed} | {seconds}s after 600 ticks | director off | fleet on | schedule {parking} | " +
             $"nodes {graph.Nodes.Length}, lanes {graph.Lanes.Length}, lane km {graph.Lanes.Sum(l => l.Length) / 1000:F1}");
         bool passed = true;
