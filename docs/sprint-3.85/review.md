@@ -58,3 +58,33 @@ Build Tools/TrafficBench in Release. Use the following example once per desired 
 Use 120 s release for seed 311. The seed 197 release runs for up to 10,800 s and exits when empty. Compare both to the first 120 seconds on the baseline. Local logs are Logs/compareSEED-TARGET.log. Export fields are defined in the execution record. For the baseline the equivalent observer was run against untouched simulation sources in Logs/Observe. Summing the raw exports reproduced baseline.csv exactly.
 
 For the focused cases replace the active matrix options after --breakwater with --flow-checks or --east-review. The latter drives East with periodic demand and parallel cross-street arrivals. The offsets change only the start of each signal cycle. Legacy --sprint-2 --intersection-review and Breakwater --priority-checks cover competing movements, reopening, asymmetric merges, freight and short-block release.
+
+## When demand stops
+
+The extended seed 197 tests let the original traffic leave under its own power. After 120 seconds 2,927 / 4,845 / 9,711 were still active, versus 2,989 / 4,952 / 9,748 on the baseline. Individual stops over 120 seconds at that point numbered 20 / 71 / 166 versus 0 / 34 / 187. Seed 311 finished the short release with 6 / 16 / 241 such stops versus 8 / 41 / 124. The heavy second seed was worse on that tail measure. Only seed 197 was run to full clearance.
+
+All three extended runs emptied. Light and normal had 1 and 4 still active at +3,000 s and none by +3,600 s. Heavy went from 10,337 at cutoff to 7,421 at +600 s, 3,393 at +1,800 s, 531 at +3,600 s, 42 at +4,800 s and zero before +5,400 s. The harness prints the configured maximum of 10,800 seconds at the end, even on early completion. No ID was deleted to clear a blockage. Finite tests cannot rule out all possible cycles in other demand patterns.
+
+## Safety and repeatability
+
+- Release TrafficBench built without warnings. The formed queue reached 0.25 m/s at ticks 1, 12, 25, 40 and 56 relative to the first green sample. Twenty vehicles entered in 37.4 s under continuous permission. A separate blocked-receiver test let the neighboring lane clear first. The legacy single lane still averaged 1.83 s headway. Earlier rejected builds and the reason for their replacement are recorded in execution.md.
+- The 120 s ordinary-car endurance and separate articulated sweep at 10,000 saw zero illegal turns or sampled overlaps in their respective checks. Freight recorded 912 turns, 52 arrivals, peak articulation 72.1 degrees and maximum center displacement 1.24 m/tick. Sweeps are finite and differ from the rendered physics simulation.
+- 45,536 parking handoffs, 2,000 route parity cases and four physical missed exits passed. The 2,700 s household check at 350 ambient recorded 1,940 departures, 975 parking arrivals and 296 returns home. No household identity failure. The fixture uses a shorter departure window than the matched matrix.
+- At 3,000, two 90 s matrix runs matched. The 60 s zero-intensity and disabled Director traces matched. The 90 s enabled replay matched with six starts under an 1,800 s deadline. This exercises the Director without claiming #81 balance.
+- Green Means Go uses one approved implementation branch. A second comparison after the release fixes supersedes the rejected candidate results. No per-ticket density matrices.
+
+## Windows handoff · Breakwater-Go
+
+Unity 6000.6.12f1, simulation 47aa875, seed 197, Director disabled, 2564 × 990, 60 simulated seconds after the 600-tick warmup. One sequential rendered run per density, alongside other validation. No ticks below target, unsupported samples, elevation errors, visible removals or proxy errors. These short runs establish real-time pace on this machine, not a guarantee for a whole session or other hardware.
+
+| Ambient | Mean simulation step ms | Frame p95 ms | Run time s |
+|---|---:|---:|---:|
+|3,000|5.33|10.79|59.69|
+|5,000|8.90|14.73|59.69|
+|10,000|15.79|23.95|59.71|
+
+The street audit passed 191,373 surface and connector samples and 1,906 express checks. All 203 signal heads matched across 31 signal groups and 453,120 movement states. Rail passed all nine gates. Coast recovery passed four of four. Workplace passed with an available bay. Full-lot behavior still needs human QA.
+
+Both scripted manual-physics drives started fresh at 3,000 with the same traffic seed and the Director disabled. Freeway reached work over 11.44 km in 836.7 simulated seconds. Backroads took 1,133.7 s over 8.32 km, including a long wait on School. Each recorded one incident and one recovery. The requested acceleration was 20×, achieved 3.03× and 3.24× under concurrent load. This shows a viable longer but faster option for these inputs. The owner should judge lane readability, fairness and enjoyment.
+
+Exact runtime checks passed 154/154 EditMode and 39/39 PlayMode. Logs are local in Logs/go-edit.xml, Logs/go-play.xml, Logs/Breakwater-20261217-134910-271, Logs/go-freeway.log and Logs/go-backroads.log. SHA-256 of Commute.Simulation.dll is C9E86F4020AB87BB42FF4C0F94BCBCF22148F98EB5944868FE6F22D6612C7D78.
