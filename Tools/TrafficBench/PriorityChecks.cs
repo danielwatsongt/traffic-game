@@ -2,9 +2,48 @@
 
 internal static class PriorityChecks
 {
+    private static void UnequalTapers(RoadNetwork graph)
+    {
+        int checkedMerges = 0;
+        foreach (var lane in graph.Lanes)
+        {
+            var pair = graph.FeederLanes[lane.Id];
+            if (pair.Length != 2 || !graph.Trips.MergeNames.ContainsKey(lane.From)) continue;
+            var ramp = graph.Lanes[pair[0]];
+            var main = graph.Lanes[pair[1]];
+            float delta = graph.Movement(main.Id, lane.Id).Length - graph.Movement(ramp.Id, lane.Id).Length;
+            if (Math.Abs(delta) < 10) continue;
+            if (delta < 0) (main, ramp) = (ramp, main);
+            var sim = new Traffic(graph, 197, 0) { NaturalWalkers = false };
+            Driver Queue(Lane approach, float distance, float desired)
+            {
+                var driver = new Driver { Id = sim.Drivers.Count + 1, Lane = approach.Id, Next = lane.Id,
+                    Along = approach.Length - distance, Desired = desired, Headway = 1.5f,
+                    Route = new[] { lane.Id }, Destination = lane.To };
+                sim.Drivers.Add(driver);
+                return driver;
+            }
+            // Reproduce the direct feeder starvation under a creeping stream.
+            // Previously the truck waited for all twelve, even with a clear zipper.
+            for (int i = 0; i < 12; i++) Queue(main, 7 * i, .09f);
+            var rig = Queue(ramp, Math.Abs(delta) + 7, 1);
+            rig.Kind = VehicleKind.Semi;
+            var origin = ramp.At(rig.Along, out var heading);
+            rig.Rig = new FreightRig(ramp.From, true, 1, origin, heading);
+            for (int tick = 0; tick < 1200 && !rig.InJunction; tick++) sim.Step(Array.Empty<Obstacle>());
+            int preceding = sim.Drivers.Count(d => d != rig && (d.InJunction || d.Lane != main.Id));
+            if (!rig.InJunction || rig.Next != lane.Id || preceding < 1 || preceding >= 12)
+                throw new InvalidOperationException($"Asymmetric zipper failed on {ramp.Id}->{lane.Id} after {preceding} cars.");
+            checkedMerges++;
+        }
+        if (checkedMerges == 0) throw new InvalidOperationException("Missing asymmetric zipper fixture.");
+        Console.WriteLine($"Checked {checkedMerges} unequal merge tapers with a waiting tractor.");
+    }
+
     public static void Run(RoadNetwork graph)
     {
         if (!graph.IsBreakwater) throw new InvalidOperationException("Use --breakwater.");
+        UnequalTapers(graph);
         var side = graph.Lanes.Single(l => l.Name == "Store exit" && graph.Controls[l.To] == Control.Priority);
         var major = graph.Incoming[side.To].Select(id => graph.Lanes[id]).Where(l => l.Class == RoadClass.Arterial).ToArray();
         var exits = graph.LegalMovements[side.Id].Select(id => graph.Lanes[id])

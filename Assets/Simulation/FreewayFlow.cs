@@ -261,15 +261,31 @@ namespace Commute.Simulation
         private Driver CompetingFeeder(Driver car, Lane approach, float distance)
         {
             if (!IsZipperMerge(approach.To, car.Next)) return null;
-            float eta = distance / Math.Max(5, car.Speed);
-            if (eta > 3.5f) return null;
+            float entryEta = distance / Math.Max(5, car.Speed);
+            if (entryEta > 3.5f && (!Network.IsBreakwater || car.ObservedSpeed >= 5)) return null;
             foreach (int id in Network.FeederLanes[car.Next])
             {
                 if (id == approach.Id || occupancy[id].Count == 0) continue;
                 var other = occupancy[id][occupancy[id].Count - 1];
                 if (other.Lane != id || other.Next != car.Next || other.InJunction) continue;
                 float remaining = Network.Lanes[id].Length - Station(other, id);
+                float eta = entryEta;
                 float otherEta = remaining / Math.Max(5, other.ObservedSpeed);
+                if (Network.IsBreakwater && car.ObservedSpeed < 5 && other.ObservedSpeed < 5 &&
+                    Network.FeederLanes[car.Next].Length == 2)
+                {
+                    // A queue on a longer taper can hold a short-side truck
+                    // well behind its entrance. Compare the two fronts relative
+                    // to their shared receiving lane so both get a zipper turn.
+                    float offset = Network.Movement(approach.Id, car.Next).Length -
+                        Network.Movement(id, car.Next).Length;
+                    if (Math.Abs(offset) > CarLength)
+                    {
+                        eta = Math.Max(0, distance + Math.Min(0, offset)) / 5;
+                        otherEta = Math.Max(0, remaining - Math.Max(0, offset)) / 5;
+                    }
+                }
+                if (eta > 3.5f) continue;
                 if (otherEta > 3.5f || otherEta > eta + 1.65f) continue;
                 if (eta > otherEta + 1.65f || lastMergeFeeder[car.Next] == approach.Id ||
                     lastMergeFeeder[car.Next] < 0 &&
