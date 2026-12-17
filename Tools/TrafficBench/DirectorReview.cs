@@ -188,6 +188,13 @@ internal static class DirectorReview
                 if (preparing > 2 || d.Active.Count - preparing > 3 || d.Reserved < 0 || d.Balance < 0 || sim.Active > count)
                     throw new InvalidOperationException($"Lifecycle violation at tick {i + 1}");
                 if (offers.Pending != null && offers.Pending != priorCard) cards++;
+                if (args.Contains("--trace") && priorCard != offers.Pending)
+                {
+                    string change = offers.Pending == null
+                        ? $"closed revision={gps.RouteRevision} previous={priorCard.Revision} reason={offers.Rejection}"
+                        : $"opened savings={offers.Pending.Savings:F1}s revision={gps.RouteRevision}";
+                    Console.WriteLine($"CARD tick={i + 1} {change}");
+                }
                 priorCard = offers.Pending;
                 if (gps.HasEta) peakError = Math.Max(peakError, Math.Abs(gps.Eta - gps.ActualEta));
                 Mix(ref guidance, BitConverter.SingleToInt32Bits(gps.Eta));

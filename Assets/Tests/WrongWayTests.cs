@@ -152,6 +152,30 @@ namespace Commute.Tests
         }
 
         [Test]
+        public void CenteredApproachHasRepeatableMixedTimingAndDirections()
+        {
+            var graph = Street(RoadClass.Local);
+            (int tick, int direction) Run(int seed)
+            {
+                var t = new Traffic(graph, seed, 1) { InitialFill = false };
+                var car = new Driver { Id = 7, Lane = 1, Along = 70, Speed = 14, Desired = 1,
+                    Headway = 1.2f, Courtesy = .5f, Route = new[] { 2 }, Destination = graph.Work };
+                t.Drivers.Add(car);
+                for (int i = 0; i < 78; i++)
+                {
+                    Drive(t, 210 - i);
+                    if (car.AvoidanceOffset != 0) return (i, Math.Sign(car.AvoidanceOffset));
+                }
+                return (-1, 0);
+            }
+            var runs = Enumerable.Range(190, 20).Select(Run).ToArray();
+            Assert.That(runs, Is.EqualTo(Enumerable.Range(190, 20).Select(Run).ToArray()));
+            Assert.That(runs.Any(r => r.direction == 0), "Some drivers should brake in lane");
+            Assert.That(runs.Any(r => r.direction < 0) && runs.Any(r => r.direction > 0));
+            Assert.That(runs.Select(r => r.tick).Distinct().Count(), Is.GreaterThan(5));
+        }
+
+        [Test]
         public void DriversBrakeAndSteerDifferentlyEvenWithoutADirector()
         {
             var graph = Street(RoadClass.Ramp);

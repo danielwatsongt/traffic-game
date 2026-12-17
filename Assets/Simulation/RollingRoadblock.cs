@@ -60,7 +60,15 @@ namespace Commute.Simulation
             {
                 if (++links > 5) break;
                 var path = Network.Lanes[leg.EntryLane];
-                if (!PairRoad(path) || path.Speed < 14 || c.Speed < path.Speed * .78f) continue;
+                // Count pavement even when an adjacent lane has no eligible partner.
+                int through = 0;
+                foreach (int laneId in Network.Outgoing[path.From])
+                {
+                    var lane = Network.Lanes[laneId];
+                    if (lane.Road == path.Road && lane.To == path.To && !lane.Auxiliary &&
+                        !lane.LeftPocket && !Network.PlayerOnly(lane)) through++;
+                }
+                if (through != 2 || !PairRoad(path) || path.Speed < 14 || c.Speed < path.Speed * .78f) continue;
                 bool here = Network.Lanes[c.Lane].Road == path.Road && Network.Lanes[c.Lane].From == path.From;
                 if (!here && (!c.Corridor.TryArrival(path.Id, 0, out var arrival) || arrival.Likely > 8)) break;
                 foreach (int id in Network.LaneChanges[path.Id])

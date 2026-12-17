@@ -14,6 +14,20 @@ namespace Commute.Simulation
         public int HeadOnReactions { get; private set; }
         public int PullOvers { get; private set; }
         public Func<Driver, Vector3, Vector3, bool> EvasionClear;
+        private readonly int responseSeed;
+
+        // Stable per driver, independent of update order and traffic RNG draws.
+        private float Response(int id, uint salt)
+        {
+            unchecked
+            {
+                uint x = (uint)responseSeed ^ (uint)id * 0x9e3779b9u ^ salt;
+                x = (x ^ (x >> 16)) * 0x7feb352du;
+                x = (x ^ (x >> 15)) * 0x846ca68bu;
+                return (x ^ (x >> 16)) / 4294967296f;
+            }
+        }
+
         private float closingSpeed, playerOffset;
         private int lastClosingTick = -100;
 
@@ -90,7 +104,11 @@ namespace Commute.Simulation
                 _ => Math.Clamp(.7f * car.Courtesy + .3f * (car.Headway - 1), 0, 1)
             };
             float ttc = Math.Max(0, gap - 5) / Math.Max(1, closing);
-            if (ttc > 2.1f + 2.4f * caution && car.HeadOnResponse == null) return acceleration;
+            float notice = 1.55f + 1.65f * caution + 1.3f * Response(car.Id, 1);
+            float delay = (.15f + .85f * Response(car.Id, 2)) * (1 - .75f * caution);
+            if (ttc > Math.Max(.85f, notice - delay) && car.HeadOnResponse == null) return acceleration;
+            float resolve = Response(car.Id, 3);
+            car.EvasionRate = 1.05f + .68f * resolve;
             if (car.HeadOnResponse == null) HeadOnReactions++;
             bool panic = style == DrivingStyle.Distracted || style == DrivingStyle.Indecisive;
             car.HeadOnResponse = panic ? "Panic braking" : "Yielding to oncoming car";
@@ -106,28 +124,39 @@ namespace Commute.Simulation
             if (car.PreviousLane >= 0 || car.SurfaceCommitted || car.Splitting || car.Motorcycle ||
                 IncidentHold(car) || SplitReserved(car.Lane, car.Along, 25) ||
                 RailExclusion(car.Lane, car.Along, 25) || car.Along < 10 || lane.Length - car.Along < 12 ||
-                gap < 5 || panic && ttc > 1.25f) return acceleration;
+                gap < 5 || resolve < .16f && caution < .6f || panic && ttc > 1.25f ||
+                ttc > notice - delay - (1 - resolve) * (1 - caution) * 1.1f && ttc > .75f) return acceleration;
 
             // Move away from the player's line. Stay within the lane except on
             // the paved outside shoulder of a ramp. Never cross a neighboring lane.
-            int sign = playerOffset > .35f ? -1 : 1;
-            float shoulder = sign > 0 && lane.Class == RoadClass.Ramp && Network.OutsideLane[lane.Id] == lane.Id
-                ? Network.Constraints(lane.Id, car.Along).Shoulder : 0;
-            float room = lane.Width * .5f + shoulder - car.Width * .5f - .38f;
-            float offset = sign * Math.Min(Math.Max(0, room), .55f + 1.65f * caution);
-            if (sign * (offset - car.LaneOffset) <= 0 || car.Evasion * sign < 0) return acceleration;
-            var target = LanePose(lane, car.Along, offset, out var bearing);
-            if (EvasionClear != null && !EvasionClear(car, target, bearing)) return acceleration;
-            car.EvasionTarget = offset - car.LaneOffset;
-            car.HeadOnResponse = "Pulling aside";
+            int sign = car.Evasion != 0 ? Math.Sign(car.Evasion) :
+                Math.Abs(playerOffset) > .35f ? -Math.Sign(playerOffset) :
+                lane.Class == RoadClass.Ramp && caution > .8f ? 1 :
+                Response(car.Id, 4) < .5f ? -1 : 1;
+            if (TrySide(sign) || car.Evasion != 0 || Math.Abs(playerOffset) > .35f) return acceleration;
+            TrySide(-sign);
             return acceleration;
+
+            bool TrySide(int sign)
+            {
+                float shoulder = sign > 0 && lane.Class == RoadClass.Ramp && Network.OutsideLane[lane.Id] == lane.Id
+                    ? Network.Constraints(lane.Id, car.Along).Shoulder : 0;
+                float room = lane.Width * .5f + shoulder - car.Width * .5f - .38f;
+                float offset = sign * Math.Min(Math.Max(0, room), .55f + 1.65f * caution);
+                if (sign * (offset - car.LaneOffset) <= 0 || car.Evasion * sign < 0) return false;
+                var target = LanePose(lane, car.Along, offset, out var bearing);
+                if (EvasionClear != null && !EvasionClear(car, target, bearing)) return false;
+                car.EvasionTarget = offset - car.LaneOffset;
+                car.HeadOnResponse = "Pulling aside";
+                return true;
+            }
         }
 
         private void SteerAside(Driver car, float progress)
         {
             // Couple lateral movement to actual rolling distance. No sideways
             // sliding while stopped. The lane pose tapers to zero at junctions.
-            float max = Math.Min(1.65f * Dt, .17f * progress);
+            float max = Math.Min(car.EvasionRate * Dt, .17f * progress);
             float step = Math.Clamp(car.EvasionTarget - car.Evasion, -max, max);
             if (car.Evasion == 0 && step != 0) PullOvers++;
             car.Evasion += step;

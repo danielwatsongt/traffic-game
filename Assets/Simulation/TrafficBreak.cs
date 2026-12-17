@@ -189,14 +189,46 @@ namespace Commute.Simulation
             var other = Network.Lanes[id];
             other.Project(position, out var target);
             float span = Math.Max(1, (run.End - run.Start) * .88f);
-            float angle = Math.Clamp((bike.Along - run.Start) / span, 0, 1) * 2 * MathF.PI;
+            // Repeat the traverse on longer braking runs. Distance-based phase
+            // keeps the bike stationary at rest and tangent to its actual path.
+            int cycles = Math.Clamp((int)(span / 48), 1, 3);
+            float angle = Math.Clamp((bike.Along - run.Start) / span, 0, 1) * 2 * cycles * MathF.PI;
             float remaining = run.Releasing == 0 ? 1 : Math.Clamp(1 - (Tick - run.Releasing) / 56f, 0, 1);
             var offset = (target - position) * (remaining * remaining * (3 - 2 * remaining));
             position += offset * (.5f - .5f * MathF.Cos(angle));
-            forward = Vector3.Normalize(forward + offset * (MathF.PI / span * MathF.Sin(angle)));
+            forward = Vector3.Normalize(forward + offset * (cycles * MathF.PI / span * MathF.Sin(angle)));
         }
 
         private float BreakBraking => 1.55f + Math.Clamp(Fleet.PoliceIntensity, 0, 1) * .85f;
+
+        // Count actual followers on the confirmed approach, once per vehicle
+        // even during a lane change. Prefer a screen in both through lanes.
+        private int PatrolRank(DirectorContext c, Lane target, float station)
+        {
+            int count = 0;
+            bool sameLane = false, adjacent = false;
+            foreach (var leg in c.Corridor.Legs)
+            {
+                var link = Network.Lanes[leg.EntryLane];
+                bool last = link.Road == target.Road && link.From == target.From;
+                foreach (int id in Network.Outgoing[link.From])
+                {
+                    var lane = Network.Lanes[id];
+                    if (lane.Road != link.Road || lane.To != link.To || lane.Auxiliary) continue;
+                    foreach (var car in occupancy[id])
+                    {
+                        if (car.Lane != id || car.InJunction || car.Displaced || car.Motorcycle) continue;
+                        if (link.Id == c.Lane && car.Along <= c.Along * lane.Length / link.Length) continue;
+                        if (last && car.Along >= station * lane.Length / target.Length) continue;
+                        if (last && lane.Id == target.Id) sameLane = true;
+                        if (last && lane.Id != target.Id) adjacent = true;
+                        count++;
+                    }
+                }
+                if (last) break;
+            }
+            return count == 0 ? 0 : 10 - Math.Min(9, Math.Abs(count - 4)) + (sameLane && adjacent ? 2 : 0);
+        }
 
         internal Intervention ProposeTrafficBreak(DirectorContext c, out string blocker)
         {
@@ -207,13 +239,21 @@ namespace Commute.Simulation
             if (dispatch != null || rollingBreak != null || Tick < nextBreak) return null;
             blocker = "Confirming route";
             if (!c.Corridor.Confirmed) return null;
+            Intervention preferred = null;
+            int rank = -1;
+            void Consider(Lane lane, float setup, float end, Driver officer, Approach approach, float pace)
+            {
+                int score = PatrolRank(c, lane, setup);
+                if (score <= rank) return;
+                rank = score;
+                preferred = StagePatrol(lane, end, officer, approach, pace);
+            }
             foreach (var officer in Drivers)
             {
                 if (officer.Kind != VehicleKind.Police || RecentlyMissed(officer) || !c.Corridor.Contains(officer.Lane)) continue;
                 var plan = PrepareBreak(officer);
                 if (!TimedBreak(c, plan)) continue;
-                blocker = null;
-                return StagePatrol(Network.Lanes[officer.Lane], plan.End, officer, null, officer.Desired);
+                Consider(Network.Lanes[officer.Lane], plan.Start, plan.End, officer, null, officer.Desired);
             }
 
             blocker = "Need two through lanes and braking room";
@@ -244,15 +284,15 @@ namespace Commute.Simulation
                         float travel = (setup - officer.Along) / speed;
                         if (eta.Late < travel + speed / BreakBraking * .5f ||
                             eta.Likely > travel + speed / BreakBraking + Fleet.PoliceHoldTicks * Dt + 3) continue;
-                        blocker = null;
-                        return StagePatrol(lane, end, officer, null, officer.Desired);
+                        Consider(lane, setup, end, officer, null, officer.Desired);
                     }
                     // Keep a few metres of tolerance for tick granularity,
                     // traffic and the ready check when a longer link exists.
                     bool narrow = lane.Length < 95 + AdvanceDistance(13.4f) + 135 + 20;
-                    if (fallback != null || narrow && narrowWindow != null) continue;
+                    if (rank >= 11 || narrow && narrowWindow != null) continue;
                     for (float setup = 96; setup < lane.Length - 180; setup += 125)
                     {
+                        if (PatrolRank(c, lane, setup) <= Math.Max(rank, fallback != null ? 0 : -1)) continue;
                         foreach (float pace in PatrolPaces)
                         {
                             float speed = Math.Max(13.4f, lane.Speed * pace);
@@ -277,16 +317,15 @@ namespace Commute.Simulation
                                 !Network.Lanes[c.Lane].Freeway &&
                                 (setup > lane.Length * .4f || staging.Seconds > 80)) continue;
                             if (!ReserveSlot(false)) { blocker = "No hidden population slot"; break; }
-                            var candidate = StagePatrol(lane, end, null, staging, speed / lane.Speed);
-                            if (narrow) narrowWindow = candidate;
-                            else fallback = candidate;
+                            if (narrow) narrowWindow = StagePatrol(lane, end, null, staging, speed / lane.Speed);
+                            else Consider(lane, setup, end, null, staging, speed / lane.Speed);
                             break;
                         }
-                        if (fallback != null || narrow && narrowWindow != null) break;
+                        if (rank >= 11 || narrow && narrowWindow != null) break;
                     }
                 }
             }
-            fallback ??= narrowWindow;
+            fallback = preferred ?? fallback ?? narrowWindow;
             if (fallback != null) blocker = null;
             return fallback;
         }
@@ -615,6 +654,17 @@ namespace Commute.Simulation
                     if (last.Fast > latest) return Abort("player cannot reach sweep before release");
                 }
                 if (staging?.Overtake == true && officer.Speed > 30)
+                {
+                    effect.Phase = "Approaching";
+                    return EffectState.Pending;
+                }
+                // A staged officer may arrive on the selected link well before
+                // the chosen group. Keep rolling to the planned launch station
+                // when traffic is still between that station and the officer.
+                float launch = end - AdvanceDistance(target.Speed * pace);
+                if (staging != null && !staging.Overtake && officer.Along + 10 < launch &&
+                    launch + AdvanceDistance(officer.Speed) + 135 <= lane.Length &&
+                    PatrolRank(frame, lane, launch) > PatrolRank(frame, lane, officer.Along))
                 {
                     effect.Phase = "Approaching";
                     return EffectState.Pending;

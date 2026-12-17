@@ -63,6 +63,7 @@ namespace Commute.Simulation
         public float Length => Motorcycle ? 2.1f : Kind == VehicleKind.Truck ? 5f : Traffic.CarLength;
         public float Width => Motorcycle ? .76f : Kind == VehicleKind.Truck ? 2.08f : 1.85f;
         internal float FollowingGapVariation, LaneOffset;
+        internal float EvasionRate;
         internal float Evasion, EvasionTarget, EvasionSlope;
         internal float PairSpeed, PairTrim, PairGoal;
         public string HeadOnResponse { get; internal set; }
@@ -139,6 +140,7 @@ namespace Commute.Simulation
                 }
             InitializeRail(seed);
             denseCity = network.Lanes.Any(lane => lane.Class != RoadClass.Unclassified);
+            responseSeed = seed;
             random = new Random(seed);
             occupancy = network.Lanes.Select(_ => new List<Driver>()).ToArray();
             stationOrder = network.Lanes.Select(lane => new Comparison<Driver>((a, b) =>

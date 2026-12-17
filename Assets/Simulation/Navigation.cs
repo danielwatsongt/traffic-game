@@ -324,6 +324,21 @@ namespace Commute.Simulation
             Publish();
         }
 
+        // Retain the committed approach, including lane changes and any
+        // in-progress connector. Search from the exact next entry lane.
+        internal PlayerRoute FindLaterAlternative(int prefix)
+        {
+            var active = ActiveRoute;
+            if (active == null || prefix < 1 || prefix >= active.Legs.Count - 1) return null;
+            var suffix = routing.Search(ReportedTraffic, active.Legs[prefix].EntryLane, 0, -1, -1, null, null);
+            if (suffix == null) return null;
+            var legs = active.Legs.Take(prefix).Concat(suffix.Legs).ToArray();
+            var visited = new HashSet<int>();
+            foreach (var leg in legs)
+                if (!visited.Add(graph.Lanes[leg.EntryLane].From)) return null;
+            return new PlayerRoute(graph, Array.AsReadOnly(legs), active.StartAlong, active.FirstConnectorRemaining);
+        }
+
         private PlayerRoute Search(RoutePreference? preference) =>
             routing.Search(ReportedTraffic, currentLane, currentAlong, connectorTarget, connectorRemaining, preference, laneChange);
 

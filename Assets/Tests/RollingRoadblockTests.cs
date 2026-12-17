@@ -7,14 +7,14 @@ namespace Commute.Tests
 {
     public sealed class RollingRoadblockTests
     {
-        private static Traffic Freeway(int existing, bool hidden = true)
+        private static Traffic Freeway(int existing, bool hidden = true, int width = 2)
         {
             var city = new City();
             city.Home = city.Junction(0, 0, Control.Priority);
             int mid = city.Junction(0, 1400, Control.Priority);
             city.Work = city.Junction(0, 2200, Control.Priority);
-            city.Road(city.Home, mid, 25, lanes: 2, freeway: true, oneWay: true, roadClass: RoadClass.Freeway);
-            city.Road(mid, city.Work, 25, lanes: 2, freeway: true, oneWay: true, roadClass: RoadClass.Freeway);
+            city.Road(city.Home, mid, 25, lanes: width, freeway: true, oneWay: true, roadClass: RoadClass.Freeway);
+            city.Road(mid, city.Work, 25, lanes: width, freeway: true, oneWay: true, roadClass: RoadClass.Freeway);
             var t = new Traffic(city.Bake(), 197, 0) { InitialFill = false, OutsideCamera = _ => hidden };
             for (int i = 0; i < existing; i++)
                 t.Drivers.Add(new Driver { Id = 200 + i, Lane = i, Along = 165 + i * 5, Speed = 23 + i,
@@ -38,6 +38,16 @@ namespace Commute.Tests
             t.Step(Array.Empty<Obstacle>());
             t.Target = capacity;
             d.Step(t, 0, at, speed, 600);
+        }
+
+        [Test]
+        public void EmptyThirdThroughLaneRulesOutAPair()
+        {
+            var t = Freeway(0, width: 3);
+            var d = Director(true);
+            for (int i = 0; i < 50; i++) Observe(t, d, 80, 25);
+            Assert.That(t.Active, Is.Zero);
+            Assert.That(d.Active.Count, Is.Zero);
         }
 
         [TestCase(0, false)]

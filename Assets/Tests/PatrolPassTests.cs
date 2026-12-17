@@ -40,6 +40,38 @@ namespace Commute.Tests
             d.Step(t, 0, station, speed, 600);
         }
 
+        [Test]
+        public void PatrolPrefersFourFollowersAndSweepsRepeatedly()
+        {
+            var t = Freeway(false);
+            var d = Police(true);
+            Driver Add(int lane, float station, VehicleKind kind = default)
+            {
+                var car = new Driver { Id = 100 + t.Drivers.Count, Kind = kind, Lane = lane,
+                    Along = station, Speed = 24, Desired = 1, Headway = 1.2f,
+                    Route = new[] { 2 + lane }, Destination = t.Network.Work };
+                t.Drivers.Add(car);
+                return car;
+            }
+            Add(0, 180, VehicleKind.Police);
+            for (int i = 0; i < 4; i++) Add(i % 2, 235 + 24 * i);
+            var far = Add(0, 375, VehicleKind.Police);
+            int crosses = 0;
+            bool across = false;
+            for (int i = 0; i < 350; i++)
+            {
+                Drive(t, d, Math.Min(140, 100 + i), 24);
+                if (t.Breaks == 0) continue;
+                t.Pose(far, out var p, out _);
+                var center = t.Network.Lanes[0].At(far.Along, out _);
+                bool other = Math.Abs(p.X - center.X) > 2;
+                if (other && !across) crosses++;
+                across = other;
+            }
+            Assert.That(crosses, Is.GreaterThanOrEqualTo(2), d.Export());
+            Assert.That(t.PeakBreakQueue, Is.GreaterThanOrEqualTo(3));
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void EmptyFreewayRequiresARealPassBeforeTheSweep(bool manual)

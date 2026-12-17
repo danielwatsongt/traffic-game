@@ -88,6 +88,10 @@ namespace Commute.Simulation
                 float severity = c.Severity;
                 int duration = mode == Mode.Detour ? 600 : 120 + (int)(severity * 160);
                 var effect = new Intervention($"GPS at lane {c.Lane}", Name, duration, null, null);
+                // Give an early opportunity to evaluate a fork before the
+                // approach is committed. Leave physical power scoring intact.
+                bool intenseDetour = mode == Mode.Detour && severity >= .88f;
+                if (intenseDetour) effect.Priority = 3;
                 RouteOffer card = null;
                 TrafficSample published = null;
                 string detour = "";
@@ -117,9 +121,12 @@ namespace Commute.Simulation
                                 if (road.Count == (mode == Mode.Detour ? 12 : 6)) break;
                             }
                             float factor = mode == Mode.Detour ? .52f + .52f * severity : .18f + .32f * severity;
+                            // Leave a small margin for sample drift above the normal
+                            // savings threshold. Revalidate both costs every update.
+                            int forecastCap = intenseDetour ? 20 : 16;
                             provider.filter = source => source.WithCosts((id, lane) =>
                                 road.Contains(graph.Lanes[id].Road)
-                                ? lane.CostSeconds + Math.Min(16, factor * lane.CostSeconds)
+                                ? lane.CostSeconds + Math.Min(forecastCap, factor * lane.CostSeconds)
                                 : lane.CostSeconds);
                         }
                         gps.RefreshReport();
@@ -128,7 +135,8 @@ namespace Commute.Simulation
                             // An offer must actually be worse at the moment of issue. Only the
                             // normal offer controller can authorize, show or accept a detour.
                             int plans = 0, alignedCount = 0, worse = 0;
-                            string rejection = "no slower legal route within 90s";
+                            int limit = intenseDetour ? 150 : 90;
+                            string rejection = $"no slower legal route within {limit}s";
                             void TryCandidate(PlayerRoute candidate)
                             {
                                 if (offers.Pending != null || candidate == null) return;
@@ -137,7 +145,7 @@ namespace Commute.Simulation
                                 if (aligned == null) return;
                                 alignedCount++;
                                 float truth = gps.EstimateRouteSeconds(gps.ActualTraffic, aligned);
-                                if (truth <= gps.ActualEta || truth > gps.ActualEta + 90) return;
+                                if (truth <= gps.ActualEta || truth > gps.ActualEta + limit) return;
                                 worse++;
                                 offers.Propose(aligned, offers.LastNow, context.Speed);
                                 rejection = offers.Rejection;
@@ -146,6 +154,9 @@ namespace Commute.Simulation
                             }
                             foreach (var plan in gps.Plans) TryCandidate(plan);
                             if (offers.Pending == null) TryCandidate(gps.FindFastestRoute());
+                            if (intenseDetour)
+                                for (int prefix = 1; prefix <= 4 && offers.Pending == null; prefix *= 2)
+                                    TryCandidate(gps.FindLaterAlternative(prefix));
                             card = offers.Pending;
                             if (card == null)
                             {

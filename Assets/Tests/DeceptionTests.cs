@@ -45,6 +45,39 @@ namespace Commute.Tests
             Assert.That(gps.DisplayedEta, Is.EqualTo(gps.ActualEta));
         }
 
+        [TestCase(75, false)]
+        [TestCase(100, true)]
+        public void LongLegalDetourRequiresHighIntensity(int intensity, bool expected)
+        {
+            // Ten sections at 6.5 m/s instead of 10 m/s cost about 100 seconds.
+            var nodes = Enumerable.Range(0, 12).Select(i => new Vector3(200 * i, 0, 0))
+                .Concat(Enumerable.Range(2, 9).Select(i => new Vector3(200 * i, 0, 40))).ToArray();
+            Lane Link(int id, int from, int to, float speed)
+            {
+                var offset = 5 * Vector3.Normalize(nodes[to] - nodes[from]);
+                return new Lane(id, from, to, id, -1, 0, new[] { nodes[from] + offset, nodes[to] - offset },
+                    4, speed, false, RoadClass.Arterial);
+            }
+            var lanes = Enumerable.Range(0, 11).Select(i => Link(i, i, i + 1, 10))
+                .Concat(Enumerable.Range(11, 10).Select(i => Link(i, i == 11 ? 1 : i,
+                    i == 20 ? 11 : i + 1, 6.5f))).ToArray();
+            var graph = new RoadNetwork(nodes, lanes, Enumerable.Repeat(Control.Priority, nodes.Length).ToArray(), 0, 11);
+            var traffic = new Traffic(graph, 197, 0);
+            var director = new GodDirector(197, new Opportunity());
+            var gps = new Navigation(graph, new DirectorReporting(director));
+            var offers = new RouteOffers(gps);
+            director.Command("ClearSolo", "gps.offer");
+            director.Command("Intensity", value: intensity);
+            traffic.Step(Array.Empty<Obstacle>());
+            gps.Update(traffic, 0, 180, 0);
+            float original = gps.ActualEta;
+            director.Step(traffic, 0, 10, 10, 900, gps, offers);
+            Assert.That(offers.Pending != null, Is.EqualTo(expected), director.Export());
+            if (!expected) return;
+            Assert.That(offers.TryAccept(offers.Pending, 1, 10), Is.True);
+            Assert.That(gps.ActualEta - original, Is.InRange(90f, 150f));
+        }
+
         [TestCase("accept")]
         [TestCase("decline")]
         [TestCase("expire")]
