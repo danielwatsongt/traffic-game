@@ -11,6 +11,7 @@ namespace Commute.Simulation
         public readonly int Id, From, To, Road, Adjacent, Side;
         public readonly Vector3[] Points;
         public readonly float[] Distances;
+        private readonly Vector3[] headings;
         private const int BlockSize = 12;
         private readonly (Vector3 min, Vector3 max)[] bounds;
         public readonly float Width, Speed;
@@ -28,8 +29,17 @@ namespace Commute.Simulation
             Id = id; From = from; To = to; Road = road; Adjacent = adjacent; Side = side;
             Points = points; Width = width; Speed = speed; Freeway = freeway; Class = roadClass;
             Distances = new float[points.Length];
+            // Signals, yielding drivers and views repeatedly sample the same
+            // baked tangent. Use the original segment vector, not a rounded
+            // difference in cumulative distances, for exact heading parity.
+            // Dense connector samples (id -1) are traversed briefly. Caching
+            // all of them would allocate several MiB for seldom-read entries.
+            if (id >= 0) headings = new Vector3[points.Length];
             for (int i = 1; i < points.Length; i++)
+            {
                 Distances[i] = Distances[i - 1] + Vector3.Distance(points[i - 1], points[i]);
+                if (headings != null) headings[i] = Vector3.Normalize(points[i] - points[i - 1]);
+            }
             if (points.Length > BlockSize + 1)
             {
                 bounds = new (Vector3, Vector3)[(points.Length - 2) / BlockSize + 1];
@@ -59,7 +69,7 @@ namespace Commute.Simulation
             distance = Math.Clamp(distance, 0, Length);
             int i = distance <= 0 ? 1 : distance >= Length ? Points.Length - 1 : Array.BinarySearch(Distances, distance);
             i = Math.Clamp(i < 0 ? ~i : i, 1, Points.Length - 1);
-            forward = Vector3.Normalize(Points[i] - Points[i - 1]);
+            forward = headings != null ? headings[i] : Vector3.Normalize(Points[i] - Points[i - 1]);
             return Points[i - 1] + forward * (distance - Distances[i - 1]);
         }
 
@@ -127,7 +137,8 @@ namespace Commute.Simulation
         public readonly RegionalTrips Trips;
         public float VisibilityDistance => Trips == null ? 700 : 1150;
         private readonly float secondsPerMeter;
-        private readonly Dictionary<(int, int), Lane> movements = new();
+        private readonly Lane[] movements;
+        private readonly int[] movementStart, departureIndex;
         private readonly Dictionary<(int, int, int, int), bool> conflicts = new();
         private readonly Dictionary<(int, int), (Vector3 point, Vector2 heading)[]> sweptPaths = new();
 
@@ -194,7 +205,13 @@ namespace Commute.Simulation
         }
 
         // Sampled, arc-length parameterized movement between two actual lane mouths.
-        public Lane Movement(int incoming, int outgoing) => movements[(incoming, outgoing)];
+        public Lane Movement(int incoming, int outgoing)
+        {
+            if ((uint)incoming >= Lanes.Length || (uint)outgoing >= Lanes.Length ||
+                Lanes[incoming].To != Lanes[outgoing].From)
+                throw new KeyNotFoundException($"No lane movement from {incoming} to {outgoing}.");
+            return movements[movementStart[incoming] + departureIndex[outgoing]];
+        }
 
         public Workplace Workplace { get; set; }
         public CrossingLayout Crosswalks { get; internal set; }
@@ -228,6 +245,20 @@ namespace Commute.Simulation
                 }
             }
             Outgoing = outgoing.Select(group => group.ToArray()).ToArray();
+            // One compact row per approach, in its junction's outgoing order.
+            // Preserve every geometric connector, even those restricted for a
+            // particular road user. LegalMovements remains the admission rule.
+            departureIndex = new int[lanes.Length];
+            foreach (var exits in Outgoing)
+                for (int j = 0; j < exits.Length; j++) departureIndex[exits[j]] = j;
+            movementStart = new int[lanes.Length];
+            int count = 0;
+            foreach (var lane in lanes)
+            {
+                movementStart[lane.Id] = count;
+                count += Outgoing[lane.To].Length;
+            }
+            movements = new Lane[count];
             var incoming = Enumerable.Range(0, nodes.Length).Select(_ => new List<int>()).ToArray();
             foreach (var lane in lanes) incoming[lane.To].Add(lane.Id);
             OutsideLane = lanes.Select(lane => Outgoing[lane.From]
@@ -293,7 +324,7 @@ namespace Commute.Simulation
                         points[i].Y += (y - points[i].Y) * blend;
                     }
                 }
-                movements[(lane.Id, next)] = new Lane(-1, lane.To, lane.To, lane.Road, -1, 0,
+                movements[movementStart[lane.Id] + departureIndex[next]] = new Lane(-1, lane.To, lane.To, lane.Road, -1, 0,
                     points, lane.Width, lane.Speed, lane.Freeway && target.Freeway);
             }
             secondsPerMeter = lanes.Min(lane => lane.Length / lane.Speed /

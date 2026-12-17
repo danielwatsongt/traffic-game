@@ -16,7 +16,15 @@ internal static class ActiveMatrix
         foreach (var lane in graph.Lanes)
         for (int j = 0; j < 8; j++)
         {
-            var point = lane.At(lane.Length * j / 7, out _);
+            float distance = Math.Clamp(lane.Length * j / 7, 0, lane.Length);
+            var point = lane.At(distance, out var heading);
+            int end = distance <= 0 ? 1 : distance >= lane.Length ? lane.Points.Length - 1 :
+                Array.BinarySearch(lane.Distances, distance);
+            end = Math.Clamp(end < 0 ? ~end : end, 1, lane.Points.Length - 1);
+            var start = lane.Points[end - 1];
+            var tangent = System.Numerics.Vector3.Normalize(lane.Points[end] - start);
+            if (heading != tangent || point != start + tangent * (distance - lane.Distances[end - 1]))
+                throw new InvalidOperationException($"Lane heading mismatch at {lane.Id}, query {j}.");
             if (j > 0 && j < 7)
                 point += new System.Numerics.Vector3(random.Next(-90, 90), random.Next(-15, 15), random.Next(-90, 90));
             float expected = ExhaustiveProjection(lane, point, out var nearest);
@@ -24,7 +32,18 @@ internal static class ActiveMatrix
                 throw new InvalidOperationException($"Lane projection mismatch at {lane.Id}, query {j}.");
             projections++;
         }
-        Console.WriteLine($"{projections} exact projection checks passed.");
+        Console.WriteLine($"{projections} exact projection and heading checks passed.");
+        int samples = graph.Lanes.Sum(lane => lane.Points.Length);
+        var movements = new HashSet<Lane>();
+        foreach (var lane in graph.Lanes)
+        foreach (int exit in graph.Outgoing[lane.To])
+        {
+            var movement = graph.Movement(lane.Id, exit);
+            if (!movements.Add(movement) || movement.Points[0] != lane.At(lane.Length, out _) ||
+                movement.Points[^1] != graph.Lanes[exit].At(0, out _))
+                throw new InvalidOperationException($"Incorrect movement table entry {lane.Id}->{exit}.");
+        }
+        Console.WriteLine($"{movements.Count} unique connectors, {samples * 12 / 1048576f:F2} MiB lane tangent data.");
         for (int query = 0; query < 2000; query++)
         {
             int start = random.Next(graph.Nodes.Length), end = random.Next(graph.Nodes.Length);
