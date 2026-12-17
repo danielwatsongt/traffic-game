@@ -319,6 +319,7 @@ namespace Commute.Simulation
             }).ToArray();
             var network = new RoadNetwork(junctions, lanes.ToArray(), Controls.ToArray(), Home, Work, JunctionEdges, Trips);
             if (IsFreewayRevolution) network.Rail = Rail = new RailLayout(this, network);
+            if (IsBreakwater) network.BuildFacilities(this);
             network.BindConstraints(this);
             if (IsFreewayRevolution) network.Crosswalks = new CrossingLayout(this, network);
             return network;

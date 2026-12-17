@@ -127,7 +127,7 @@ namespace Commute.Simulation
 
         public Driver TryDeploy(NamedDriver profile, int lane, float along, int destination, bool debugPursuit = false)
         {
-            if (!Fleet.Enabled || profile == null || !Available(profile) || Active > Target ||
+            if (!Fleet.Enabled || profile == null || !Available(profile) || Active - ScheduledOnRoad > Target ||
                 (uint)lane >= (uint)Network.Lanes.Length || (uint)destination >= (uint)Network.Nodes.Length)
                 return null;
             var road = Network.Lanes[lane];
@@ -143,15 +143,16 @@ namespace Commute.Simulation
         // Retire only a regular trip outside the activation and visibility envelope.
         private bool ReserveSlot(bool commit = true, int count = 1, Driver keep = null)
         {
-            if (Active + count <= Target) return true;
-            if (count > Target || Active > Target || VisibilityCenter is not Vector3 eye) return false;
+            int ambient = Active - ScheduledOnRoad;
+            if (ambient + count <= Target) return true;
+            if (count > Target || ambient > Target || VisibilityCenter is not Vector3 eye) return false;
             // Prove enough hidden replacements exist before retiring either trip.
             if (commit && count > 1 && !ReserveSlot(false, count, keep)) return false;
-            int needed = Active + count - Target;
+            int needed = ambient + count - Target;
             for (int i = Drivers.Count - 1; i >= 0; --i)
             {
                 var other = Drivers[i];
-                if (other == keep || other.PairSpeed > 0 || other.Kind != VehicleKind.Car ||
+                if (other.ScheduledTrip || other == keep || other.PairSpeed > 0 || other.Kind != VehicleKind.Car ||
                     other.Character != null || other.InJunction ||
                     other.SurfaceCommitted || other.Displaced || other.PreviousLane >= 0 || IncidentHold(other) ||
                     other.Pace != 1 || other.ExtraHeadway != 0 || other.IncentiveLane >= 0) continue;

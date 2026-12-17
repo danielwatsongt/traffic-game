@@ -40,7 +40,7 @@ namespace Commute.Gameplay
             if (random.Next(4) == 0 || Vector3.Distance(curb, end) < 6.1f) return;
             var heading = (end - curb).normalized;
             var position = end - heading * 3.4f;
-            if (!ClearOfRoads(roads, position, 2.5f, 2)) return;
+            if (!ClearOfRoads(roads, position, 2.5f, 2) || BreakwaterParkingReserved(position, 2.5f)) return;
             ParkVehicle("Driveway car", position, random.Next(2) == 0 ? heading : -heading, random);
         }
 

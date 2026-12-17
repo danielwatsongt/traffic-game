@@ -77,7 +77,7 @@ namespace Commute.Presentation
                 }
             }
             foreach (var crossing in layout.Crossings)
-                if (!VisitRail(crossing.Light, crossing.Along + 26, 1)) Fail("approach " + crossing.Id);
+                if (!VisitRail(crossing.Light, crossing.Along + 26, 1, crossing.Line)) Fail("approach " + crossing.Id);
 
             var contacts = player.gameObject.AddComponent<TrafficCollisionRelay>();
             int trainHits = 0;

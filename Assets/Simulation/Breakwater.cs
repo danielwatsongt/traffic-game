@@ -162,6 +162,7 @@ namespace Commute.Simulation
                 Juniper();
                 North();
                 West();
+                AddCivicSites();
                 Circle("Oaks Circle",At(4480,7980),31,1);
                 Circle("Layover Circle",At(4080,2520),53,2);
                 var trips = city.Trips;

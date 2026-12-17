@@ -10,10 +10,28 @@ namespace Commute.Simulation
         private readonly HashSet<Driver> parked = new();
         private readonly HashSet<Driver> waitingDepartures = new();
         private readonly HashSet<Driver> reservedSlots = new();
+        private readonly HashSet<int> reservedMouths = new();
+        private readonly Dictionary<Driver, int> reservedMouthByCar = new();
         private int waitingForSlot;
         public int ParkedCount => parked.Count;
         public int PendingDepartures => waitingDepartures.Count;
-        private int AmbientLimit => Math.Max(0, Target - reservedSlots.Count - waitingForSlot);
+        // Scheduled visits form a separate, finite cohort. Their physically
+        // occupied bays supply the only extra drivers above the ambient target.
+        // A departure raises the road limit and road count together. A return
+        // or off-map retirement lowers both, leaving no replacement slot.
+        public int ScheduledOnRoad { get; private set; }
+        public int CountedScheduledActive
+        {
+            get
+            {
+                int count = 0;
+                foreach (var car in Drivers)
+                    if (car.ScheduledTrip && !car.Displaced && car.Decision != "Arrived") count++;
+                return count;
+            }
+        }
+        public int CountedAmbientActive => CountedRoadActive - CountedScheduledActive;
+        private int AmbientLimit => ScheduledOnRoad + Math.Max(0, Target - reservedSlots.Count - waitingForSlot);
         public int CountedRoadActive
         {
             get
@@ -32,7 +50,7 @@ namespace Commute.Simulation
             var car = new Driver { Id = ++nextId, Lane = -1, Destination = -1, Route = Array.Empty<int>(),
                 Desired = .85f + .28f * (float)random.NextDouble(),
                 Headway = 1.03f + .75f * (float)random.NextDouble(), Courtesy = (float)random.NextDouble(),
-                Decision = "Parked" };
+                ScheduledTrip = spaces.Count != 0, Decision = "Parked" };
             parked.Add(car);
             return car;
         }
@@ -51,30 +69,47 @@ namespace Commute.Simulation
             car.Route = Array.Empty<int>();
             car.RouteIndex = 0;
             parked.Add(car);
-            reservedSlots.Add(car);
+            if (car.ScheduledTrip) ScheduledOnRoad--;
+            else reservedSlots.Add(car);
             return true;
         }
 
-        public bool RequestDeparture(Driver car)
+        public bool RequestDeparture(Driver car, int approach = -1)
         {
-            if (!parked.Contains(car) || !waitingDepartures.Add(car)) return false;
-            if (!reservedSlots.Contains(car)) waitingForSlot++;
+            // Only one physical exit manoeuvre can own the road gap. A following
+            // car must recheck the gap after its predecessor hands off to traffic.
+            if (!parked.Contains(car) || waitingDepartures.Contains(car) ||
+                approach >= Network.Lanes.Length || approach < -1) return false;
+            if (approach >= 0)
+            {
+                if (!reservedMouths.Add(approach)) return false;
+                reservedMouthByCar.Add(car, approach);
+            }
+            waitingDepartures.Add(car);
+            if (!car.ScheduledTrip && !reservedSlots.Contains(car)) waitingForSlot++;
             return true;
         }
 
         public bool CancelDeparture(Driver car)
         {
             if (!waitingDepartures.Remove(car)) return false;
-            if (!reservedSlots.Contains(car)) waitingForSlot--;
+            if (reservedMouthByCar.TryGetValue(car, out int approach))
+            {
+                reservedMouthByCar.Remove(car);
+                reservedMouths.Remove(approach);
+            }
+            if (!car.ScheduledTrip && !reservedSlots.Contains(car)) waitingForSlot--;
             return true;
         }
 
         // A rejected handoff leaves both the bay and its pending request intact.
         // The caller still owns the driveway sweep and pedestrian conflict checks.
-        public bool TryDepartParking(Driver car, int laneId, float along, int destination, float speed = 0)
+        public bool TryDepartParking(Driver car, int laneId, float along, int destination, float speed = 0, Lane finalApproach = null)
         {
-            if (!waitingDepartures.Contains(car) || car.Displaced || Active >= Target ||
-                !reservedSlots.Contains(car) && Active + reservedSlots.Count >= Target ||
+            int ambient = Active - ScheduledOnRoad;
+            if (!waitingDepartures.Contains(car) || car.Displaced || Target <= 0 ||
+                reservedMouthByCar.TryGetValue(car, out int approach) && approach != laneId ||
+                !car.ScheduledTrip && (ambient >= Target || !reservedSlots.Contains(car) && ambient + reservedSlots.Count >= Target) ||
                 (uint)laneId >= Network.Lanes.Length || (uint)destination >= Network.Nodes.Length ||
                 !(along >= 0) || !(speed >= 0)) return false;
             var lane = Network.Lanes[laneId];
@@ -93,10 +128,20 @@ namespace Commute.Simulation
                     return false;
             }
 
-            var path = TrafficRoute(lane.To, destination,
-                next => next.From == lane.To && !Network.AllowsMovement(laneId, next.Id)
+            if (finalApproach != null && (finalApproach.To != destination ||
+                Network.PlayerOnly(finalApproach) || Network.Lanes[finalApproach.Id] != finalApproach)) return false;
+            int goal = finalApproach?.From ?? destination;
+            var path = TrafficRoute(lane.To, goal,
+                next => next.From == lane.To && !Network.AllowsMovement(laneId, next.Id) ||
+                    finalApproach != null && next.To == goal && !Network.AllowsMovement(next.Id, finalApproach.Id)
                     ? float.PositiveInfinity : Cost(next));
-            if (path.Length == 0 && lane.To != destination) return false;
+            if (path.Length == 0 && lane.To != goal) return false;
+            if (finalApproach != null)
+            {
+                if (path.Length == 0 && !Network.AllowsMovement(laneId, finalApproach.Id)) return false;
+                Array.Resize(ref path, path.Length + 1);
+                path[^1] = finalApproach.Id;
+            }
             CancelDeparture(car);
             reservedSlots.Remove(car);
             parked.Remove(car);
@@ -111,6 +156,7 @@ namespace Commute.Simulation
             car.StoppedTicks = car.WaitTicks = car.SurfaceStopTicks = 0;
             car.ConnectorT = car.Evasion = car.EvasionTarget = car.EvasionSlope = 0;
             car.Decision = "Leaving parking";
+            if (car.ScheduledTrip) ScheduledOnRoad++;
             car.StopReason = "";
             Drivers.Add(car);
             occupancy[laneId].Insert(Ahead(laneId, along), car);

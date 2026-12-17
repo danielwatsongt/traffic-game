@@ -13,6 +13,16 @@ var city = args.Contains("--breakwater") ? City.Breakwater(Option("--seed", City
     : args.Contains("--sprint-2") ? City.FreewayRevolution(Option("--seed", City.DefaultWorldSeed))
     : City.BuildingTheCity(Option("--seed", City.DefaultWorldSeed), Option("--blocks", 13));
 var graph = city.Bake();
+if (args.Contains("--breakwater-parking"))
+{
+    BreakwaterParkingChecks.Run(graph,Option("--density",3000),Option("--seconds",3600),args.Contains("--wave"));
+    return;
+}
+if (args.Contains("--freight-checks"))
+{
+    FreightChecks.Run(graph, Option("--density", 3000), Option("--seconds", 60));
+    return;
+}
 if (args.Contains("--breakwater-rail")) { BreakwaterRailChecks.Run(graph.Rail); return; }
 if (args.Contains("--priority-checks"))
 {

@@ -21,6 +21,8 @@ internal static class PriorityChecks
         }
 
         var circles = graph.Lanes.Where(l => l.Class == RoadClass.Circulating).ToArray();
+        if (!circles.Any(l => l.Side == 1) || !circles.Any(l => graph.Lanes[graph.OutsideLane[l.Id]].Side == 0))
+            throw new InvalidOperationException("Need both a single and dual lane circle.");
         foreach (var lane in circles)
         {
             bool outside = graph.OutsideLane[lane.Id] == lane.Id;
@@ -31,7 +33,36 @@ internal static class PriorityChecks
                 (l.Class != RoadClass.Arterial || graph.OutsideLane[l.Id] == l.Id)))
                 throw new InvalidOperationException("Illegal inner exit.");
         }
-        Console.WriteLine($"Checked {circles.Length} circulating lanes.");
+        int entries = 0;
+        foreach (var approach in graph.Lanes.Where(l => graph.Controls[l.To] == Control.Roundabout &&
+                     l.Class != RoadClass.Circulating))
+        {
+            var ring = graph.Lanes[graph.LegalMovements[approach.Id].Single()];
+            var onCircle = graph.Lanes[graph.Incoming[approach.To].Single(id =>
+                graph.Lanes[id].Class == RoadClass.Circulating && graph.Lanes[id].Side == ring.Side)];
+            if (!graph.AllowsMovement(onCircle.Id, ring.Id))
+                throw new InvalidOperationException($"Unreachable circulating lane {ring.Id}.");
+            var sim = new Traffic(graph, 197, 0) { NaturalWalkers = false };
+            var entering = new Driver { Id = 1, Lane = approach.Id, Next = ring.Id,
+                Route = new[] { ring.Id }, Destination = ring.To, Desired = 1, Headway = 1.4f,
+                Along = approach.Length - Traffic.RegionalStopSetback };
+            var circulating = new Driver { Id = 2, Lane = onCircle.Id, Next = ring.Id,
+                Route = new[] { ring.Id }, Destination = ring.To, Desired = 1, Headway = 1.4f,
+                Speed = 5, Along = onCircle.Length - Traffic.RegionalStopSetback - 1 };
+            sim.Drivers.Add(entering);
+            sim.Drivers.Add(circulating);
+            if (sim.RequiresStop(approach)) throw new InvalidOperationException("Circle is yield controlled.");
+            for (int tick = 0; tick < 500 && entering.Lane != ring.Id; tick++)
+            {
+                sim.Step(Array.Empty<Obstacle>());
+                if (entering.SurfaceCommitted && circulating.Lane == onCircle.Id)
+                    throw new InvalidOperationException($"Entered a contested circular movement at {ring.Id}.");
+            }
+            if (entering.Lane != ring.Id || circulating.Lane != ring.Id)
+                throw new InvalidOperationException($"Circle {ring.Id} did not discharge.");
+            entries++;
+        }
+        Console.WriteLine($"Checked {circles.Length} circulating lanes and {entries} yielding approaches.");
 
         int RunFlow(Lane exit, int count)
         {

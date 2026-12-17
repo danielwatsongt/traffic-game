@@ -1,4 +1,4 @@
-﻿using Commute.Simulation;
+using Commute.Simulation;
 using UnityEngine;
 
 namespace Commute.Gameplay
@@ -28,6 +28,8 @@ namespace Commute.Gameplay
         private void BuildBreakwaterLandmarks()
         {
             Airfield();
+            foreach (var circle in city.Roundabouts)
+                TrafficIsland(Unity(circle.Center), circle.Radius);
             var arena = Site("visit/arena");
             Stadium(new Vector3(arena.x, EarthHeight(arena.x, arena.z + 200), arena.z + 200), true);
             var bowl = Site("job/bowl");
@@ -41,6 +43,36 @@ namespace Commute.Gameplay
             Campus(Site("visit/cartwheel") + new Vector3(-20, 0, -140), 192, 80, 11, "CARTWHEEL", false);
         }
 
+        private void TrafficIsland(Vector3 center, float radius)
+        {
+            float outer = radius - .75f;
+            int count = Mathf.Max(32, Mathf.CeilToInt(outer * Mathf.PI));
+            var vertices = new Vector3[1 + count * 2];
+            var turf = new System.Collections.Generic.List<int>();
+            var kerb = new System.Collections.Generic.List<int>();
+            vertices[0] = center + Vector3.up * .8f;
+            for (int i = 0; i < count; i++)
+            {
+                int a = i + 1, b = (i + 1) % count + 1;
+                float angle = 2 * Mathf.PI * i / count;
+                var outward = new Vector3(Mathf.Sin(angle), 0, Mathf.Cos(angle));
+                vertices[a] = center + outer * outward + Vector3.up * .34f;
+                vertices[a + count] = vertices[a] - Vector3.up * 5;
+                turf.Add(0); turf.Add(a); turf.Add(b);
+                Quad(kerb, a, a + count, b, b + count);
+            }
+            MakeMesh("Landscaped roundabout", vertices, turf, Grass, true).layer = 8;
+            MakeMesh("Island curb", vertices, kerb, Concrete, true);
+            Tree(vertices[0], 8);
+            for (int i = 0; i < 4; ++i)
+            {
+                var outward = Quaternion.Euler(0, 90 * i, 0) * Vector3.forward;
+                var point = center + outward * (outer - 2);
+                Sign("ONE WAY  →", point + Vector3.up * 2.4f, -outward, signBlue, 2.5f, roads,
+                    point + Vector3.up * .4f);
+            }
+        }
+
         private void Airfield()
         {
             var terminal = Site("visit/terminal");
@@ -48,6 +80,12 @@ namespace Commute.Gameplay
                 new(terminal.x + east - 4470, elevation, terminal.z + north - 930);
             void Pad(string name, float e, float n, float width, float depth, Material paint, bool baseDeck)
             {
+                if (width > 300)
+                {
+                    Pad(name, e - width * .25f, n, width * .5f, depth, paint, baseDeck);
+                    Pad(name, e + width * .25f, n, width * .5f, depth, paint, baseDeck);
+                    return;
+                }
                 var mid = At(e, n, baseDeck ? 14.06f : 14.08f);
                 var w = Vector3.right * width * .5f;
                 var d = Vector3.forward * depth * .5f;

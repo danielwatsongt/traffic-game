@@ -43,6 +43,14 @@ namespace Commute.Gameplay
                 int count = roads.Incoming[lane.To].Count(id => roads.Lanes[id].Road == lane.Road);
                 var top = position + right * (lane.Width * .5f + 1.8f) + up * .87f;
                 float arm = lane.Width * (count - .5f) + 2.5f;
+                // Skewed ramp terminals can put the ordinary near-side pole
+                // inside another approach. Extend the mast toward the far verge.
+                for (int probe = 0; probe < 30; probe++)
+                {
+                    if (ClearOfRoads(roads, top - up * (height + .87f), .33f, height + .87f)) break;
+                    arm += .8f;
+                    top += right * .8f;
+                }
                 Box("Signal pole", top - up * (height + .87f) * .5f, new Vector3(.2f, height + .87f, .2f), Dark);
                 var beam = Box("Mast arm", top - right * (arm * .5f), new Vector3(arm, .18f, .18f), Dark);
                 beam.transform.rotation = rotation;

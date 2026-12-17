@@ -46,9 +46,11 @@ namespace Commute.Simulation
         internal float ObservedAlong, ObservedSpeed;
         internal int StationIndex;
         public bool InJunction, Displaced;
+        public bool ScheduledTrip { get; internal set; }
         public float TargetSpeed;
         public VehicleKind Kind;
         public string Maneuver = "";
+        internal float ParkingLimit = float.PositiveInfinity;
         internal float FleetLimit = float.PositiveInfinity;
         public int SplitLane = -1;
         public bool Splitting => SplitLane >= 0;
@@ -248,8 +250,31 @@ namespace Commute.Simulation
             pendingSignalShift[node] = 80;
         }
 
+        // Optional audit instrumentation, never read by simulation decisions.
+        public bool ProfileSteps;
+        private readonly long[] stageTime = new long[7];
+        private int profiledTicks;
+        public string StepProfile
+        {
+            get
+            {
+                double ms = 1000d / System.Diagnostics.Stopwatch.Frequency / Math.Max(1, profiledTicks);
+                return $"occupancy={stageTime[0]*ms:F3} service={stageTime[1]*ms:F3} " +
+                    $"claims={stageTime[2]*ms:F3} decisions={stageTime[3]*ms:F3} " +
+                    $"motion={stageTime[4]*ms:F3} fleet={stageTime[5]*ms:F3} supply={stageTime[6]*ms:F3}";
+            }
+        }
+
+        private void MeasureStage(int index, ref long start)
+        {
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            stageTime[index] += now - start;
+            start = now;
+        }
+
         public void Step(IReadOnlyList<Obstacle> obstacles)
         {
+            long stage = ProfileSteps ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             Tick++;
             ObserveOncoming();
             for (int node = 0; node < signalShift.Length; node++)
@@ -299,7 +324,9 @@ namespace Commute.Simulation
                     (sum + lane.Speed) / (occupancy[id].Count + 1);
                 speeds[id] += (observed - speeds[id]) * .3f;
             }
+            if (ProfileSteps) MeasureStage(0, ref stage);
             if (!Network.IsBreakwater && Tick % 200 == 0) routes.Clear();
+            StepVisits();
             if (Rail != null) StepRail();
             StepCrossings();
             if (Fleet.Enabled)
@@ -310,6 +337,7 @@ namespace Commute.Simulation
                 StepRiders();
             }
 
+            if (ProfileSteps) MeasureStage(1, ref stage);
             foreach (var claims in surfaceClaims) claims.Clear();
             surfaceCandidates.Clear();
             foreach (var car in Drivers)
@@ -361,6 +389,7 @@ namespace Commute.Simulation
                     priority[lane.To] = car;
             }
             SelectSurfaceClaims();
+            if (ProfileSteps) MeasureStage(2, ref stage);
             foreach (var car in Drivers)
             {
                 if (car.Displaced || car.InJunction) continue;
@@ -440,7 +469,7 @@ namespace Commute.Simulation
                     exitLane = Network.LaneForPocket(lane, Network.Lanes[car.Route[car.RouteIndex]]).Id;
                 if (car.Character?.Style == DrivingStyle.Indecisive && lane.Freeway && remaining > 95)
                     exitLane = -1;
-                if ((car.PairSpeed <= 0 || exitLane >= 0) && car.Evasion == 0 && !car.Splitting && float.IsPositiveInfinity(car.FleetLimit) && !car.SurfaceCommitted && !IncidentHold(car) && remaining > 40 && car.Along > 20 && Tick - car.ChangeTick > 42 &&
+                if ((car.PairSpeed <= 0 || exitLane >= 0) && car.Evasion == 0 && !car.Splitting && float.IsPositiveInfinity(car.ParkingLimit) && float.IsPositiveInfinity(car.FleetLimit) && !car.SurfaceCommitted && !IncidentHold(car) && remaining > 40 && car.Along > 20 && Tick - car.ChangeTick > 42 &&
                     exitLane != lane.Id && (Tick + car.Id) % 11 == 0)
                     TryLaneChange(car, lane, desired, acceleration, exitLane);
                 if (car.PreviousLane >= 0)
@@ -463,7 +492,7 @@ namespace Commute.Simulation
                         car.BrakeReason = approach.Reason;
                     }
                 }
-                float crossingStop = Math.Min(car.FleetLimit, CrossingStop(car, Network.Lanes[car.Lane]));
+                float crossingStop = Math.Min(car.ParkingLimit,Math.Min(car.FleetLimit, CrossingStop(car, Network.Lanes[car.Lane])));
                 if (crossingStop < float.PositiveInfinity)
                 {
                     float decel = rollingBreak?.Officer == car && crossingStop == car.FleetLimit ?
@@ -488,6 +517,7 @@ namespace Commute.Simulation
                 car.LastAcceleration = acceleration;
             }
 
+            if (ProfileSteps) MeasureStage(3, ref stage);
             foreach (var car in Drivers)
             {
                 if (car.Displaced || car.Decision == "Arrived") continue;
@@ -526,7 +556,7 @@ namespace Commute.Simulation
                 var rail = Rail == null ? null : railApproach[car.Lane];
                 bool yieldingRail = rail != null && rail.MustStop(car);
                 if (yieldingRail) limit = Math.Min(limit, rail.StopFor(car));
-                float crossingStop = Math.Min(car.FleetLimit, CrossingStop(car, lane));
+                float crossingStop = Math.Min(car.ParkingLimit,Math.Min(car.FleetLimit, CrossingStop(car, lane)));
                 limit = Math.Min(limit, crossingStop);
                 float next = Math.Min(limit, car.Along + car.Speed * Dt);
                 bool yieldingChicane = false;
@@ -588,6 +618,7 @@ namespace Commute.Simulation
                 {
                     if (!finish) continue;
                     car.Decision = "Arrived";
+                    if (car.ScheduledTrip) ScheduledOnRoad--;
                     CompletedJourneys++;
                     if (car.Rig != null) FreightArrivals++;
                     if (car.Character != null) named.Remove(car.Character.Id);
@@ -611,8 +642,10 @@ namespace Commute.Simulation
                 if (freewayPort) lastMergeFeeder[car.Next] = lane.Id;
                 car.Decision = freewayPort ? "Following freeway lane" : "Crossing";
             }
+            if (ProfileSteps) MeasureStage(4, ref stage);
             Drivers.RemoveAll(car => car.Decision == "Arrived");
             if (Network.IsBreakwater && Fleet.Enabled) StepFreight();
+            if (ProfileSteps) MeasureStage(5, ref stage);
             int admissionLimit = AmbientLimit;
             if (Active < admissionLimit)
             {
@@ -628,6 +661,11 @@ namespace Commute.Simulation
                     Spawn();
                     if (Active == before) RejectedAmbientTrips++;
                 }
+            }
+            if (ProfileSteps)
+            {
+                MeasureStage(6, ref stage);
+                profiledTicks++;
             }
         }
 
@@ -867,6 +905,16 @@ namespace Commute.Simulation
             if (car.RouteIndex < car.Route.Length && lane.To != car.Destination &&
                 ValidNext(lane, Network.Lanes[car.Route[car.RouteIndex]]))
                 return;
+            if (drivingVisits.TryGetValue(car,out var visit) && visit.Goal!=null)
+            {
+                if (visit.Goal.Approach.Id==lane.Id) return;
+                if (lane.To==visit.Goal.Approach.From && Network.AllowsMovement(lane.Id,visit.Goal.Approach.Id))
+                {
+                    car.Route = new[]{visit.Goal.Approach.Id};
+                    car.RouteIndex=0;
+                    return;
+                }
+            }
             if (CanFinish(car, lane)) return;
             bool extending = lane.To == car.Destination;
             int destination = car.Destination;
@@ -910,6 +958,11 @@ namespace Commute.Simulation
             if (Network.IsFreewayPort(lane.To)) return FreewayNext(car, lane, candidate);
             if (Network.IsBreakwater && Network.Controls[lane.To] == Control.Roundabout)
                 return RoundaboutNext(car, lane, candidate);
+            if (Network.IsBreakwater && Network.Controls[lane.To] == Control.Priority &&
+                lane.Class != RoadClass.Arterial && candidate.Class == RoadClass.Arterial)
+                foreach (int id in Network.LegalMovements[lane.Id])
+                    if (Network.Lanes[id].Road == candidate.Road && Network.Lanes[id].To == candidate.To)
+                        return id;
             if (Network.IsDualRampRightTurn(lane, candidate))
                 return Network.DualRampReceivingLane(lane, candidate);
             var through = Network.SignalThroughLane(lane, candidate);
@@ -999,6 +1052,12 @@ namespace Commute.Simulation
 
         private void TryQueueDetour(Driver car, Lane lane)
         {
+            if (Network.IsBreakwater && Network.Controls[lane.To] == Control.Priority &&
+                RequiresStop(lane) && car.WaitTicks > 900 && car.Rig == null)
+            {
+                TryPriorityDetour(car, lane);
+                return;
+            }
             var path = TrafficRoute(lane.To, car.Destination, candidate =>
             {
                 if (candidate.From != lane.To) return Cost(candidate);

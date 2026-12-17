@@ -407,6 +407,13 @@ namespace Commute.Presentation
             if (!testing && graph.Trips != null)
             {
                 traffic.ConfigureFleet(seed);
+                if (graph.IsBreakwater && demand > 0)
+                {
+                    bool surge=System.Array.IndexOf(Environment.GetCommandLineArgs(),"-commute-garage-wave")>=0;
+                    traffic.ScheduleParking(seed,surge,
+                        int.TryParse(Argument("-commute-window"),out int window) ? window : surge ? 300 : 1800,
+                        int.TryParse(Argument("-commute-dwell"),out int dwell) ? dwell : 900);
+                }
                 ApplyFleetSchedule(traffic.Fleet);
             }
             if (auditTicks == 0)
@@ -457,6 +464,7 @@ namespace Commute.Presentation
             if (auditTicks > 0)
                 auditRoute = graph.Route(graph.Home, graph.Work, lane => lane.Length / lane.Speed);
             traffic.InitialFill = false;
+            traffic.ProfileSteps = auditTicks > 0;
             if (auditTicks == 0 && !player.PlacementClear(player.Body.position, player.Body.rotation) && !PlaceOnRoad())
                 throw new InvalidOperationException("No clear supported position for the commuter");
             PositionCamera(true);
@@ -593,13 +601,17 @@ namespace Commute.Presentation
             var queues = traffic.Drivers.Where(car => car.StoppedTicks > 20).GroupBy(car => car.StopReason)
                 .Select(group => $"{group.Key}={group.Count()}");
             long managed = GC.GetTotalMemory(false) / 1048576;
-            Debug.Log($"AUDIT directorStarts={director.Starts} seconds={(tick - 600) * Traffic.Dt:F1} active={traffic.Active} visible={bridge.Visible} " +
+            Debug.Log($"AUDIT directorStarts={director.Starts} seconds={(tick - 600) * Traffic.Dt:F1} active={traffic.Active} visible={bridge.Visible} detailed={bridge.DetailedViews} roadActive={traffic.CountedRoadActive} parked={traffic.ParkedCount} pending={traffic.PendingDepartures} " +
                 $"freeway={freeway} surface={traffic.Active - freeway} stopped={stopped} " +
                 $"maxStop={traffic.Drivers.Select(car => car.StoppedTicks).DefaultIfEmpty().Max() * Traffic.Dt:F1} " +
-                $"journeys={traffic.CompletedJourneys} unsupported={bridge.Unsupported} " +
+                $"parkingExits={traffic.FacilityExits} parkedAgain={traffic.FacilityArrivals} home={traffic.ReturnedHome} retries={traffic.RetryParks} journeys={traffic.CompletedJourneys} unsupported={bridge.Unsupported} " +
                 $"elevationErrors={bridge.ElevatedErrors} maxElevation={bridge.MaximumElevationError:F3} " +
                 $"proxyErrors={bridge.ProxyErrors} visibleRemovals={bridge.VisibleRemovals} maxProxyError={bridge.MaximumProxyError:F3} " +
                 $"incidents={traffic.Incidents} airborne={bridge.AirborneIncidents} offRoad={bridge.OffRoadIncidents} " +
+                $"meanStepMs={bridge.StepMilliseconds / Math.Max(1, bridge.TimedTicks):F3} " +
+                $"stepStagesMs=[{traffic.StepProfile}] " +
+                $"ambientActive={traffic.CountedAmbientActive} scheduledActive={traffic.CountedScheduledActive} " +
+                $"meanViewsMs={bridge.ViewMilliseconds / Math.Max(1, bridge.TimedTicks):F3} " +
                 $"frameP95ms={p95:F2} managedMiB={managed} wallSeconds={RealSeconds() - auditStart:F1} " +
                 $"queues=[{string.Join(", ", queues)}] extended={traffic.ExtendedTrips} repairs={traffic.RouteRepairs} {bridge.LifecycleSummary}");
             if (tick >= auditTicks)
@@ -727,6 +739,7 @@ namespace Commute.Presentation
         private void LateUpdate()
         {
             if (!ready || configuring || gamePaused) return;
+            if (breakwater) world.UpdateSurf(Time.time);
             if (auditTicks > 0) view.transform.SetPositionAndRotation(auditCameraPosition,
                 Quaternion.LookRotation(auditCameraTarget - auditCameraPosition));
             else PositionCamera(false);
@@ -1067,6 +1080,8 @@ namespace Commute.Presentation
             GUILayout.Label(connectivitySummary);
             GUILayout.Space(6);
             GUILayout.Label("TRAFFIC DIAGNOSTICS   tick " + traffic.Tick + "   NPCs " + traffic.Active);
+            if (graph.IsBreakwater)
+                GUILayout.Label($"Active road {traffic.CountedRoadActive}   Parked {traffic.ParkedCount}   Pending {traffic.PendingDepartures}");
             GUILayout.Label("Player lane " + bridge.PlayerLane + "   Director events " + director.Events.Count);
             var nearby = traffic.Drivers.FirstOrDefault(car => car.Lane == bridge.PlayerLane);
             if (nearby != null)

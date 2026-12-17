@@ -149,6 +149,8 @@ namespace Commute.Presentation
             GUILayout.Label(FormattableString.Invariant(
                 $"World seed {debugWorldSeed}   Traffic seed {seed}   Sim {(traffic.Tick - simulationStartTick) * (double)Traffic.Dt:F2}s"));
             GUILayout.Label($"Density {traffic.Target} target / {traffic.Active} active   Tick {traffic.Tick}");
+            if (graph.IsBreakwater)
+                GUILayout.Label($"Active road {traffic.CountedRoadActive}   Parked {traffic.ParkedCount}   Pending {traffic.PendingDepartures}");
             GUILayout.Label($"Road {Id(road)}   Lane {Id(lane)}   Nearest junction {Id(junction)}");
             GUILayout.Label($"Offer provenance   {routeOffers.Provenance}");
             GUILayout.Space(6);

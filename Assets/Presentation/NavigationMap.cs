@@ -34,7 +34,7 @@ namespace Commute.Presentation
         private readonly float[] bridgeHeights = new float[Size * Size];
         private readonly NavigationMapGeometry geometry;
         private readonly RoadNetwork graph;
-        private readonly N3[][] tracks = new N3[2][];
+        private readonly N3[][] tracks;
         private readonly Vector2 cityCenter;
         private readonly float citySpan;
         private readonly float[] roadPace;
@@ -107,15 +107,24 @@ namespace Commute.Presentation
             this.graph = graph;
             if (graph.Rail != null)
             {
+                tracks = new N3[graph.Rail.Lines][];
                 // Separate display geometry. Railway alignments never enter the route graph.
                 for (int i = 0; i < tracks.Length; i++)
                 {
-                    float length = i == 0 ? graph.Rail.FreightLength : graph.Rail.LightLength;
+                    float length = graph.Rail.LineLength(i);
                     int segments = Mathf.CeilToInt(length / 22);
                     var track = tracks[i] = new N3[segments + 1];
                     for (int j = 0; j <= segments; j++)
-                        track[j] = graph.Rail.Point(i == 1, length * j / segments, 0);
+                        track[j] = graph.Rail.LinePoint(i, length * j / segments, 0);
                 }
+            }
+            if (city.IsBreakwater)
+            {
+                // Hidden gateway staging tails are not part of the player map.
+                cityCenter = Vector2.zero;
+                citySpan = 12000 * 1.08f;
+                roadPace = new float[geometry.Roads.Length];
+                return;
             }
             var max = Vector2.one * city.WorldHalfSize;
             var min = -max;
@@ -349,10 +358,74 @@ namespace Commute.Presentation
             return pace >= 1.65f ? Heavy : pace >= 1.22f ? Slow : RoadColors[geometry.Roads[road].Class];
         }
 
+        private void DrawWater()
+        {
+            Color32 water = new Color32(21, 72, 94, 255);
+            if (renderedView.Center.x - renderedView.Span * .72f < -2900)
+            {
+                Survey(BreakwaterLand.Coastline, water);
+                Survey(BreakwaterLand.Island, Background);
+            }
+            if (Mathf.Abs(renderedView.Center.y + 300) <= renderedView.Span * .72f + 350)
+            {
+                Span<Vector2> banks = stackalloc Vector2[124];
+                for (int i = 0; i < 62; i++)
+                {
+                    float x = -3150 + i * 150, z = BreakwaterLand.RiverZ(x);
+                    banks[i] = renderedView.Project(new Vector2(x, z - 60));
+                    banks[banks.Length - 1 - i] = renderedView.Project(new Vector2(x, z + 60));
+                }
+                FillPolygon(banks, water);
+            }
+
+            void Survey(ReadOnlySpan<System.Numerics.Vector2> survey, Color32 ink)
+            {
+                Span<Vector2> points = stackalloc Vector2[survey.Length];
+                for (int i = 0; i < points.Length; i++)
+                    points[i] = renderedView.Project(new Vector2(survey[i].X - 6000, survey[i].Y - 5000));
+                FillPolygon(points, ink);
+            }
+        }
+
+        private void FillPolygon(ReadOnlySpan<Vector2> points, Color32 color)
+        {
+            Span<int> edges = stackalloc int[points.Length];
+            float low = Size, high = -1;
+            foreach (var p in points)
+            {
+                low = Mathf.Min(low, p.y);
+                high = Mathf.Max(high, p.y);
+            }
+            int last = Mathf.Min(Size - 1, Mathf.FloorToInt(high));
+            for (int y = Mathf.Max(0, Mathf.CeilToInt(low)); y <= last; y++)
+            {
+                var a = points[^1];
+                int count = 0;
+                foreach (var b in points)
+                {
+                    if ((a.y <= y) != (b.y <= y))
+                    {
+                        int x = Mathf.Clamp(Mathf.CeilToInt(a.x + (y - a.y) * (b.x - a.x) / (b.y - a.y)), 0, Size);
+                        int k = count++;
+                        while (k > 0 && edges[k - 1] > x)
+                        {
+                            edges[k] = edges[k - 1];
+                            k--;
+                        }
+                        edges[k] = x;
+                    }
+                    a = b;
+                }
+                for (int i = 1; i < count; i += 2)
+                    for (int x = edges[i - 1]; x < edges[i]; x++) basePixels[y * Size + x] = color;
+            }
+        }
+
         private void DrawRoads()
         {
             Array.Fill(basePixels, Background);
             Array.Fill(bridgeHeights, float.NegativeInfinity);
+            if (graph.IsBreakwater) DrawWater();
             if (graph.Rail != null)
             {
                 for (int i = 0; i < tracks.Length; i++)
@@ -362,8 +435,9 @@ namespace Commute.Presentation
                     for (int j = 1; j < track.Length; j++)
                         Line(track[j - 1], track[j], j % 2, color, basePixels);
                 }
-                foreach (float station in graph.Rail.Stations)
-                    Dot(renderedView.Project(NavigationMapGeometry.Horizontal(graph.Rail.Point(true, station, 0))),
+                for (int line = 1; line < tracks.Length; line++)
+                foreach (float station in graph.Rail.LineStations(line))
+                    Dot(renderedView.Project(NavigationMapGeometry.Horizontal(graph.Rail.LinePoint(line, station, 0))),
                         4, new Color32(202, 188, 255, 255), basePixels);
             }
             float reach = renderedView.Span * .74f;
@@ -487,13 +561,14 @@ namespace Commute.Presentation
             float length = navigation.RecoveryMeters;
             float dash = Mathf.Max(5, 8 / renderedView.Scale);
             var crossing = navigation.RecoveryCrossing;
-            float start = crossing == null ? 0 : graph.Rail.DistanceAtZ(crossing.Light, player.z);
+            int line = crossing == null ? 0 : graph.IsBreakwater ? crossing.Line : crossing.Light ? 1 : 0;
+            float start = crossing == null ? 0 : graph.Rail.Project(line, from);
             for (float d = 0; d < length; d += 2 * dash)
                 Line(At(d), At(Mathf.Min(length, d + dash)), 2, Destination, pixels);
             Dot(renderedView.Project(NavigationMapGeometry.Horizontal(target)), 5, Destination, pixels);
 
             N3 At(float d) => crossing == null ? N3.Lerp(from, target, d / length) :
-                graph.Rail.Point(crossing.Light, Mathf.Lerp(start, crossing.Along, d / length), 0);
+                graph.Rail.LinePoint(line, Mathf.Lerp(start, crossing.Along, d / length), 0);
         }
 
         private void DrawMarkers(Vector2 player, Vector2 heading, Vector2 work)

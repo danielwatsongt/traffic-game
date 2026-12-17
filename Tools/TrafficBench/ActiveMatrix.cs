@@ -12,6 +12,19 @@ internal static class ActiveMatrix
         var search = new RoadNetwork.TrafficRouting(graph);
         var sim = new Traffic(graph, 197, 2);
         var random = new Random(197);
+        int projections = 0;
+        foreach (var lane in graph.Lanes)
+        for (int j = 0; j < 8; j++)
+        {
+            var point = lane.At(lane.Length * j / 7, out _);
+            if (j > 0 && j < 7)
+                point += new System.Numerics.Vector3(random.Next(-90, 90), random.Next(-15, 15), random.Next(-90, 90));
+            float expected = ExhaustiveProjection(lane, point, out var nearest);
+            if (lane.Project(point, out var actual) != expected || actual != nearest)
+                throw new InvalidOperationException($"Lane projection mismatch at {lane.Id}, query {j}.");
+            projections++;
+        }
+        Console.WriteLine($"{projections} exact projection checks passed.");
         for (int query = 0; query < 2000; query++)
         {
             int start = random.Next(graph.Nodes.Length), end = random.Next(graph.Nodes.Length);
@@ -41,6 +54,25 @@ internal static class ActiveMatrix
         if (sim.CountedRoadActive != 0 || sim.RetireToParking(a))
             throw new InvalidOperationException("Displaced body included in active census");
         Console.WriteLine("2,000 route parity queries and parking ownership checks passed.");
+    }
+
+    private static float ExhaustiveProjection(Lane lane, System.Numerics.Vector3 point, out System.Numerics.Vector3 nearest)
+    {
+        float best = float.PositiveInfinity, station = 0;
+        nearest = lane.Points[0];
+        for (int i = 1; i < lane.Points.Length; i++)
+        {
+            var a = lane.Points[i - 1];
+            var delta = lane.Points[i] - a;
+            float t = Math.Clamp(System.Numerics.Vector3.Dot(point - a, delta) / delta.LengthSquared(), 0, 1);
+            var p = a + delta * t;
+            float square = System.Numerics.Vector3.DistanceSquared(point, p);
+            if (square >= best) continue;
+            best = square;
+            nearest = p;
+            station = lane.Distances[i - 1] + t * (lane.Distances[i] - lane.Distances[i - 1]);
+        }
+        return station;
     }
 
     public static int Run(RoadNetwork graph, int seed, int seconds, int[] targets, bool replay, int drainSeconds)

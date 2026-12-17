@@ -100,11 +100,23 @@ namespace Commute.Gameplay
                 if (network.Controls[node] != Control.Merge && point.Y - city.GroundAt(point.X, point.Z) >= City.GuardrailDrop)
                     elevatedSurfaceJunctions.Add(node);
             }
+            if (city.IsBreakwater)
+            {
+                IndexLaneSegments();
+                IndexParkingGrades();
+            }
             foreach (string stage in Ground()) yield return stage;
             CrossingFrontage();
             BuildWorkplace();
             var stageTimer = System.Diagnostics.Stopwatch.StartNew();
-            if (city.IsBreakwater) BuildBreakwaterWater();
+            if (city.IsBreakwater)
+            {
+                BuildBreakwaterWater();
+                BuildBreakwaterParking();
+                BuildBreakwaterLandmarks();
+                BuildBeach();
+                CivicSites();
+            }
             else if (city.IsFreewayRevolution)
             {
                 creek = Tint(Grass, new Color(.20f, .43f, .52f));
@@ -300,6 +312,7 @@ namespace Commute.Gameplay
             foreach (var (key, batch) in surfaceBatches)
                 MakeMesh("Street surfaces", batch.vertices.ToArray(), batch.indices, key.material, false);
             surfaceBatches.Clear();
+            laneSegments.Clear();
             pavementVertices.Clear();
             pavementTriangles.Clear();
             sidewalkVertices.Clear();
@@ -354,7 +367,7 @@ namespace Commute.Gameplay
         private IEnumerable<string> Ground()
         {
             const int cells = 48;
-            const float spacing = 12;
+            const float spacing = TerrainStep;
             int radius = city.IsBreakwater ? 11 : city.Terrain == null ? 4 : 6;
             int radiusZ = city.IsBreakwater ? 9 : radius;
             var timer = System.Diagnostics.Stopwatch.StartNew();
@@ -374,6 +387,10 @@ namespace Commute.Gameplay
                     float px = (tileX * cells + x * stride) * spacing, pz = (tileZ * cells + z * stride) * spacing;
                     int i = z * (resolution + 1) + x;
                     float height = EarthHeight(px, pz);
+                    if (city.IsBreakwater && parkingGrades.TryGetValue((tileX * cells + x, tileZ * cells + z), out var pad))
+                        height = Mathf.Lerp(height, pad.height, pad.weight);
+                    if (city.IsBreakwater && cutCeilings.TryGetValue((tileX * cells + x, tileZ * cells + z), out float ceiling))
+                        height = Mathf.Min(height, ceiling);
                     if (stride == 1 && !city.IsBreakwater && city.IsFreewayRevolution)
                     {
                         if (x % 2 != 0 && ((tileZ == -radius + 1 && z == 0) || (tileZ == radius - 2 && z == resolution)))
@@ -384,9 +401,13 @@ namespace Commute.Gameplay
                     vertices[i] = new Vector3(px, height - .035f, pz);
                 }
                 vertices = TerrainCells(vertices, indices, resolution, spacing * stride);
-                MakeMesh("Terrain", vertices, indices, Grass, true).layer = 8;
+                if (city.IsBreakwater && tileX <= -8 && tileZ is >= -8 and <= -3)
+                    BeachTile(vertices, indices);
+                else MakeMesh("Terrain", vertices, indices, Grass, true).layer = 8;
             }
             Physics.SyncTransforms();
+            cutCeilings.Clear();
+            parkingGrades.Clear();
             Debug.Log($"COMMUTE terrain build {timer.ElapsedMilliseconds} ms");
         }
 
@@ -517,6 +538,26 @@ namespace Commute.Gameplay
         private void Surface(string label, Vector3[] vertices, List<int> indices, Material material, bool collision, bool sidewalk = false, bool verge = false)
         {
             if (vertices.Length == 0 || indices.Count == 0) return;
+            if (verge && city.IsBreakwater)
+            {
+                // A corner shared by two different grades can fold the grass
+                // surface over a neighboring lane. Seat the turf under asphalt.
+                // An embankment suspended over a freeway would form a curtain
+                // across the deck. Keep such approach spans open below instead.
+                for (int j = indices.Count - 3; j >= 0; j -= 3)
+                {
+                    var a = vertices[indices[j]];
+                    var b = vertices[indices[j + 1]];
+                    var c = vertices[indices[j + 2]];
+                    if (Mathf.Max(a.y, Mathf.Max(b.y, c.y)) - Mathf.Min(a.y, Mathf.Min(b.y, c.y)) < 1.5f) continue;
+                    if (AboveFreeway(a) || AboveFreeway(b) || AboveFreeway(c) || AboveFreeway((a + b + c) / 3))
+                        indices.RemoveRange(j, 3);
+                }
+                if (indices.Count == 0) return;
+                for (int i = 0; i < vertices.Length; i++)
+                    if (TouchesSegment(Numeric(vertices[i]), Check.Rail))
+                        vertices[i].y -= .25f;
+            }
             if (generatedCity)
             {
                 var point = vertices[vertices.Length / 2];
@@ -611,8 +652,8 @@ namespace Commute.Gameplay
 
         private float TerrainSurface(Vector3 point)
         {
-            return Physics.Raycast(new Vector3(point.x, 220, point.z), Vector3.down,
-                out var ground, 320, 1 << 8) ? ground.point.y : city.GroundAt(point.x, point.z) - .035f;
+            return Physics.Raycast(new Vector3(point.x, 320, point.z), Vector3.down,
+                out var ground, 480, city.IsBreakwater ? (1 << 8) | (1 << 10) : 1 << 8) ? ground.point.y : city.GroundAt(point.x, point.z) - .035f;
         }
 
         private void SurfaceVerge(City.Street street, int side, float rim, Vector3[] sidewalk = null)
@@ -860,6 +901,12 @@ namespace Commute.Gameplay
                 if (i == 0) continue;
                 var sample = City.DeckPoint(street, i, offset) * .5f +
                     City.DeckPoint(street, i - 1, edge + (inset?[i - 1] ?? 0)) * .5f;
+                if (city.IsBreakwater)
+                {
+                    if (!TouchesSegment(sample, Check.Stripe, street))
+                        Quad(indices, i * 2 - 1, i * 2 - 2, i * 2 + 1, i * 2);
+                    continue;
+                }
                 network.Nearby(sample, 12, neighbors);
                 bool covered = false;
                 foreach (int id in neighbors)
@@ -1134,8 +1181,14 @@ namespace Commute.Gameplay
         {
             if (RailCrossesConnector(a, b)) return false;
             float length = N3.Distance(a, b);
-            roads.Nearby((a + b) * .5f, length * .5f + 5, railCandidates);
             int steps = Mathf.Max(1, Mathf.CeilToInt(length / 2));
+            if (city.IsBreakwater)
+            {
+                for (int i = 0; i <= steps; ++i)
+                    if (TouchesSegment(N3.Lerp(a, b, (float)i / steps), Check.Rail)) return false;
+                return true;
+            }
+            roads.Nearby((a + b) * .5f, length * .5f + 5, railCandidates);
             foreach (int id in railCandidates)
             {
                 var lane = roads.Lanes[id];
@@ -1239,6 +1292,7 @@ namespace Commute.Gameplay
             Object.Destroy(white);
             Object.Destroy(roof);
             if (creek != null) Object.Destroy(creek);
+            if (beach != null) Object.Destroy(beach);
             if (cutStone != null) Object.Destroy(cutStone);
             foreach (var material in buildings) Object.Destroy(material);
             Object.Destroy(Road);
@@ -1370,7 +1424,7 @@ namespace Commute.Gameplay
         private readonly Dictionary<(int x, int z), List<(Vector3 center, float radius)>> parcels = new();
         private bool ReserveFrontage(Vector3 center, float radius)
         {
-            if (city.IsBreakwater && center.y < 1) return false;
+            if (city.IsBreakwater && (center.y < 1 || LandmarkParcel(center, radius) || CivicParcel(center, radius) || BreakwaterParkingReserved(center, radius))) return false;
             if (roads.Workplace?.Reserved(Numeric(center), radius) == true) return false;
             if (city.Rail != null && city.Rail.Intersects(Numeric(center), radius)) return false;
             foreach (var site in city.DevelopmentReserves)
@@ -1568,6 +1622,7 @@ namespace Commute.Gameplay
                     var post = Box("Wayfinding sign post", (basePoint + top) * .5f,
                         new Vector3(.11f, height, .11f), Dark);
                     Object.Destroy(post.GetComponent<Collider>());
+                    if ((position - top).sqrMagnitude < .0001f) return;
                     var arm = Box("Wayfinding sign arm", (top + position) * .5f,
                         new Vector3(.11f, .11f, Vector3.Distance(top, position)), Dark);
                     arm.transform.rotation = Quaternion.LookRotation(position - top);
@@ -1791,20 +1846,33 @@ namespace Commute.Gameplay
             }
         }
 
-        private bool ClearOfRoads(RoadNetwork graph, Vector3 ground, float radius, float height)
+        internal bool RailSupportClear(Vector3 mid, float ground)
+        {
+            // Do not count the span being supported as an obstacle.
+            return ClearOfRoads(roads, new Vector3(mid.x, ground, mid.z), 2.5f, mid.y - ground, true);
+        }
+
+        private bool ClearOfRoads(RoadNetwork graph, Vector3 ground, float radius, float height, bool railSupport = false)
         {
             var center = Numeric(ground);
-            if (city.Rail != null && city.Rail.Intersects(center, radius)) return false;
-            graph.Nearby(center, radius + 22, frontageCandidates);
-            foreach (int id in frontageCandidates)
+            if (!railSupport && city.Rail != null && city.Rail.Intersects(center, radius)) return false;
+            if (city.IsBreakwater && laneSegments.Count > 0)
             {
-                var lane = graph.Lanes[id];
-                lane.Project(center, out var closest);
-                // Include deck depth and a vehicle envelope above a road.
-                if (closest.Y - .8f > center.Y + height || closest.Y + 2.1f < center.Y) continue;
-                float dx = closest.X - center.X, dz = closest.Z - center.Z;
-                float clearance = radius + lane.Width * .5f + 1.4f;
-                if (dx * dx + dz * dz < clearance * clearance) return false;
+                if (TouchesSegment(center, Check.Lot, radius: radius, height: height)) return false;
+            }
+            else
+            {
+                graph.Nearby(center, radius + 22, frontageCandidates);
+                foreach (int id in frontageCandidates)
+                {
+                    var lane = graph.Lanes[id];
+                    lane.Project(center, out var closest);
+                    // Include deck depth and a vehicle envelope above a road.
+                    if (closest.Y - .8f > center.Y + height || closest.Y + 2.1f < center.Y) continue;
+                    float dx = closest.X - center.X, dz = closest.Z - center.Z;
+                    float clearance = radius + lane.Width * .5f + 1.4f;
+                    if (dx * dx + dz * dz < clearance * clearance) return false;
+                }
             }
             for (int i = 0; i < graph.Nodes.Length; i++)
             {

@@ -22,6 +22,27 @@ namespace Commute.Simulation
 
     public sealed partial class Traffic
     {
+        // At a saturated stop-only outlet the legal right and a later turn
+        // can beat waiting for two streams to clear for a left. Never grant
+        // priority by age or let the recovery immediately turn back.
+        private void TryPriorityDetour(Driver car, Lane entry)
+        {
+            entry.At(entry.Length, out var heading);
+            foreach (int id in Network.LegalMovements[entry.Id])
+            {
+                var exit = Network.Lanes[id];
+                if (exit.Class != RoadClass.Arterial || !DownstreamClear(id)) continue;
+                exit.At(0, out var direction);
+                if (heading.Z * direction.X - heading.X * direction.Z < .25f) continue;
+                if (id == car.Next) return;
+                var onward = TrafficRoute(exit.To, car.Destination, Cost, entry.To);
+                if (onward.Length == 0 && exit.To != car.Destination) continue;
+                ReplanMissedExit(car, id, onward, car.Destination);
+                car.Decision = "Taking a right instead of waiting across traffic";
+                return;
+            }
+        }
+
         private int RoundaboutNext(Driver car, Lane approach, Lane planned)
         {
             // The legal graph contains a spiral connector onto the outer lane.

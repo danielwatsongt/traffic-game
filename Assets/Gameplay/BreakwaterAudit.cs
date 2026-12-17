@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Linq;
 using Commute.Simulation;
 using UnityEngine;
@@ -76,7 +76,38 @@ namespace Commute.Gameplay
                          (head.Arrows[2].sharedMaterial == green) != (aspect == SignalAspect.LeftArrow))) badHeads++;
                 }
             }
-            int failures = unsupported + blocked + gaps + missingHeads + badHeads + (checkedRails == 0 ? 1 : 0);
+            int bayChecks = 0, rampChecks = 0, lotFailures = 0;
+            foreach (var site in roads.Facilities)
+            {
+                if (site.Kind is not (FacilityKind.Garage or FacilityKind.Lot)) continue;
+                for (int i = 0; i < site.Capacity; i++)
+                {
+                    ProbeLot(Unity(site.Bay(i)), Unity(site.Facing(i)), site.Name);
+                    bayChecks++;
+                }
+                for (int floor = 0; floor + 1 < site.Floors; floor++)
+                for (int ramp = 0; ramp < 2; ramp++)
+                for (int step = 0; step < 24; step++)
+                {
+                    float z = ramp == 0 ? 96 : 104;
+                    var a = Unity(site.World(10, z, floor));
+                    var b = Unity(site.World(58, z, floor + 1));
+                    ProbeLot(Vector3.Lerp(a, b, (step + .5f) / 24), (b - a).normalized, site.Name);
+                    rampChecks++;
+                }
+            }
+            void ProbeLot(Vector3 at, Vector3 forward, string name)
+            {
+                int overlap = Physics.OverlapBoxNonAlloc(at + Vector3.up * .98f, new Vector3(.94f, .72f, 2.08f),
+                    hits, Quaternion.LookRotation(forward), 1, QueryTriggerInteraction.Ignore);
+                if (Physics.Raycast(at + Vector3.up, Vector3.down, out var hit, 1.5f, (1 << 8) | (1 << 9)) &&
+                    hit.collider.gameObject.layer == 9 && Mathf.Abs(hit.point.y - at.y) < .1f && overlap == 0) return;
+                if (lotFailures++ < 12)
+                    Debug.LogWarning($"BREAKWATER lot {name} at={at} surface={hit.collider?.name} " +
+                        $"delta={hit.point.y - at.y:F2} obstacle={(overlap > 0 ? hits[0].name : "none")}");
+            }
+            Debug.Log($"BREAKWATER parking audit bays={bayChecks} ramps={rampChecks} failures={lotFailures}");
+            int failures = lotFailures + unsupported + blocked + gaps + missingHeads + badHeads + (checkedRails == 0 ? 1 : 0);
             Debug.Log($"BREAKWATER street audit samples={samples} unsupported={unsupported} obstructions={blocked} " +
                 $"expressSamples={checkedRails} gaps={gaps} heads={heads.Count} missing={missingHeads} mismatches={badHeads} failures={failures}");
         }
