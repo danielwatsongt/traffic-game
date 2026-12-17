@@ -1,10 +1,10 @@
 ﻿# Green Means Go · field notes and validation
 
-> **Endurance update** · The [two-hour validation](endurance/README.md) found local starvation and three parking position jumps. The earlier ten-minute comparisons below still describe those runs. The longer run failed its motion check.
+> **QA build** · The [two-hour retest and motion checks](endurance/retest/README.md) cover the merge, lane change and parking corrections. The earlier density comparisons and Breakwater-Go probes below predate those corrections.
 
 ## Drive it
 
-Use **Builds/Breakwater-Go/BeThereInFive.exe** from this worktree. The default is a 2564 × 990 window. Start with Breakwater, traffic seed 197, normal (5,000) and Director off. Repeat on seed 311. For the first comparison, leave the commuter schedule and fleet unchanged.
+Use **Builds/Breakwater-Clearance/BeThereInFive.exe** from this worktree. The default is a 2564 × 990 window. Start with Breakwater, traffic seed 197, normal (5,000) and Director off. Repeat on seed 311. For the first comparison, leave the commuter schedule and fleet unchanged.
 
 1. Take Crown through High and compare through queues with turn queues. Change lanes after a through green, then deliberately miss a real turn. Check that only the latter needs a new itinerary. Watch turns from the middle lane and the divided section's signs.
 2. Follow East south from Pine to Market at 30 km/h. Check whether maintaining the limit earns successive greens. Turn onto a cross street and watch whether pedestrians get clearance. Traffic can still break a wave.
@@ -75,7 +75,7 @@ All three extended runs emptied. Light and normal had 1 and 4 still active at +3
 - At 3,000, two 90 s matrix runs matched. The 60 s zero-intensity and disabled Director traces matched. The 90 s enabled replay matched with six starts under an 1,800 s deadline. This exercises the Director without claiming #81 balance.
 - Green Means Go uses one approved implementation branch. A second comparison after the release fixes supersedes the rejected candidate results. No per-ticket density matrices.
 
-## Windows handoff · Breakwater-Go
+## Previous Windows handoff · Breakwater-Go
 
 Unity 6000.6.12f1, simulation 47aa875, seed 197, Director disabled, 2564 × 990, 60 simulated seconds after the 600-tick warmup. One sequential rendered run per density, alongside other validation. No ticks below target, unsupported samples, elevation errors, visible removals or proxy errors. These short runs establish real-time pace on this machine, not a guarantee for a whole session or other hardware.
 
