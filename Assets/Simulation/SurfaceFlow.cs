@@ -205,10 +205,24 @@ namespace Commute.Simulation
             // Allocate storage for moving traffic and vehicles already on their
             // way across. A moving leader at the lane mouth still follows traffic
             // ahead, and need not clear a fixed distance before the next admission.
+            // On short industrial links, a stopped tractor can leave its
+            // trailer in the previous box even though the cab fits. Two such
+            // opposing entries then prevent either junction from clearing.
+            // Reserve the rear clearance plus the standstill following gap.
+            bool shortRig = car.Rig != null && exit.Length < 2 * (FreightRig.Length + TailClearance);
             float required = car.Length + 1.6f;
+            if (shortRig)
+                required = Math.Max(required, TailClearance + car.Length * .5f + 2.8f);
             foreach (var other in occupancy[receiving])
             {
                 float station = Station(other, receiving);
+                if (shortRig)
+                {
+                    // The moving queue can settle at the next stop line.
+                    // Count full bodies, including a leader just past that line.
+                    room = Math.Min(room, station - other.Length * .5f);
+                    break;
+                }
                 if (station >= room) break;
                 if (other.ObservedSpeed < 1)
                 {

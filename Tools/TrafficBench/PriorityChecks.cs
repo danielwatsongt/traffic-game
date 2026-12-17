@@ -40,9 +40,56 @@ internal static class PriorityChecks
         Console.WriteLine($"Checked {checkedMerges} unequal merge tapers with a waiting tractor.");
     }
 
+    private static void ShortFreightBlock(RoadNetwork graph)
+    {
+        var sim = new Traffic(graph, 197, 0) { NaturalWalkers = false };
+        var links = graph.Lanes.Where(l => l.Name == "Yard" && l.Length < 50).ToArray();
+        if (links.Length != 2 || links[0].From != links[1].To || links[1].From != links[0].To)
+            throw new InvalidOperationException("Expected a short two-way freight block.");
+        var obstacles = new List<Obstacle>();
+        var entering = new List<Driver>();
+        foreach (var link in links)
+        {
+            var before = graph.Incoming[link.From].Select(i => graph.Lanes[i])
+                .Single(l => l.Name == "Yard" && l.From != link.To);
+            var after = graph.LegalMovements[link.Id].Select(i => graph.Lanes[i])
+                .Single(l => l.Name == "Yard" && l.To != link.From);
+            obstacles.Add(new Obstacle(after.Id, 2, 7, 0));
+            Driver Rig(Lane lane, int[] route)
+            {
+                float station = lane.Length - Traffic.RegionalStopSetback - (FreightRig.Length - Traffic.CarLength) * .5f;
+                var center = lane.At(station, out var heading);
+                var driver = new Driver { Id = sim.Drivers.Count + 1, Lane = lane.Id, Along = station,
+                    Desired = 1, Headway = 1.5f, Next = route[0], Route = route, Destination = after.To,
+                    Kind = VehicleKind.Semi, Rig = new FreightRig(lane.From, true, 1, center, heading) };
+                sim.Drivers.Add(driver);
+                return driver;
+            }
+            Rig(link, new[] { after.Id });
+            entering.Add(Rig(before, new[] { link.Id, after.Id }));
+        }
+        for (int t = 0; t < 300; t++)
+        {
+            sim.Step(obstacles);
+            if (entering.Any(d => d.InJunction || d.SurfaceCommitted || links.Contains(graph.Lanes[d.Lane])))
+                throw new InvalidOperationException("Admitted a second rig without clearance for its trailer.");
+        }
+        for (int t = 0; t < 2000; t++)
+        {
+            sim.Step(Array.Empty<Obstacle>());
+            if (entering.All(d => d.Lane == d.Route[^1]))
+            {
+                Console.WriteLine($"Both freight directions released after {(t+1)*Traffic.Dt:F1}s.");
+                return;
+            }
+        }
+        throw new InvalidOperationException("Opposing trailers failed to clear the short block.");
+    }
+
     public static void Run(RoadNetwork graph)
     {
         if (!graph.IsBreakwater) throw new InvalidOperationException("Use --breakwater.");
+        ShortFreightBlock(graph);
         UnequalTapers(graph);
         var side = graph.Lanes.Single(l => l.Name == "Store exit" && graph.Controls[l.To] == Control.Priority);
         var major = graph.Incoming[side.To].Select(id => graph.Lanes[id]).Where(l => l.Class == RoadClass.Arterial).ToArray();

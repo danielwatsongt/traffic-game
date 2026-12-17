@@ -70,6 +70,7 @@ namespace Commute.Simulation
             return Vector3.Dot(heading,departure) < .985f || Network.Lanes[car.Next].Class == RoadClass.Collector;
         }
 
+        private const float TailClearance = 13;
         private bool FreightTailInBox(int node)
         {
             foreach (int id in Network.Outgoing[node])
@@ -77,7 +78,7 @@ namespace Commute.Simulation
                 var cars = occupancy[id];
                 if (cars.Count == 0) continue;
                 var first = cars[0];
-                if (first.Rig != null && Station(first,id) < 13) return true;
+                if (first.Rig != null && Station(first,id) < TailClearance) return true;
             }
             return false;
         }
