@@ -142,9 +142,38 @@ namespace Commute.Simulation
                 Route("Storage",1,25,At(7690,2360),At(7900,2110,28),At(8290,2110,31),At(8410,2360));
                 Route("Dry Creek",1,55,At(10000,2360),At(10430,2060,57));
                 Link("Dry Creek",At(10430,2060),At(10960,1300,85),speed:50,treatment:StreetTreatment.FarmFence,bend:68);
-                Route("Ranch",1,55,At(10960,1300),At(9980,980,65),At(8650,1020,34),At(7450,1150));
+                Route("Ranch",1,55,At(10960,1300),At(9980,980,65,Control.Stop),At(8650,1020,34,Control.Signal),At(7450,1150));
                 Site("visit/cartwheel",8100,2710); Site("visit/wash",8410,2360); Site("visit/storage",8290,2110);
                 Site("job/cartwheel",7690,2710); Site("cargo/ranch",10960,1300);
+            }
+
+            private void Meadowbrook()
+            {
+                // The upper street follows Ranch. A short loop on the west
+                // and a second outlet to the east keep return trips local.
+                int[] east = { 8440, 8650, 8870, 9100, 9340 };
+                int[] north = { 310, 525, 745 };
+                string[] streets = { "Clover Way", "Meadowbrook", "Paddock" };
+                string[] cross = { "Bridle", "Lark", "Foal", "Chestnut", "Sorrel" };
+                for (int j = 0; j < north.Length; j++)
+                for (int i = 0; i < east.Length; i++)
+                {
+                    if (i == 0 && j == 0) continue;
+                    int e = east[i], n = north[j];
+                    // Both apartment driveways need a straight, level frontage.
+                    float level = j < 2 && (i == 1 || i == 2) ? 32 + 2 * j :
+                        26 + (e - 8440) * .018f + (n - 310) * .011f;
+                    int id = At(e, n, level);
+                    if (i > 0 && (i > 1 || j > 0))
+                        Link(streets[j], At(east[i-1], n), id, speed:30, kind:RoadClass.Local,
+                            treatment:StreetTreatment.Parking, bend:j == 0 && i > 2 ? 15 : 0);
+                    if (j > 0 && (i > 0 || j > 1) && !(i == 3 && j == 2))
+                        Link(cross[i], At(e, north[j-1]), id, speed:30, kind:RoadClass.Local,
+                            treatment:StreetTreatment.Parking);
+                    if ((i + j) % 2 == 0) places.Add($"home/meadowbrook/{i}/{j}", id);
+                }
+                Link("Lark", At(8650,745), At(8650,1020), speed:35);
+                Link("Paddock", At(9340,745), At(9980,980), speed:45, bend:90);
             }
 
             private void North()

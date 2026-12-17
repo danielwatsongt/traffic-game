@@ -109,6 +109,13 @@ namespace Commute.Gameplay
                             "  /  " + BreakwaterGuides.Destination(roads, lane, branches[1]).ToUpperInvariant() + " →",
                             Terminal(branches[0]) + "    /    " + Terminal(branches[1]));
                 }
+                if (lane.Name == "Meadowbrook on")
+                {
+                    var added = roads.Lanes[roads.LegalMovements[lane.Id].Single()];
+                    ExpressBoard(lane, 55, "PERIMETER WEST  ↑", null);
+                    ExpressBoard(added, added.Length * .22f, "←  RIGHT LANE ENDS", null);
+                    continue;
+                }
                 if (!lane.Freeway && !lane.Distributor) continue;
                 if (lane.Name == "Narrows")
                 {

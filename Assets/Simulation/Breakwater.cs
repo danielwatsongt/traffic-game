@@ -176,12 +176,14 @@ namespace Commute.Simulation
                 var trips = city.Trips;
                 trips.Places = places;
                 int[] Group(string prefix) => places.Where(p=>p.Key.StartsWith(prefix,StringComparison.Ordinal)).Select(p=>p.Value).ToArray();
-                trips.Residential = Group("home/");
+                Site("meadowbrook/ramp",8650,1020);
                 trips.Employment = Group("job/");
                 trips.Shops = Group("visit/");
                 trips.Freight = Group("cargo/");
                 city.StreetWorks = new StreetWorks(treatments);
                 city.BuildBreakwaterFreeways(trips,exits);
+                Meadowbrook();
+                trips.Residential = Group("home/");
                 trips.Movements = trips.Movements.Concat(new[] {
                     new RegionalMovement("Juniper to Crown",city.Home,city.Work),
                     new RegionalMovement("Oaks to Airfield",places["home/oaks"],places["job/terminal"]),

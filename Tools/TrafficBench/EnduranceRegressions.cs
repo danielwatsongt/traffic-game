@@ -139,7 +139,6 @@ internal static class EnduranceRegressions
 
     private static void Airport(RoadNetwork graph)
     {
-        var sim = new Traffic(graph, 197, 0) { NaturalWalkers = false };
         // With an open upstream lane the truck can prepare before the bend.
         var upstream = new Traffic(graph, 197, 0) { NaturalWalkers = false };
         var early = Rig(graph.Lanes[751], 30, 5484, 754);
@@ -150,6 +149,18 @@ internal static class EnduranceRegressions
         for (int i = 0; i < 1500 && early.Lane == 751; i++) upstream.Step(Empty);
         if (early.Lane != 750) throw new Exception("Missed early Airport positioning");
 
+        var ramp = graph.Lanes.Single(l => l.Name == "Meadowbrook on");
+        AirportQueue(graph, ramp);
+        // Reproduce the original compulsory change without the new detour.
+        // Temporarily exclude only this road from NPC routing for this fixture.
+        if (!graph.Trips.PlayerReturnRoads.Add(ramp.Road)) throw new Exception("Ramp already excluded");
+        try { AirportQueue(graph, null); }
+        finally { graph.Trips.PlayerReturnRoads.Remove(ramp.Road); }
+    }
+
+    private static void AirportQueue(RoadNetwork graph, Lane detour)
+    {
+        var sim = new Traffic(graph, 197, 0) { NaturalWalkers = false };
         // Recreate the missed gap with a continuous, slow receiving stream.
         var rig = Rig(graph.Lanes[755], 829.7f, 5484, 282);
         rig.Destination = graph.Lanes[282].To;
@@ -157,6 +168,23 @@ internal static class EnduranceRegressions
         for (int i = 0; i < 55; i++)
             sim.Drivers.Add(new Driver { Id = i + 1, Lane = 754, Along = 909 - i * 7, Desired = .15f,
                 Headway = 1.3f, ChangeTick = 999999, Destination = 157, Route = new[] {559} });
+        if (detour != null)
+        {
+            int added = graph.LegalMovements[detour.Id].Single();
+            int beyond = graph.LegalMovements[added].Single();
+            bool joined = false;
+            // First follow the same 15%-speed queue along 1.2 km of Ranch.
+            for (int i = 0; i < 18000 && rig.Lane != beyond; i++)
+            {
+                sim.Step(Empty);
+                joined |= rig.Lane == added;
+                if (rig.InJunction && !graph.AllowsMovement(rig.Lane, rig.Next))
+                    throw new Exception("Illegal Meadowbrook detour");
+            }
+            if (!joined || rig.Lane != beyond)
+                throw new Exception($"Meadowbrook detour failed at {rig.Lane} {rig.StopReason} {rig.Decision}");
+            return;
+        }
         for (int i = 0; i < 2400 && rig.Lane != 754; i++)
         {
             sim.Step(Empty);

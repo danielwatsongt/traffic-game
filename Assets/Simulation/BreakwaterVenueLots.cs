@@ -39,6 +39,7 @@ namespace Commute.Simulation
             Courts("Terrace",9020,9230,2140,2360,"Juniper 0","Juniper 1");
             Courts("Tower",9230,9430,2140,2360,"Juniper 0","Juniper 1");
             Courts("Orchard",9430,9650,2140,2360,"Juniper 0","Juniper 1");
+            Courts("Meadowbrook",8650,8870,310,525,"Clover Way","Meadowbrook");
             Courts("Oaks",4750,5000,7190,7500,"Oaks 0","Oaks 1");
             Courts("Grove",4750,5000,7500,7750,"Oaks 1","Oaks 2");
             var apartmentFronts = result.Where(site => site.Name.StartsWith("Apartment ",StringComparison.Ordinal))

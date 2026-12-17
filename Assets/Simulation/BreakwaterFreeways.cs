@@ -598,6 +598,35 @@ namespace Commute.Simulation
                 }
             }
 
+            private int meadowJoin = -1;
+
+            private void MeadowbrookRamp(Way west)
+            {
+                // Split the existing link in place so the rest of the city's
+                // lane bindings stay stable. The new outside lane runs only
+                // between the flyover and the two-lane approach to Exit 8.
+                float join = west.Axis.Near(8300,1590), drop = join + 275;
+                var before = west.Nodes.Last(n => n.Key < join);
+                var after = west.Nodes.First(n => n.Key > drop);
+                var link = city.Streets.Single(s => s.From == before.Value && s.To == after.Value);
+                meadowJoin = Port(west, join);
+                int taper = Port(west, drop);
+                link.To = meadowJoin;
+                link.Alignment = Follow(west, before.Key, join, before.Value, meadowJoin);
+                AddStreet(meadowJoin, taper, west.Name, 3, Follow(west, join, drop, meadowJoin, taper, link.Width / 2));
+                AddStreet(taper, after.Value, west.Name, 2, Follow(west, drop, after.Key, taper, after.Value));
+
+                int start = trips.Places["meadowbrook/ramp"];
+                var p = city.Nodes[start];
+                var q = city.Nodes[meadowJoin];
+                var crest = new Vector3(2710, 54, -3470);
+                var up = Curve(p, p + Vector3.UnitZ * 190, crest - Vector3.UnitZ * 160, crest);
+                var heading = west.Forward(join);
+                var down = Curve(crest, crest + Vector3.UnitZ * 270,
+                    q - heading * 165 + Side(heading) * 48, q, 54);
+                Ramp(start, meadowJoin, "Meadowbrook on", up.Concat(down.Skip(1)).ToArray(), 60);
+            }
+
             private void Turns()
             {
                 foreach (var node in trips.FreewayPorts)
@@ -614,7 +643,7 @@ namespace Commute.Simulation
                         var source = roads[a]; var target = roads[b];
                         ulong mask = 0;
                         void Allow(int i, int j) => mask |= 1UL << (8 * i + j);
-                        if (node == crownLanding || node == eastLanding)
+                        if (node == crownLanding || node == eastLanding || node == meadowJoin)
                         {
                             if (source.Class == RoadClass.Ramp) Allow(0,2);
                             else { Allow(0,0); Allow(1,1); }
@@ -736,6 +765,7 @@ namespace Commute.Simulation
                 foreach (var way in ways) Mainlines(way);
                 connectCrown?.Invoke();
                 if (terminals.TryGetValue(1,out int juniperTerminal)) JuniperAccess(juniperTerminal);
+                MeadowbrookRamp(ring.forward);
                 Turns();
                 trips.Gateways = gates.ToArray();
                 trips.Movements = movements.ToArray();

@@ -85,7 +85,8 @@ namespace Commute.Simulation
         public static City.District DistrictAt(float x, float z)
         {
             if (x > -1820 && x < 350 && z > 540 && z < 2320) return City.District.Downtown;
-            if (x > 2600 && x < 4350 && z > -3190 && z < -1950 ||
+            if (x > 2340 && x < 3470 && z > -4810 && z < -4140 ||
+                x > 2600 && x < 4350 && z > -3190 && z < -1950 ||
                 x > -2200 && x < -480 && z > 1970 && z < 3450 ||
                 x < -4000 && z > 2150) return City.District.Residential;
             if (x > -2400 && x < 3200 && z > -2150 && z < -1010 ||

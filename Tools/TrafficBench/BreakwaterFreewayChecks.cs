@@ -57,6 +57,20 @@ internal static class BreakwaterFreewayChecks
         }
         Check(city.Streets.Count(s=>s.Name?.StartsWith("C clover loop",StringComparison.Ordinal)==true)==4,"Cloverleaf");
         Check(city.Streets.Count(s=>s.Name?.StartsWith("S flyover",StringComparison.Ordinal)==true)==4,"Stack");
+        // Meadowbrook adds its own lane to westbound Perimeter. The two
+        // through lanes stay paired until the outside pair zippers together.
+        var meadow = graph.Lanes.Single(l => l.Name == "Meadowbrook on");
+        var added = graph.Lanes[graph.LegalMovements[meadow.Id].Single()];
+        var pair = graph.Incoming[added.From].Select(i => graph.Lanes[i]).Where(l => l.Freeway).ToArray();
+        var receiver = graph.LegalMovements[added.Id].Single();
+        Check(added.Name == "Perimeter" && added.Side == 2 && added.Length is > 120 and < 300 &&
+            graph.FeederLanes[added.Id].SequenceEqual(new[] { meadow.Id }) && pair.Length == 2 &&
+            pair.All(l => graph.Lanes[graph.LegalMovements[l.Id].Single()].Side == l.Side) &&
+            graph.Outgoing[added.To].Length == 2 && graph.Lanes[receiver].Side == 1 &&
+            graph.FeederLanes[receiver].Length == 2, "Meadowbrook added lane or taper");
+        var homes = graph.Trips.Places.Where(p => p.Key.StartsWith("home/meadowbrook/")).Select(p => p.Value);
+        Check(homes.Any(home => graph.Route(home, graph.Work, l => l.Length / l.Speed).Contains(meadow.Id) &&
+            graph.Route(graph.Work, home, l => l.Length / l.Speed).Length > 0), "Meadowbrook commute");
         var slip = graph.Lanes.Single(l => l.Name == "Juniper south slip");
         var ramp = graph.Lanes[graph.LegalMovements[slip.Id].Single()];
         Check(graph.Controls[slip.To] == Control.Merge && graph.FeederLanes[ramp.Id].Length == 2 &&
