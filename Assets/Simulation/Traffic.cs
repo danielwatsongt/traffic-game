@@ -52,6 +52,8 @@ namespace Commute.Simulation
         internal int JunctionTick;
         internal int LastZipperExitTick = -1;
         internal int SurfaceStopTicks;
+        internal int YieldForChangeUntil, YieldForChangeLane;
+        internal float YieldForChangeAt;
         internal int AmberLane = -1, AmberUntil;
         internal bool SurfaceCommitted;
         internal float ObservedAlong, ObservedSpeed;
@@ -540,6 +542,19 @@ namespace Commute.Simulation
                             exitLane = pocket.Id;
                         }
                         else if (pocket != lane) exitLane = pocket.Id;
+                        else if (Network.Continuous[lane.To] && car.RouteIndex + 1 < car.Route.Length)
+                        {
+                            // Across a paired bend there is no choice of receiver.
+                            // Line up for the next actual turn before the queue.
+                            var onward = Network.Lanes[car.Route[car.RouteIndex + 1]];
+                            foreach (int feeder in Network.Incoming[lane.To])
+                            {
+                                if (Network.Lanes[feeder].Road != lane.Road) continue;
+                                var receiver = Network.Lanes[Network.LegalMovements[feeder][0]];
+                                if (!Network.Feeds(receiver, onward)) continue;
+                                if (exitLane < 0 || feeder == lane.Id) exitLane = feeder;
+                            }
+                        }
                     }
                     else if (Network.Trips != null && (lane.Class == RoadClass.Arterial || Network.IsRampTurnLane(lane)) && remaining < 260 &&
                         car.RouteIndex < car.Route.Length)
@@ -571,6 +586,12 @@ namespace Commute.Simulation
                 // mandatory lane changes and all stronger braking still win.
                 if (car.PairSpeed > 0)
                     acceleration = Math.Min(acceleration, Math.Max(-1.8f, (car.PairSpeed - car.Speed) / Dt));
+                if (car.YieldForChangeUntil >= Tick && car.YieldForChangeLane == car.Lane &&
+                    car.PreviousLane < 0 && car.YieldForChangeAt > car.Along)
+                {
+                    float ease = Follow(car, desired, car.YieldForChangeAt - car.Along, 0);
+                    acceleration = Math.Min(acceleration, Math.Max(-2.5f, ease));
+                }
                 acceleration = IncidentAcceleration(car, acceleration);
                 if (Rail != null && railApproach[car.Lane] is { } approach && approach.MustStop(car))
                 {
@@ -953,6 +974,29 @@ namespace Commute.Simulation
             return Math.Clamp(power * (1 - ratio * ratio * ratio * ratio - proximity * proximity), car.Motorcycle ? -9 : -8, power);
         }
 
+        // Let cars already alongside pass. Ask one follower with braking room
+        // to ease off for one decision interval. The requester still has to
+        // pass the unmodified front gap, rear gap and follower braking tests.
+        private void RequestChangeGap(Driver car, int lane, float along, int index)
+        {
+            for (int i = index - 1; i >= 0; i--)
+            {
+                var follower = occupancy[lane][i];
+                float stop = along - PairLength(car, follower) - (car.Rig == null ? 5 : 9);
+                float room = stop - Station(follower, lane);
+                if (room > 65) return;
+                if (room < follower.Speed * Dt + follower.Speed * follower.Speed / 5) continue;
+                if (follower.Lane != lane || follower.PreviousLane >= 0 || follower.Splitting ||
+                    follower.SurfaceCommitted || follower.MergeYield != null ||
+                    RailExclusion(lane, follower.Along, room)) return;
+                if (follower.YieldForChangeUntil < Tick || stop < follower.YieldForChangeAt)
+                    follower.YieldForChangeAt = stop;
+                follower.YieldForChangeLane = lane;
+                follower.YieldForChangeUntil = Tick + 11;
+                return;
+            }
+        }
+
         private void TryLaneChange(Driver car, Lane lane, float desired, float current, int exitLane)
         {
             bool mandatory = exitLane >= 0;
@@ -1002,6 +1046,10 @@ namespace Commute.Simulation
                     Vector3.DistanceSquared(position, parallel) > lane.Width * lane.Width * 1.21f ||
                     Vector3.Dot(heading, otherHeading) < .98f) continue;
                 int index = Ahead(id, along);
+                if (mandatory && Network.IsBreakwater && IsSurfaceJunction(lane) &&
+                    car.StoppedTicks >= 40 && car.StoppedTicks % 1000 < 900 &&
+                    car.ObservedGap >= car.Length)
+                    RequestChangeGap(car, id, along, index);
                 float followerLoss = 0;
                 if (index > 0)
                 {

@@ -202,6 +202,7 @@ internal static class FlowChecks
         if (free.Lane != 217 || held.Lane != 216) throw new Exception("Parallel release failed");
         Queue(graph, 5);
         Queue(graph, 20);
+        EnduranceRegressions.Run(graph);
     }
 
     // Replay identical arrivals through the three East signals and competing streets.
