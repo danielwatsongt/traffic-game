@@ -53,6 +53,7 @@ internal static class BreakwaterFreewayChecks
             var direction = narrows.Skip(i).Take(5).ToArray();
             DrainNarrows(graph,direction,1);
             DrainNarrows(graph,direction,12);
+            DrainNarrows(graph,direction,34);
         }
         Check(city.Streets.Count(s=>s.Name?.StartsWith("C clover loop",StringComparison.Ordinal)==true)==4,"Cloverleaf");
         Check(city.Streets.Count(s=>s.Name?.StartsWith("S flyover",StringComparison.Ordinal)==true)==4,"Stack");
@@ -102,7 +103,7 @@ internal static class BreakwaterFreewayChecks
         Console.WriteLine($"Breakwater freeway checks passed. Express {express.Length:F0} m, median entry/exit, Crown recovery, cost diversion, Narrows, stack, loops, {samples} clearance samples.");
     }
 
-    // Release a short, dense pulse through all five incoming lanes. Every
+    // Release increasing demand through all five incoming lanes. Every
     // vehicle must discharge legally even if it cannot make its intended fork.
     private static void DrainNarrows(RoadNetwork graph,City.Street[] links,int rows)
     {
@@ -111,7 +112,8 @@ internal static class BreakwaterFreewayChecks
         var branches = graph.Outgoing[end].Select(i=>graph.Lanes[i]).Where(l=>l.Side==0).ToArray();
         var common = links.Select(link=>graph.Outgoing[link.From].First()).ToArray();
         var intended = new Dictionary<int,int>();
-        int id = 0, repairs = 0, maxQueue = 0;
+        int id = 0, missed = 0, maxQueue = 0;
+        int firstQueue = -1, lastQueue = -1, peakAt = -1;
         var discharges = new int[branches.Length];
         foreach (int laneId in graph.Incoming[start])
         {
@@ -137,19 +139,30 @@ internal static class BreakwaterFreewayChecks
             foreach(var vehicle in sim.Drivers)
             {
                 if(passed.Contains(vehicle.Id))continue;
-                if(vehicle.Speed<2)slow++;
                 if(vehicle.InJunction && !graph.AllowsMovement(vehicle.Lane,vehicle.Next))
                     throw new InvalidOperationException("Invalid Narrows connector");
                 var lane=graph.Lanes[vehicle.Lane];
+                if(lane.Name == "Narrows" && vehicle.Speed<5)slow++;
                 if(lane.From!=end)continue;
                 passed.Add(vehicle.Id);
-                if(lane.Road!=intended[vehicle.Id])repairs++;
+                if(lane.Road!=intended[vehicle.Id])missed++;
                 discharges[Array.FindIndex(branches,l=>l.Road==lane.Road)]++;
             }
-            maxQueue=Math.Max(maxQueue,slow);
+            if(slow>maxQueue) { maxQueue=slow; peakAt=sim.Tick; }
+            if(slow>=5)
+            {
+                if(firstQueue<0)firstQueue=sim.Tick;
+                lastQueue=sim.Tick;
+            }
         }
         Console.WriteLine($"Narrows {start} to {end}: {passed.Count}/{id} reached forks ({string.Join('/',discharges)}), " +
-            $"missed choices {repairs}, peak below 2 m/s {maxQueue}, last exit {sim.Tick*Traffic.Dt:F1}s");
+            $"missed choices {missed}, peak below 5 m/s {maxQueue}" +
+            (firstQueue < 0 ? "" : $" at {peakAt*Traffic.Dt:F1}s, queue window {firstQueue*Traffic.Dt:F1}-{lastQueue*Traffic.Dt:F1}s") +
+            $", last exit {sim.Tick*Traffic.Dt:F1}s");
+        // Count only the shared link. Five or more vehicles under 18 km/h
+        // must appear after entry and clear again before the last vehicle exits.
+        if(rows==34 && (firstQueue<=0 || maxQueue<10 || lastQueue>=sim.Tick-20))
+            throw new InvalidOperationException("Expected congestion and recovery on the heavy pulse");
         if(passed.Count!=id || discharges.Any(n=>n==0))throw new InvalidOperationException("Narrows failed to clear");
     }
 }
