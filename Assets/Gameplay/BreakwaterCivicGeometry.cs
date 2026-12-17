@@ -45,6 +45,14 @@ namespace Commute.Gameplay
                 Box("Picnic table", AtGrade(e + 5, n + 3) + Vector3.up * .44f, new Vector3(2, .88f, .82f), roof);
             }
             Path("Park path", 4250, 7430, 4450, 7430, 3, Concrete);
+            // Keep the hospital's immediate south frontage open for a
+            // pull-through. The larger visitor lots use separate driveways.
+            Path("Emergency access", 7330, 7500, 7330, 7560, 8, Road);
+            Path("Emergency court", 7330, 7560, 7410, 7560, 10, Road);
+            Path("Emergency access", 7410, 7560, 7410, 7500, 8, Road);
+            var emergency = AtGrade(7365, 7567);
+            Sign("MERCY  /  EMERGENCY", emergency + Vector3.up * 5.1f, Vector3.forward,
+                red, 12, roads, emergency + Vector3.right * 7);
             SportsGrounds();
             SkateBowl();
             Cemetery();
@@ -88,7 +96,12 @@ namespace Commute.Gameplay
             for (int i = 0; i < 4; i++)
                 Campus(AtGrade(7990 + 51 * i, 1960), 32, 103, 4, "STORAGE", false);
             Path("Storage access", 7990, 2070, 8230, 2070, 8, Road);
+            Path("Storage entrance", 8230, 2070, 8230, 2110, 8, Road);
+            for (int i = 0; i < 3; i++)
+                Path("Storage aisle", 8015 + 51 * i, 2070, 8015 + 51 * i, 1910, 7, Road);
+            Path("Wash queue", 8290, 2110, 8310, 2145, 6, Road);
             Path("Wash queue", 8310, 2145, 8310, 2255, 6, Road);
+            Path("Wash exit", 8310, 2255, 8360, 2255, 6, Road);
             var wash = AtGrade(8310, 2210);
             for (int side = -1; side <= 1; side += 2)
                 Box("Car wash wall", wash + new Vector3(side * 3, 2, 0), new Vector3(.4f, 6, 16), signBlue);

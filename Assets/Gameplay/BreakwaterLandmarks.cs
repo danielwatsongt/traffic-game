@@ -40,11 +40,26 @@ namespace Commute.Gameplay
             Stadium(new Vector3(bowl.x + 325, EarthHeight(bowl.x + 325, bowl.z - 285), bowl.z - 285), false);
 
             // Three skyline cues can be read from the opposite terrace.
+            foreach (var peak in new[] { AtGrade(10950, 8350), AtGrade(11010, 8370) })
+            {
+                if (!ClearOfRoads(roads, peak, 12, 90) || !ReserveFrontage(peak, 12)) continue;
+                for (int j = 0; j < 8; j++)
+                    Box("Radio mast", peak + Vector3.up * (j * 10 + 4), new Vector3(1.7f, 10, 1.7f), j % 2 == 0 ? red : white);
+                for (int j = 0; j < 3; j++)
+                    Box("Antenna", peak + Vector3.up * (58 + j * 8), new Vector3(9, 1, 2), Concrete);
+                Box("Peak beacon", peak + Vector3.up * 80, new Vector3(1.8f, 2.2f, 1.8f), red);
+            }
             Tower(Site("home/juniper") + new Vector3(66, 0, 95), false);
             Tower(Site("job/fin") + new Vector3(62, 0, 85), true);
             Tower(Site("job/summit") + new Vector3(75, 0, 135), true);
             Campus(Site("job/mercy") + new Vector3(-80, 0, 110), 94, 80, 19, "MERCY HOSPITAL", true);
-            Campus(Site("visit/cartwheel") + new Vector3(-20, 0, -140), 192, 80, 11, "CARTWHEEL", false);
+            var retail = Site("visit/cartwheel") + new Vector3(-20, 0, -140);
+            Campus(retail, 192, 80, 11, "CARTWHEEL", false);
+            retail.y = EarthHeight(retail.x, retail.z);
+            Sign("CARTWHEEL", retail + Vector3.up * 16, Vector3.back, signBlue, 34, roads,
+                retail + Vector3.up * 11);
+            Sign("CARTWHEEL", retail + Vector3.up * 16, Vector3.forward, signBlue, 34, roads,
+                retail + Vector3.up * 11);
         }
 
         private void TrafficIsland(Vector3 center, float radius)

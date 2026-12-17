@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Commute.Simulation;
 using UnityEngine;
 
@@ -6,6 +7,57 @@ namespace Commute.Gameplay
 {
     public sealed partial class CityGeometry
     {
+        private readonly List<Vector3> marketApproach = new();
+        public IReadOnlyList<Vector3> MarketApproach => marketApproach;
+
+        private void MarketWorkAccess(Workplace site)
+        {
+            // Leave the south service garage alone. Enter the front court to
+            // its east and meet the original aisle at the opening in the curb.
+            const float start = 80, finish = 48;
+            var market = roads.Lanes.First(l => l.Name == "Market" && l.Side == 0 &&
+                l.Points[0].X < site.Origin.X && l.Points[0].X > site.Origin.X - 20 &&
+                l.Points[0].Z < site.Origin.Z && l.Points[0].Z > site.Origin.Z - 185);
+            var road = city.Streets[market.Road];
+            float station = market.Project(site.World(163, finish), out var exit);
+            var entry = Unity(exit) + Vector3.up * City.RoadHeight;
+            int side = road.From == market.From ? 1 : -1;
+            driveways[(road, side)] = new List<(Vector3, float)> { (entry, 18) };
+            float end = site.Local(exit).X;
+            Vector3 Point(float t, float lateral)
+            {
+                float x = Mathf.Lerp(start, end, t);
+                float z = Mathf.SmoothStep(11.5f, finish, t) + lateral;
+                var point = Unity(site.World(x, z));
+                var corner = Unity(site.World(start, 11.5f + lateral));
+                float roadHeight = market.At(station + lateral, out _).Y + City.RoadHeight;
+                // Keep the apron above the flush sidewalk through the cut.
+                // Ease back onto the traffic lane before the centreline.
+                float pad = Mathf.SmoothStep(0, .03f, Mathf.Min((1 - t) * 28, t * 3));
+                point.y = Mathf.Lerp(corner.y, roadHeight, Mathf.SmoothStep(0, 1, t * 1.2f)) + pad;
+                return point;
+            }
+            const int count = 42;
+            var vertices = new Vector3[(count + 1) * 2];
+            var triangles = new List<int>();
+            for (int i = 0; i <= count; i++)
+            {
+                float t = i / (float)count;
+                vertices[i * 2] = Point(t, -4.5f);
+                vertices[i * 2 + 1] = Point(t, 4.5f);
+                if (i > 0) Quad(triangles, i * 2 - 2, i * 2, i * 2 - 1, i * 2 + 1);
+                marketApproach.Add(Point(t, 0));
+            }
+            Surface("Market work entrance", vertices, triangles, Road, true);
+            var along = Unity(site.Forward);
+            var into = Unity(site.Into);
+            var mouth = Point(.89f, 0);
+            Sign("WORK / MARKET ENTRY", mouth + Vector3.up * 4.6f, -along, signBlue, 8, roads, mouth + into * 5.1f);
+            Sign("MARKET  /  EXIT", Point(.61f, 0) + Vector3.up * 4, along, signBlue, 6, roads, Point(.61f, 5.2f));
+            Sign("WORK  →", mouth - into * 12 + Vector3.up * 2.9f, into, signBlue, 4, roads, mouth - into * 12);
+            Sign("←  WORK", mouth + into * 12 + Vector3.up * 2.9f, -into, signBlue, 4, roads, mouth + into * 12);
+        }
+
         private void BuildWorkplace()
         {
             var site = roads.Workplace;
@@ -30,6 +82,7 @@ namespace Commute.Gameplay
             Slab(-7, 7, 2.8f, 5);
             Slab(-22, 80, 5, 17.6f);
             Slab(-22, 80, 17.6f, 43);
+            if (city.IsBreakwater) MarketWorkAccess(site);
             Block("Curb", -15, 5, .17f, 15, .45f, .34f, Concrete);
             Block("Curb", 44, 5, .17f, 73, .45f, .34f, Concrete);
             Block("Office", 29, 51, 8, 85, 18, 18, buildings[2]);

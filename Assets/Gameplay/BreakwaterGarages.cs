@@ -9,6 +9,12 @@ namespace Commute.Gameplay
         public bool BreakwaterParkingReserved(Vector3 center, float radius)
         {
             if (!city.IsBreakwater) return false;
+            if (roads.Workplace != null)
+            {
+                var local = roads.Workplace.Local(Numeric(center));
+                if (local.X >= 73 - radius && local.X <= 163 + radius &&
+                    local.Y >= 5 - radius && local.Y <= 56 + radius) return true;
+            }
             foreach (var site in roads.Facilities)
                 if (site.Contains(Numeric(center), radius)) return true;
             return false;
