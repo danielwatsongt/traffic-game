@@ -32,6 +32,7 @@ internal static class DirectorReview
         string observer = Option("--f9-observer", "");
         if (observer != "" && (connectors || queueSeconds != 0 || !args.Contains("--one-lap")))
             throw new ArgumentException("Use --one-lap for F9 observations without generated travel or waits");
+        int deadline=Number("--deadline",graph.Trips==null ? (int)CommuteRun.Deadline : 900,60,7200);
         int warmup = 600;
         var poses = observer == "" ? Probe(graph, choice, pace / 100f, connectors) :
             ReadObserver(graph, observer, out warmup);
@@ -49,7 +50,7 @@ internal static class DirectorReview
         string[] roadPowers = { "cut-in", "demand", "gap", "gps.bias", "gps.offer", "gps.stale",
             "hesitate", "pace", "restriction", "signal", "stall", "yield" };
         string policy = observer == "" ? ((RoutePreference)choice).ToString() : "F9-observations";
-        Console.WriteLine($"Director fixture v1 seed={seed} preference={policy} warmup={warmup} " +
+        Console.WriteLine($"Director fixture v1 seed={seed} preference={policy} deadline={deadline} warmup={warmup} " +
             $"lapTicks={poses.Count} seconds={(args.Contains("--one-lap") ? poses.Count * Traffic.Dt : seconds)} freewayPercent={pace} connectors={connectors} queueSeconds={queueSeconds} registered={string.Join(",", powers)}");
         string solo = Option("--solo", "");
         if (solo != "" && !powers.Contains(solo)) throw new ArgumentException("Unknown power " + solo);
@@ -175,7 +176,7 @@ internal static class DirectorReview
                 }
                 else gps.Update(sim, lane.Id, lane.Length - pose.Along, choice);
                 float remaining = observer != "" ? pose.Remaining :
-                    (graph.Trips == null ? CommuteRun.Deadline : 900) - i % poses.Count * Traffic.Dt;
+                    deadline - i % poses.Count * Traffic.Dt;
                 d.Step(sim, observed, along, pose.Speed, remaining, gps, offers);
                 if (i < ticks) queues?.Observe(d);
                 offers.Update(i / 20d, pose.Speed);

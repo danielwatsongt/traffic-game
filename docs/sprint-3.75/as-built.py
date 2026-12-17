@@ -56,4 +56,3 @@ for i,(name,c) in enumerate([('Freeway',blue),('Arterial',teal),('Backroads',gol
 fig.text(.663,.077,'Routes use free-flow GPS preferences.\nShared stretches overlap. Gate markers show\nlegal road crossings, independent of service.',fontsize=11.5,color=ink,linespacing=1.45)
 fig.text(.083,.026,'N ↑    /    reference survey     •     external staging tails clipped to the playable extent',fontsize=11,color=ink)
 fig.savefig(root/'as-built.png',dpi=150)
-

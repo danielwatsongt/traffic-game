@@ -79,4 +79,3 @@ for link in re.findall(r'(?:href|src)="([^"]+)"',out):
 assert out.count('<img ')==16
 (root/'atlas.html').write_text(out,encoding='utf-8')
 print('15 plates, 11 sections, local links checked')
-

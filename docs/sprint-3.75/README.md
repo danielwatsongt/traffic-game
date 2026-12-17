@@ -377,4 +377,3 @@ Seed legal occupied lanes with collision and headway checks out of view before p
 | Parking and rail scale | 1,240 downtown garage bays, capped ordinary venue parking, double-track metro and freight with staged dispatch. | Verify net capacities, terminal clearances and grade curves before locking parcels. Event mode will need modal share and satellite inventory. |
 
 **Approved.** Owner approved V2 and authorized construction with the express and density amendments in this document. Owner QA and approval are still required before merging.
-
