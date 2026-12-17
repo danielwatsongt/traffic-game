@@ -55,9 +55,21 @@ try {
             if ($proc.ExitCode -ne 0 -or !(Test-Path $log)) { $failures.Add($Name); return }
             $lines = Get-Content $log
             if ($lines -match 'Exception:|failures=[1-9]|problems=[1-9]') { $failures.Add($Name) }
+            $required = @{
+                streets = 'BREAKWATER street audit .*failures=0'
+                work = 'WORKPLACE PASS '
+                rail = 'BREAKWATER rail audit problems=0 gates=9'
+                coast = 'BREAKWATER coast audit .*recoveries=4/4 failures=0'
+            }
+            if ($required.ContainsKey($Name) -and !($lines -match $required[$Name])) {
+                $failures.Add("$Name missing success marker")
+            }
             if ($Name -like 'play-*') {
                 $summary = $lines | Where-Object { $_ -like 'AUDIT directorStarts=*' } | Select-Object -Last 1
                 Write-Output $summary
+                if ($summary -notmatch 'seconds=([0-9.]+) active=' -or [double]$Matches[1] -lt $Seconds) {
+                    $failures.Add("$Name missing final sample")
+                }
                 if ($summary -notmatch 'runSeconds=([0-9.]+) minActive=(\d+) belowTargetTicks=0\b') {
                     $failures.Add("$Name missing census or under target")
                 } elseif ([double]$Matches[1] -gt $Seconds * 1.02 -or [int]$Matches[2] -lt $density) {

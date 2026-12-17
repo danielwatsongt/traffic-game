@@ -607,7 +607,19 @@ namespace Commute.Presentation
             nextAuditReport += 12000;
             var frameTimes = auditFrameTimes.Take(Math.Min(auditFrames, auditFrameTimes.Length)).ToArray();
             Array.Sort(frameTimes);
-            float p95 = frameTimes.Length == 0 ? 0 : frameTimes[(int)(frameTimes.Length * .95f)];
+            float Percentile(float fraction) => frameTimes.Length == 0 ? 0 :
+                frameTimes[(int)(frameTimes.Length * fraction)];
+            float p95 = Percentile(.95f);
+            if (graph.IsBreakwater)
+            {
+                const float mib = 1048576f;
+                using var process = System.Diagnostics.Process.GetCurrentProcess();
+                Debug.Log($"BREAKWATER profile samples={frameTimes.Length} frames={auditFrames} " +
+                    $"p50ms={Percentile(.50f):F2} p95ms={p95:F2} p99ms={Percentile(.99f):F2} " +
+                    $"workingMiB={process.WorkingSet64/mib:F1} peakWorkingMiB={process.PeakWorkingSet64/mib:F1} " +
+                    $"unityMiB={UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong()/mib:F1} " +
+                    $"graphicsAllocatedMiB={UnityEngine.Profiling.Profiler.GetAllocatedMemoryForGraphicsDriver()/mib:F1}");
+            }
             int freeway = traffic.Drivers.Count(car => graph.Lanes[car.Lane].Freeway);
             int stopped = traffic.Drivers.Count(car => car.StoppedTicks > 20);
             var queues = traffic.Drivers.Where(car => car.StoppedTicks > 20).GroupBy(car => car.StopReason)
