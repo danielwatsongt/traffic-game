@@ -66,9 +66,12 @@ namespace Commute.Simulation
 
         private void SelectSurfaceClaims()
         {
+            // Eligibility does not change until ranking is complete. Compute
+            // movement costs once per candidate, not once per comparison.
+            foreach (var candidate in surfaceCandidates) candidate.ClaimRank = SurfaceRank(candidate);
             surfaceCandidates.Sort((a, b) =>
             {
-                int rank = SurfaceRank(b).CompareTo(SurfaceRank(a));
+                int rank = b.ClaimRank.CompareTo(a.ClaimRank);
                 return rank != 0 ? rank : a.Id.CompareTo(b.Id);
             });
             foreach (var car in surfaceCandidates)

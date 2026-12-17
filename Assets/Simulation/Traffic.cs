@@ -46,7 +46,7 @@ namespace Commute.Simulation
         internal float ObservedAlong, ObservedSpeed;
         internal int StationIndex;
         internal int ObservedLaneSize, ObservedBlocker;
-        internal float ObservedGap;
+        internal float ObservedGap, ClaimRank;
         public bool InJunction, Displaced;
         public bool ScheduledTrip { get; internal set; }
         public float TargetSpeed;
@@ -431,26 +431,29 @@ namespace Commute.Simulation
                         float speedAtApproach = MathF.Sqrt(connectorSpeed * connectorSpeed + 5 * remaining);
                         acceleration = Math.Min(acceleration, (speedAtApproach - car.Speed) / Dt);
                     }
-                    if (IsSurfaceJunction(lane))
+                    bool junction = IsSurfaceJunction(lane);
+                    // If even a closed entrance would not constrain acceleration,
+                    // skip the expensive movement, signal and gap checks. Admission
+                    // still runs at the stop line and on every conflicting step.
+                    if (junction && (MathF.Sqrt(6 * remaining) - car.Speed) / Dt < acceleration)
                     {
                         float speedAtMouth = SurfaceConnectorSpeed(lane, Network.Lanes[car.Next]);
                         float safeSpeed = MathF.Sqrt(speedAtMouth * speedAtMouth + 6 * remaining);
                         acceleration = Math.Min(acceleration, (safeSpeed - car.Speed) / Dt);
                     }
-                    if (!CanEnter(car, lane))
+                    if (junction && !Network.FreewayDiverge[lane.To])
+                    {
+                        float stopSpeed = MathF.Sqrt(6 * Math.Max(0, remaining - StopSetback(lane)));
+                        float brake = Math.Max(-8, (stopSpeed - car.Speed) / Dt);
+                        if (brake < acceleration && !CanEnter(car, lane)) acceleration = brake;
+                    }
+                    else if (!CanEnter(car, lane))
                     {
                         float room = Math.Max(.2f, remaining - StopSetback(lane,car) + 2.1f);
-                        // On a diverge the gate still protects the connector. Approach its
-                        // hold line with braking room while the leader clears the reservation.
                         if (Network.FreewayDiverge[lane.To])
                         {
                             float safeSpeed = MathF.Sqrt(7 * Math.Max(0, room - 2.1f));
                             acceleration = Math.Min(acceleration, Math.Max(-7f, (safeSpeed - car.Speed) / Dt));
-                        }
-                        else if (IsSurfaceJunction(lane))
-                        {
-                            float safeSpeed = MathF.Sqrt(6 * Math.Max(0, remaining - StopSetback(lane)));
-                            acceleration = Math.Min(acceleration, Math.Max(-8, (safeSpeed - car.Speed) / Dt));
                         }
                         else acceleration = Math.Min(acceleration, Follow(car, desired, room, 0));
                     }
@@ -566,8 +569,12 @@ namespace Commute.Simulation
                 bool freewayPort = Network.IsFreewayPort(lane.To);
                 bool surface = IsSurfaceJunction(lane);
                 bool atMouth = lane.Length - car.Along <= car.Speed * Dt + .01f;
-                bool cleared = finish || car.Next >= 0 && (freewayPort ? !atMouth || FreewayCanAdvance(car, lane) : CanEnter(car, lane));
                 float setback = freewayPort ? 0 : StopSetback(lane,car);
+                // A driver unable to reach the stop line cannot commit during this
+                // tick. Defer the second query unless needed for stop diagnostics.
+                bool beforeLine = surface && car.Along + car.Speed * Dt < lane.Length - setback - 1;
+                bool cleared = finish || car.Next >= 0 &&
+                    (freewayPort ? !atMouth || FreewayCanAdvance(car, lane) : beforeLine || CanEnter(car, lane));
                 float limit = cleared ? lane.Length : Math.Max(car.Along, lane.Length - setback);
                 // Station samples stay frozen until the next tick. Between planning
                 // and motion, cars may join a lane but none leave its occupancy
@@ -613,8 +620,10 @@ namespace Commute.Simulation
                 float progress = next - car.Along;
                 if (surface)
                 {
-                    if ((RequiresStop(lane) || CanTurnRightOnRed(car, lane)) &&
-                        next >= lane.Length - setback - .08f && progress < .05f * Dt)
+                    if (beforeLine && car.Next >= 0 && progress < .25f * Dt && gap >= 4)
+                        cleared = CanEnter(car, lane);
+                    if (next >= lane.Length - setback - .08f && progress < .05f * Dt &&
+                        (RequiresStop(lane) || CanTurnRightOnRed(car, lane)))
                         car.SurfaceStopTicks++;
                     if (car.Next >= 0 && cleared && next > lane.Length - setback && !car.SurfaceCommitted)
                     {
