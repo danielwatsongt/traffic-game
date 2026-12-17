@@ -1,0 +1,41 @@
+using Commute.Simulation;
+using System.Numerics;
+using System.Text.Json;
+var c=City.FreewayRevolution(197);
+var g=c.Bake();
+var p=new PlayerRouting(g);
+var first=g.Route(g.Home,g.Work,a=>a.Length/a.Speed)[0];
+float[] point(Vector3 a)=>new[]{a.X,a.Z,a.Y};
+var roads=c.Streets.Select(a=>new{a.Name,pts=a.Center.Select(point),a.Freeway});
+var terrain=Enumerable.Range(-60,121).Select(j=>Enumerable.Range(-60,121).Select(i=>c.Terrain.NaturalHeight(50*i,50*j)));
+var sites=g.Crosswalks.Sites.Where(a=>a.Eligible(120)).Select(a=>new{kind=a.Kind.ToString(),pos=point(a.Center),a.Lanes}).Concat(g.Rail.Crossings.Select(a=>new{kind=a.Light?"Metro":"Freight",pos=point(a.Position),Lanes=a.Lanes.Select(b=>b.Lane).ToArray()})).ToArray();
+var ends=Enumerable.Range(0,g.Nodes.Length).Where(i=>c.Streets.Count(a=>a.From==i||a.To==i)==1).Select(i=>new{i,pos=point(g.Nodes[i])});
+var svc=new Traffic(g,197,0);
+var eligible=typeof(Traffic).GetMethod("CollectionStreet",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);
+var service=g.Lanes.Where(a=>(bool)eligible.Invoke(svc,new object[]{a})).Select(a=>a.Id).ToArray();
+var paths=new List<object>();
+foreach(int density in new[]{0,1000,3000,5000})
+foreach(int seed in density==0?new[]{197}:new[]{197,311,509}){
+var sim=new Traffic(g,seed,density);
+sim.ConfigureFleet(seed);
+if(density>0)for(int t=0;t<600;t++)sim.Step(Array.Empty<Obstacle>());
+var obs=density==0?null:sim.Observe();
+foreach(var pref in Enum.GetValues<RoutePreference>()){
+var r=p.Search(obs,first,0,-1,-1,pref,null);
+var ids=r.Legs.SelectMany(l=>l.LaneChanges.Select(a=>a.FromLane).Append(l.DepartureLane)).ToArray();
+var pts=new List<float[]>();
+int prev=-1;
+foreach(var l in r.Legs){
+if(prev>=0)pts.AddRange(g.Movement(prev,l.EntryLane).Points.Select(point));
+float x=0;
+foreach(var ch in l.LaneChanges){add(ch.FromLane,x,ch.EndAlong);x=ch.TargetAlong;}
+prev=l.DepartureLane;add(prev,x,g.Lanes[prev].Length);
+}
+void add(int i,float x,float y){for(;x<y;x+=5)pts.Add(point(g.Lanes[i].At(x,out _)));pts.Add(point(g.Lanes[i].At(y,out _)));}
+var hits=sites.Where(a=>a.Lanes.Intersect(ids).Any()).Select(a=>a.kind);
+var item=new{density,seed,sim.Active,pref=pref.ToString(),eta=p.Estimate(obs,r),ids,hits,service=service.Intersect(ids),pts};
+paths.Add(item);
+Console.WriteLine($"{density} {seed} {sim.Active} {pref} {item.eta:F0} {string.Join(",",hits)} {item.service.Count()}");
+}
+File.WriteAllText("survey.json",JsonSerializer.Serialize(new{terrain,roads,sites,ends,paths,home=point(g.Nodes[g.Home]),work=point(g.Nodes[g.Work]),connected=g.CommuteConnectivity().ToString(),nodes=g.Nodes.Length,origins=g.Trips.Residential.Select(i=>point(g.Nodes[i])),jobs=g.Trips.Employment.Select(i=>point(g.Nodes[i])),freight=g.Trips.Freight.Select(i=>point(g.Nodes[i])),shops=g.Trips.Shops.Select(i=>point(g.Nodes[i]))}));
+}
