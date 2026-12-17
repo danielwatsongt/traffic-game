@@ -63,6 +63,12 @@ namespace Commute.Gameplay
             var covered = new HashSet<int>(heads.Select(h => h.Lane.Id));
             int missingHeads = roads.Lanes.Count(l => roads.Controls[l.To] == Control.Signal && !covered.Contains(l.Id));
             var clock = new Traffic(roads, 197, 0);
+            foreach (var lane in roads.Lanes)
+            {
+                if (clock.RequiresStop(lane) != stopBars.Contains(lane.Id)) badHeads++;
+                if ((roads.Controls[lane.To] == Control.Roundabout && lane.Class != RoadClass.Circulating) !=
+                    yields.Contains(lane.Id)) badHeads++;
+            }
             for (int tick = 0; tick < 960; tick++)
             {
                 clock.Step(System.Array.Empty<Obstacle>());

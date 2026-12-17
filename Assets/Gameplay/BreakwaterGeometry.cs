@@ -97,8 +97,17 @@ namespace Commute.Gameplay
                 if (lane.Class == RoadClass.Ramp && roads.LegalMovements[lane.Id].Any(next =>
                     roads.Lanes[next].Name?.StartsWith("Exit 9 Crown West", System.StringComparison.Ordinal) == true))
                 {
-                    ExpressBoard(lane, Mathf.Max(5, lane.Length * .2f), "←  CROWN EAST    /    WEST  →",
-                        "SIGNAL    /    ADDED LANE");
+                    var branches = roads.LegalMovements[lane.Id].Select(id => roads.Lanes[id])
+                        .Where(l => l.Name?.StartsWith("Exit 9 Crown", System.StringComparison.Ordinal) == true)
+                        .ToArray();
+                    lane.At(lane.Length, out var approach);
+                    var right = System.Numerics.Vector3.Cross(System.Numerics.Vector3.UnitY, approach);
+                    var left = branches.OrderBy(l => System.Numerics.Vector3.Dot(
+                        l.At(Mathf.Min(l.Length, 30), out _) - roads.Nodes[lane.To], right)).First();
+                    bool westFirst = left.Name.StartsWith("Exit 9 Crown West", System.StringComparison.Ordinal);
+                    ExpressBoard(lane, Mathf.Max(5, lane.Length * .2f),
+                        westFirst ? "←  CROWN WEST    /    EAST  →" : "←  CROWN EAST    /    WEST  →",
+                        westFirst ? "ADDED LANE    /    SIGNAL" : "SIGNAL    /    ADDED LANE");
                 }
                 if (!lane.Freeway || roads.OutsideLane[lane.Id] != lane.Id) continue;
                 var exit = roads.LegalMovements[lane.Id].Select(id => roads.Lanes[id])

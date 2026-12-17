@@ -240,9 +240,9 @@ namespace Commute.Gameplay
             foreach (var lane in network.Lanes)
             {
                 var control = network.Controls[lane.To];
-                bool stop = control == Control.Stop || control == Control.Priority &&
-                    lane.Class != RoadClass.Arterial && lane.Class != RoadClass.Collector;
-                bool yield = control == Control.Roundabout && lane.Class != RoadClass.Circulating;
+                bool stop = network.RequiresStop(lane);
+                bool yield = control == Control.Roundabout && !network.ApproachHasPriority(lane);
+                if (city.IsBreakwater) BreakwaterApproach(lane, stop, yield);
                 if (!stop && !yield && control != Control.Signal) continue;
                 Vector3 end = Unity(lane.At(lane.Length - (city.IsFreewayRevolution ? Traffic.RegionalStopSetback : 1.9f), out var tangent));
                 var forward = Unity(tangent);
@@ -279,6 +279,12 @@ namespace Commute.Gameplay
                 if (lane.Side != parallel - 1) continue;
                 Vector3 side = end + lateral * (lane.Width * .5f + 2) - forward * 3;
                 float height = control == Control.Signal ? 4.7f : 2.3f;
+                if (city.IsBreakwater)
+                {
+                    for (int probe = 0; probe < 10 &&
+                        (!ClearOfRoads(network, side, .24f, height) || BreakwaterParkingReserved(side, .5f)); probe++)
+                        side += lateral * .65f;
+                }
                 Box("Control post", side + Vector3.up * height * .5f,
                     new Vector3(.14f, height, .14f), Dark);
                 if (stop || yield)

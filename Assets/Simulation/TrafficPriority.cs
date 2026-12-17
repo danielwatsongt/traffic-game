@@ -5,6 +5,14 @@ namespace Commute.Simulation
 {
     public sealed partial class RoadNetwork
     {
+        public bool RequiresStop(Lane lane) => Controls[lane.To] == Control.Stop ||
+            Controls[lane.To] == Control.Priority && !ApproachHasPriority(lane);
+
+        public bool ApproachHasPriority(Lane lane) => Controls[lane.To] == Control.Roundabout
+            ? lane.Class == RoadClass.Circulating
+            : Controls[lane.To] == Control.Priority &&
+                (lane.Class == RoadClass.Arterial || !IsBreakwater && lane.Class == RoadClass.Collector);
+
         private bool CircleMovement(Lane from, Lane to)
         {
             bool circulating = from.Class == RoadClass.Circulating;

@@ -1281,13 +1281,8 @@ namespace Commute.Simulation
         private static bool TurnsLeft(Vector3 approach, Vector3 exit) =>
             approach.Z * exit.X - approach.X * exit.Z < -.2f * approach.Length() * exit.Length();
 
-        public bool RequiresStop(Lane lane) => Network.Controls[lane.To] == Control.Stop ||
-            Network.Controls[lane.To] == Control.Priority && !HasRightOfWay(lane);
-
-        private bool HasRightOfWay(Lane lane) => Network.Controls[lane.To] == Control.Roundabout
-            ? lane.Class == RoadClass.Circulating
-            : Network.Controls[lane.To] == Control.Priority &&
-                (lane.Class == RoadClass.Arterial || !Network.IsBreakwater && lane.Class == RoadClass.Collector);
+        public bool RequiresStop(Lane lane) => Network.RequiresStop(lane);
+        private bool HasRightOfWay(Lane lane) => Network.ApproachHasPriority(lane);
 
         private bool MovementAllowed(Driver car, Lane lane)
         {

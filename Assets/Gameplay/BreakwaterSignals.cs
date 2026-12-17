@@ -18,6 +18,53 @@ namespace Commute.Gameplay
 
         private readonly List<LaneHead> heads = new();
 
+        private readonly HashSet<int> stopBars = new(), yields = new();
+
+        private void BreakwaterApproach(Lane lane, bool stop, bool yield)
+        {
+            if (stop) stopBars.Add(lane.Id);
+            if (yield) yields.Add(lane.Id);
+            var street = city.Streets[lane.Road];
+
+            void Board(float station, string label, bool reverse, Material plate)
+            {
+                var at = Unity(lane.At(station, out var direction));
+                var heading = Unity(direction);
+                var right = Vector3.Cross(Vector3.up, heading).normalized;
+                float offset = lane.Width * (street.OneWay ? lane.Side - (street.Lanes - 1) * .5f :
+                    lane.Side + .5f);
+                var support = at + right * (street.HalfPavement - offset + .78f);
+                Sign(label, support + Vector3.up * 2.5f, reverse ? -heading : heading, plate, 3.25f, roads, support);
+            }
+
+            if (yield && lane.Length > 45)
+            {
+                var next = roads.LegalMovements[lane.Id].Select(i => roads.Lanes[i])
+                    .FirstOrDefault(l => l.Class == RoadClass.Circulating);
+                if (next != null)
+                {
+                    string destination = roads.Lanes[roads.OutsideLane[next.Id]].Side == 0 ? "CIRCLE" :
+                        roads.OutsideLane[next.Id] == next.Id ? "OUTER" : "INNER";
+                    ExpressBoard(lane, lane.Length - 36, "YIELD   /   " + destination, null);
+                }
+            }
+            if (lane.Id != roads.OutsideLane[lane.Id]) return;
+            if (street.OneWay && !street.Freeway && street.Class != RoadClass.Ramp &&
+                street.Class != RoadClass.Circulating && lane.Length > 36)
+            {
+                Board(8, "ONE WAY  ↑", false, Dark);
+                Board(lane.Length - 8, "DO NOT ENTER", true, red);
+            }
+            if (roads.Controls[lane.To] == Control.Priority && roads.ApproachHasPriority(lane))
+                Board(Mathf.Max(12, lane.Length - 50), "PRIORITY", false, signBlue);
+            if ((street.Freeway && lane.Length > 450 || !street.Freeway && lane.Length > 150) &&
+                street.Class != RoadClass.Circulating)
+            {
+                int speed = Mathf.RoundToInt(lane.Speed * 3.6f);
+                Board(38, $"LIMIT {speed} KM/H", false, Dark);
+            }
+        }
+
         private void BreakwaterSignal(Lane lane, Vector3 end, Vector3 forward, Vector3 right)
         {
             const float height = 6.25f;
