@@ -154,7 +154,8 @@ namespace Commute.Gameplay
                     Strip(deck, .08f, .21f, City.RoadHeight + .018f, Stripe, false, grade: street.CrossGrade);
                     if (street.Class == RoadClass.Freeway) Guardrail(street, 0);
                 }
-                AddFrontage(street, city, network);
+                if (city.TunnelRange(street, out int first, out int last)) Tunnel(street, first, last);
+                else AddFrontage(street, city, network);
                 BuildStreetWorks(street);
                 for (int direction = -1; direction <= 1; direction += 2)
                 {

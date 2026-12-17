@@ -12,6 +12,7 @@ namespace Commute.Gameplay
             Physics.SyncTransforms();
             int unsupported = 0, blocked = 0, samples = 0, gaps = 0, checkedRails = 0;
             var hits = new Collider[24];
+            var blockers = new HashSet<string>();
             foreach (var lane in roads.Lanes)
             {
                 Check(lane, lane.Id, false);
@@ -35,7 +36,9 @@ namespace Commute.Gameplay
                     }
                     int overlap = Physics.OverlapBoxNonAlloc(point + Vector3.up * .94f, new Vector3(.95f, .55f, 2.08f),
                         hits, Quaternion.LookRotation(Unity(facing)), 1, QueryTriggerInteraction.Ignore);
-                    if (overlap > 0 && blocked++ < 10)
+                    if (overlap == 0) continue;
+                    blocked++;
+                    if (blockers.Add(hits[0].name))
                         Debug.LogWarning($"BREAKWATER obstruction lane={approach} connector={connector} at={point} object={hits[0].name}");
                 }
             }
@@ -76,6 +79,24 @@ namespace Commute.Gameplay
                          (head.Arrows[2].sharedMaterial == green) != (aspect == SignalAspect.LeftArrow))) badHeads++;
                 }
             }
+            int boreSections = 0, boreFaults = 0, tubes = 0;
+            foreach (var street in city.Streets)
+            {
+                if (!city.TunnelRange(street, out int first, out int last)) continue;
+                tubes++;
+                for (int i = first + 1; i < last; i++)
+                {
+                    var p = Unity(street.Pavement[i]) + Vector3.up;
+                    Vector3 side = Unity(City.Right(street.Pavement, i));
+                    boreSections++;
+                    for (int j = -1; j <= 1; j += 2)
+                        if (!Physics.Raycast(p, side * j, out var wall, street.HalfPavement + 3, 1) ||
+                            wall.distance < street.HalfPavement) boreFaults++;
+                    if (!Physics.Raycast(p, Vector3.up, out var roof, 8, 1) || roof.distance < 4.6f) boreFaults++;
+                }
+            }
+            if (tubes != 2) boreFaults++;
+            Debug.Log($"BREAKWATER tunnel audit bores={tubes} sections={boreSections} failures={boreFaults}");
             int bayChecks = 0, rampChecks = 0, lotFailures = 0;
             foreach (var site in roads.Facilities)
             {
@@ -107,7 +128,7 @@ namespace Commute.Gameplay
                         $"delta={hit.point.y - at.y:F2} obstacle={(overlap > 0 ? hits[0].name : "none")}");
             }
             Debug.Log($"BREAKWATER parking audit bays={bayChecks} ramps={rampChecks} failures={lotFailures}");
-            int failures = lotFailures + unsupported + blocked + gaps + missingHeads + badHeads + (checkedRails == 0 ? 1 : 0);
+            int failures = boreFaults + lotFailures + unsupported + blocked + gaps + missingHeads + badHeads + (checkedRails == 0 ? 1 : 0);
             Debug.Log($"BREAKWATER street audit samples={samples} unsupported={unsupported} obstructions={blocked} " +
                 $"expressSamples={checkedRails} gaps={gaps} heads={heads.Count} missing={missingHeads} mismatches={badHeads} failures={failures}");
         }
