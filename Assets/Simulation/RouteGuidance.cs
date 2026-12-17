@@ -58,7 +58,10 @@ namespace Commute.Simulation
 
                 if (i + 1 == route.Legs.Count)
                 {
-                    Add(new RouteManeuver(ManeuverKind.Arrival, ManeuverArrow.Destination, "Work", distance, from.Id, -1));
+                    if (route.Destination?.Facility is { } facility)
+                        distance = Math.Max(0,distance - (from.Length - facility.EntryAlong));
+                    Add(new RouteManeuver(ManeuverKind.Arrival, ManeuverArrow.Destination,
+                        route.Destination?.Name ?? "Work", distance, from.Id, -1));
                     break;
                 }
 

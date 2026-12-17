@@ -164,7 +164,8 @@ namespace Commute.Presentation
                 }
                 GUI.DrawTexture(local, texture);
                 var p = workMarker / (Size - 1);
-                GUI.Label(overlay.WorkLabel(new Vector2(p.x * local.width, (1 - p.y) * local.height)), "Work");
+                GUI.Label(overlay.WorkLabel(new Vector2(p.x * local.width, (1 - p.y) * local.height)),
+                    navigation.Destination == null ? "Work" : "Stop");
                 DrawLegend(overlay);
             }
             bool toggleCity = DrawControls(overlay, fullCity);
@@ -276,7 +277,8 @@ namespace Commute.Presentation
             var player = new Vector2(position.x, position.z);
             var heading = new Vector2(forward.x, forward.z).normalized;
             if (heading == Vector2.zero) heading = Vector2.up;
-            var work = new Vector2(destination.x, destination.z);
+            var work = navigation.Destination is { } stop ? new Vector2(stop.Position.X,stop.Position.Z) :
+                new Vector2(destination.x, destination.z);
             var up = !fullCity && headingUp ? heading : Vector2.up;
             float span = fullCity ? citySpan : manualZoom < 0 ? autoSpan : ManualSpans[manualZoom];
             var center = fullCity ? cityCenter : player + (headingUp ? up * (span * .12f) : Vector2.zero);
@@ -286,7 +288,7 @@ namespace Commute.Presentation
             // The road graph ends at Work. On the signed final block,
             // never draw a loop back to that node or off-road recovery
             // toward it. The driveway and actual lot perimeter take over.
-            var site = graph.Workplace;
+            var site = navigation.Destination == null ? graph.Workplace : null;
             var p = site?.Local(new N3(position.x, position.y, position.z)) ?? default;
             bool inLot = site != null && site.Inside(p);
             bool onApproach = site != null && navigation.MatchedLane == site.Approach.Id &&
@@ -516,7 +518,12 @@ namespace Commute.Presentation
                     lane = change.ToLane;
                     along = change.TargetAlong;
                 }
-                var workplace = graph.Workplace;
+                if (route.Destination?.Facility is { } facility && i == route.Legs.Count - 1)
+                {
+                    LanePath(graph.Lanes[lane], along, facility.EntryAlong);
+                    continue;
+                }
+                var workplace = route.Destination == null ? graph.Workplace : null;
                 if (workplace != null && i == route.Legs.Count - 1 && graph.Lanes[lane].To == graph.Work)
                 {
                     if (graph.Lanes[lane].Road == workplace.Approach.Road)

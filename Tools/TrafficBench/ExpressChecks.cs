@@ -37,6 +37,33 @@ internal static class ExpressChecks
         Locate(signed,signed.Length-5);
         Require(graph.Lanes[gps.ActiveRoute.Legs[1].EntryLane].Freeway && gps.ActiveRoute.Legs[0].LaneChanges.Count == 0 && graph.AllowsMovement(receiver,gps.ActiveRoute.Legs[1].EntryLane),
             "missed 9 recovery cuts across the gore");
+        var work = gps.ActiveRoute;
+        int facilities = 0;
+        foreach (var f in graph.Facilities.Where(site=>site.Kind is FacilityKind.Garage or FacilityKind.Lot))
+        {
+            Require(gps.SetDestination(f),"unknown facility "+f.Name);
+            Locate(express,600);
+            Require(gps.RevalidateRoute(work)==null,"stale offer crossed destination change");
+            Require(gps.ActiveRoute.Legs[1].EntryLane==receiver &&
+                gps.ActiveRoute.Legs[^1].DepartureLane==f.Approach.Id,"door route "+f.Name);
+            gps.InvalidateMatch();
+            Locate(f.Approach,f.EntryAlong - 12);
+            Require(Math.Abs(gps.RemainingTripMeters.Value - 12)<1 && gps.UpcomingManeuver?.RoadName == f.Name,
+                "door station "+f.Name);
+            facilities++;
+        }
+        foreach (var place in graph.Trips.Places)
+        {
+            Require(gps.SetDestination(place.Key),"place lookup");
+            Locate(express,600);
+            Require(graph.Lanes[gps.ActiveRoute.Legs[^1].DepartureLane].To==place.Value,
+                "missed destination "+place.Key);
+        }
+        gps.ResetDestination();
+        Locate(express,600);
+        Require(gps.Destination==null && graph.Lanes[gps.ActiveRoute.Legs[^1].DepartureLane].To==graph.Work,
+            "restore work");
+        Console.WriteLine($"Verified routes from committed express to {facilities} parking entrances and {graph.Trips.Places.Count} places.");
 
         // Paired lane followers start at the same station and speed. The
         // measured interval ends at the far merge, before any downtown turns.
