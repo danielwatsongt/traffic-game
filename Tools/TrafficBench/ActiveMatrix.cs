@@ -64,12 +64,17 @@ internal static class ActiveMatrix
         var sim = new Traffic(graph, 197, 1);
         var car = sim.CreateParkedDriver();
         int tested = 0;
-        static bool PublicLot(ParkingFacility f) => f.Kind is FacilityKind.Garage or FacilityKind.Lot;
+        var schedule = new Traffic(graph, 197, 1);
+        schedule.ScheduleParking(197);
+        var homes = schedule.Visits.Where(v => v.Home != null).Select(v => v.Home).ToHashSet();
+        var outgoingVisitors = schedule.Visits.Where(v => v.Home == null).Select(v => v.Site).ToHashSet();
+        if (!homes.Any(f => f.Kind == FacilityKind.Lot))
+            throw new InvalidOperationException("No registered apartment households.");
         foreach (var site in graph.Facilities)
         {
             foreach (var goal in graph.Facilities)
-                if (PublicLot(site) != PublicLot(goal)) Admit(site, goal.Approach.To, goal.Approach);
-            if (PublicLot(site))
+                if (homes.Contains(site) != homes.Contains(goal)) Admit(site, goal.Approach.To, goal.Approach);
+            if (outgoingVisitors.Contains(site))
                 foreach (var gate in graph.Trips.Gateways) Admit(site, gate.Outbound, null);
         }
         if (tested == 0) throw new InvalidOperationException("No facility pairs in Breakwater.");
