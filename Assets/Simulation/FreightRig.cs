@@ -9,6 +9,7 @@ namespace Commute.Simulation
     {
         public const float Length = 17, Width = 2.55f, TractorLength = 6, TrailerLength = 12.2f;
         private const float HitchOffset = 2.4f, AxleDistance = 8.3f;
+        internal const int MergeTicks = 55, TailTicks = 20;
         public readonly bool Loaded;
         public readonly float MassKg, PowerW;
         public readonly int Origin;

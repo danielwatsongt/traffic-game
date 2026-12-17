@@ -29,6 +29,27 @@ namespace Commute.Simulation
                 }
                 if (driver.Rig == null) continue;
                 Pose(driver,out var center,out var forward);
+                // Guide the front axle along the connector. A tangent at the
+                // midpoint alone sends the cab across an adjoining lane.
+                var lane = Network.Lanes[driver.Lane];
+                if (driver.InJunction)
+                {
+                    var link = Network.Movement(driver.Lane,driver.Next);
+                    float station = driver.ConnectorT + 7;
+                    var target = station <= link.Length ? link.At(station,out _)
+                        : Network.Lanes[driver.Next].At(station - link.Length,out _);
+                    forward = Vector3.Normalize(target - center);
+                }
+                else if (driver.PreviousLane >= 0)
+                {
+                    lane.At(driver.Along, out var parallel);
+                    forward = Vector3.Normalize(Vector3.Lerp(parallel,forward,.42f));
+                }
+                else if (driver.Next >= 0 && lane.Length - driver.Along < 7)
+                {
+                    var link = Network.Movement(driver.Lane,driver.Next);
+                    forward = Vector3.Normalize(link.At(driver.Along + 7 - lane.Length,out _) - center);
+                }
                 driver.Rig.Advance(center,forward);
             }
             if (!sample) return;
@@ -38,6 +59,27 @@ namespace Commute.Simulation
             // satisfy a percentage or promote a passing car into a tractor.
             if (moving > 100 && Fleet.HeavyShare > 0)
                 freightSupply = Math.Clamp(1 + (Fleet.HeavyShare - trucks/(float)moving) * 9,.2f,2.5f);
+        }
+
+        private bool RigTurning(Driver car)
+        {
+            if (car.Rig == null || car.Next < 0) return false;
+            var lane = Network.Lanes[car.Lane];
+            lane.At(lane.Length,out var heading);
+            Network.Lanes[car.Next].At(0,out var departure);
+            return Vector3.Dot(heading,departure) < .985f || Network.Lanes[car.Next].Class == RoadClass.Collector;
+        }
+
+        private bool FreightTailInBox(int node)
+        {
+            foreach (int id in Network.Outgoing[node])
+            {
+                var cars = occupancy[id];
+                if (cars.Count == 0) continue;
+                var first = cars[0];
+                if (first.Rig != null && Station(first,id) < 13) return true;
+            }
+            return false;
         }
 
         private float FreightCost(Lane lane)

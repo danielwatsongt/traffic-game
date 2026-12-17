@@ -273,7 +273,9 @@ namespace Commute.Simulation
             foreach (var car in Drivers)
             {
                 if (car.Displaced || car.InJunction) continue;
-                if (car.PreviousLane >= 0 && Tick - car.ChangeTick >= LaneChangeTicks) car.PreviousLane = -1;
+                if (car.PreviousLane >= 0 && Tick - car.ChangeTick >=
+                    (car.Rig != null ? FreightRig.MergeTicks + FreightRig.TailTicks : LaneChangeTicks))
+                    car.PreviousLane = -1;
                 car.ObservedAlong = car.Along;
                 car.ObservedPreviousAlong = car.PreviousAlong;
                 car.ObservedSpeed = car.Speed;
@@ -788,7 +790,8 @@ namespace Commute.Simulation
         private void TryLaneChange(Driver car, Lane lane, float desired, float current, int exitLane)
         {
             bool mandatory = exitLane >= 0;
-            float duration = LaneChangeTicks * Dt;
+            if (car.Rig != null && car.Speed < 5) return;
+            float duration = (car.Rig == null ? LaneChangeTicks : FreightRig.MergeTicks + FreightRig.TailTicks) * Dt;
             float clearance = Math.Max(car.Speed, desired) * duration + 12;
             if (car.PreviousLane >= 0 || lane.Length - car.Along < clearance) return;
             if (RailExclusion(lane.Id, car.Along, lane.Speed * 1.2f * duration) ||
@@ -1331,10 +1334,11 @@ namespace Commute.Simulation
             if (car.PreviousLane < 0) return;
             var old = Network.Lanes[car.PreviousLane];
             var start = LanePose(old, car.PreviousAlong, car.LaneOffset + car.PairTrim, out var oldHeading);
-            float t = Math.Clamp((Tick - car.ChangeTick) / (float)LaneChangeTicks, 0, 1);
+            float durationTicks = car.Rig == null ? LaneChangeTicks : FreightRig.MergeTicks;
+            float t = Math.Clamp((Tick - car.ChangeTick) / durationTicks, 0, 1);
             float ease = t * t * (3 - 2 * t);
             var direction = Vector3.Lerp(oldHeading, forward, ease) * Math.Max(2, car.Speed);
-            direction += (position - start) * (6 * t * (1 - t) / (LaneChangeTicks * Dt));
+            direction += (position - start) * (6 * t * (1 - t) / (durationTicks * Dt));
             position = Vector3.Lerp(start, position, ease);
             forward = Vector3.Normalize(direction);
         }

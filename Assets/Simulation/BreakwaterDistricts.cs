@@ -65,6 +65,9 @@ namespace Commute.Simulation
                 Route("Cold Store",1,40,At(7450,3620),At(7890,3820));
                 Route("Foundry",1,35,At(5070,3000),At(5770,3290,15),At(6150,3210,14),exits[11]);
                 Route("Milk",1,55,At(8800,3000),At(8800,3820));
+                // Extra receiving width for articulated lefts from Parkway.
+                // Keep both directions on the same graded freight gate approach.
+                city.Streets[^1].Width = 4.4f;
                 Link("Milk",At(8800,3820),At(8800,4130,26),bridge:true);
                 Link("Milk",At(8800,4130),At(8800,4850,11),bridge:true);
                 Route("Milk",1,55,At(8800,4850),At(8640,5320,17));

@@ -223,7 +223,7 @@ namespace Commute.Simulation
                 for (int i = 0; i <= count; i++)
                 {
                     float w = Math.Min(1, Math.Abs(end - start) / 115);
-                    float samples = Math.Max(1, Math.Min(count / 2, extra != 0 ? 10 : 17 * w));
+                    float samples = Math.Max(1, Math.Min(count / 2, extra != 0 ? 10 : way.Distributor ? 12 : 17 * w));
                     // Vertically stagger opposing merges where the left
                     // branch passes across the reverse carriageway.
                     float deck = Math.Min(525, Math.Abs(end-start));
@@ -289,10 +289,11 @@ namespace Commute.Simulation
                     Vector3 p = city.Nodes[port], center = city.Nodes[terminal];
                     Vector3 direction = way.Forward(d) * -sign;
                     var outboard = Side(way.Forward(d));
-                    var start = p + direction * (length * .38f) + outboard * 22;
+                    var start = p + direction * (length * .38f) + outboard * (number == 2 ? 58 : number == 6 ? 49 : 40);
                     var end = center - direction * (length * .24f) + outboard * 42;
                     // In these two districts a diagonal local also meets the
                     // signal. Rotate the ramp mouth away from the local.
+                    if (depart && way.Sign < 0 && number == 4) end.Z -= 18;
                     if (depart && way.Sign < 0 && number == 5) end = center + new Vector3(-48,0,115);
                     if (depart && way.Sign > 0 && number == 6) end = center + new Vector3(45,0,-113);
                     string label = $"Exit {number} {way.Name} {(depart ? "off" : "on")}";
@@ -364,14 +365,14 @@ namespace Commute.Simulation
                     return;
                 }
                 float arm = span * (left ? .82f : key == "C" ? .22f : .42f);
-                float flare = left ? (key == "N" ? 85 : 110) : key == "C" ? 172 : 20;
+                float flare = left ? (key == "N" ? 108 : 110) : key == "C" ? 172 : key == "S" ? 34 : 20;
                 var c1 = p + u * arm + Side(u) * flare;
                 var c2 = q - v * arm + Side(v) * flare;
                 float? height = null;
                 if (left)
                 {
                     float baseHeight = Math.Max(from.Axis.Point(source).Y, to.Axis.Point(target).Y);
-                    height = key == "S" ? deck + 3.4f : key == "N" ?
+                    height = key == "S" ? deck + 4f : key == "N" ?
                         (deck == 25 ? 96.5f : 109) : baseHeight + (deck - 13);
                     if (key == "S" && from.Name == "Wash" && from.Sign == 1)
                         trips.StackTransfer = (a,b);
@@ -437,9 +438,9 @@ namespace Commute.Simulation
                 int a = Port(from,d), b = Port(to,e);
                 Vector3 p = city.Nodes[a], q = city.Nodes[b];
                 var u = from.Forward(d); var v = to.Forward(e);
-                float flare = from.Name == "Wash" ? 95 : 45;
+                float flare = from.Name == "Wash" ? 100 : 74;
                 Ramp(a,b,"T south-east bypass",Curve(p, p + u * 292 + Side(u) * flare,
-                    q - v * 292 + Side(v) * flare, q, from.Name == "Wash" ? 36 : 20),65);
+                    q - v * 292 + Side(v) * flare, q, from.Name == "Wash" ? 37 : 20),65);
             }
 
             private void Mainlines(Way way)

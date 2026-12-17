@@ -29,6 +29,7 @@ namespace Commute.Simulation
 
         private bool SurfaceConflict(Driver car, Driver other)
         {
+            if (RigTurning(car) || RigTurning(other)) return true;
             if (car.Lane == other.Lane)
             {
                 if (car.Next == other.Next) return false;
@@ -103,6 +104,7 @@ namespace Commute.Simulation
 
         private string SurfaceEligibility(Driver car, Lane lane)
         {
+            if (Network.IsBreakwater && FreightTailInBox(lane.To)) return "Trailer clearing";
             if (!Network.AllowsMovement(lane.Id, car.Next)) return "Turn prohibited from this lane";
             if (BlockedJunctions.Contains(lane.To)) return "Junction blocked";
             if (CrossingBlocked(car, lane)) return "Occupied crossing";
