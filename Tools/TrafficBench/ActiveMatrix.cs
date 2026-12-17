@@ -254,6 +254,7 @@ internal static class ActiveMatrix
         int completed = sim.CompletedJourneys;
         int queries = sim.RouteQueries, laneChanges = sim.LaneChangesStarted;
         int narrowsExits = 0, expressExits = 0;
+        int blockJourneys = completed, blockNarrows = 0, blockExpress = 0, stalledBlocks = 0;
         int[] closedTicks = new int[sim.Rail?.Gates.Length ?? 0];
         var narrows = graph.Lanes.Select(lane => lane.Name == "Narrows").ToArray();
         var express = graph.Lanes.Select(lane => lane.Name?.Contains("Express") == true).ToArray();
@@ -307,9 +308,20 @@ internal static class ActiveMatrix
             peakAmbient = Math.Max(peakAmbient, ambient);
             if (ambient >= target) ambientTargetTicks++;
             if ((i + 1) % 12000 == 0)
+            {
+                // A startup burst cannot excuse a subsequent citywide standstill.
+                // Also record local discharge, without asserting that a particular
+                // route must attract a trip during every interval.
+                if (sim.CompletedJourneys == blockJourneys) stalledBlocks++;
                 Console.WriteLine($"  at {(i+1)/20}s ambient {ambient}, scheduled {scheduled[i]}, " +
                     $"min ambient {minAmbient}, departures {sim.FacilityExits}, arrivals {sim.FacilityArrivals}, " +
-                    $"completed {sim.CompletedJourneys}, active {active[i]}, queued {sim.Drivers.Count(d => d.Speed < .25f)}");
+                    $"completed {sim.CompletedJourneys}, active {active[i]}, queued {sim.Drivers.Count(d => d.Speed < .25f)}, " +
+                    $"10min journeys/Narrows/express {sim.CompletedJourneys-blockJourneys}/{narrowsExits-blockNarrows}/{expressExits-blockExpress}, " +
+                    $"stopped >120s {sim.Drivers.Count(d => d.StoppedTicks > 2400)}");
+                blockJourneys = sim.CompletedJourneys;
+                blockNarrows = narrowsExits;
+                blockExpress = expressExits;
+            }
         }
         allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
         for (int g = 0; g < gc.Length; g++) gc[g] = GC.CollectionCount(g) - gc[g];
@@ -339,7 +351,7 @@ internal static class ActiveMatrix
             $"rate {rate:F2}x | peak/final debt {peakDebt:F1}/{debt:F1}ms | " +
             $"allocated {allocated / ticks} B/tick | GC {string.Join("/", gc)} | " +
             $"process peak {process.PeakWorkingSet64 / 1048576d:F1} MiB | hash {hash:x16} | " +
-            $"sustained {sustained}, realtime {realtime}");
+            $"sustained {sustained}, realtime {realtime}, 10min blocks without completions {stalledBlocks}");
         if (drainSeconds > 0)
         {
             sim.Target = 0;
@@ -352,6 +364,6 @@ internal static class ActiveMatrix
             Console.WriteLine($"  drain {drainSeconds}s {before}->{sim.CountedRoadActive} active, " +
                 $"{sim.Drivers.Count(d => d.StoppedTicks > 2400)} stopped over 120s");
         }
-        return new Result(hash, sustained && realtime && invalid == 0 && journeys > 0);
+        return new Result(hash, sustained && realtime && invalid == 0 && journeys > 0 && stalledBlocks == 0);
     }
 }
