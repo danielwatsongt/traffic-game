@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using Commute.Simulation;
 
 // Count traffic that exists on lanes or their connectors. In particular a requested
@@ -208,7 +208,7 @@ internal static class ActiveMatrix
     }
 
     public static int Run(RoadNetwork graph, int seed, int seconds, int[] targets, bool replay, int drainSeconds,
-        bool parking, int[] traceLanes)
+        bool parking, int[] traceLanes, string export = null)
     {
         if (seconds < 1 || seconds > 3600 || targets.Any(v => v < 1) || drainSeconds < 0 || drainSeconds > 3600)
             throw new ArgumentOutOfRangeException("Use positive targets and 1..3600 measured seconds.");
@@ -220,7 +220,7 @@ internal static class ActiveMatrix
         bool passed = true;
         foreach (int target in targets)
         {
-            var first = Drive(graph, seed, seconds, target, drainSeconds, parking, traceLanes);
+            var first = Drive(graph, seed, seconds, target, drainSeconds, parking, traceLanes, export);
             passed &= first.Passed;
             if (!replay) continue;
             var second = Drive(graph, seed, seconds, target, drainSeconds, parking, traceLanes);
@@ -257,7 +257,7 @@ internal static class ActiveMatrix
     }
 
     private static Result Drive(RoadNetwork graph, int seed, int seconds, int target, int drainSeconds,
-        bool parking, int[] traceLanes)
+        bool parking, int[] traceLanes, string export = null)
     {
         using var process = Process.GetCurrentProcess();
         int ticks = seconds * 20;
@@ -281,6 +281,7 @@ internal static class ActiveMatrix
             $"parked {sim.ParkedCount}, pending {sim.PendingDepartures}, rejected {sim.RejectedAmbientTrips}");
         var gc = Enumerable.Range(0, 3).Select(GC.CollectionCount).ToArray();
         long allocated = GC.GetAllocatedBytesForCurrentThread();
+        var flow = export == null ? null : new FlowSample(sim);
         int completed = sim.CompletedJourneys;
         int queries = sim.RouteQueries, laneChanges = sim.LaneChangesStarted;
         int narrowsExits = 0, expressExits = 0;
@@ -300,6 +301,7 @@ internal static class ActiveMatrix
             {
                 if (driver.Displaced || driver.Decision == "Arrived") continue;
                 active[i]++;
+                flow?.Observe(driver, i);
                 if (driver.ScheduledTrip) scheduled[i]++;
                 if (driver.InJunction && driver.JunctionTick == sim.Tick && driver.Next >= 0)
                 {
@@ -393,6 +395,7 @@ internal static class ActiveMatrix
             $"allocated {allocated / ticks} B/tick | GC {string.Join("/", gc)} | " +
             $"process peak {process.PeakWorkingSet64 / 1048576d:F1} MiB | hash {hash:x16} | " +
             $"sustained {sustained}, realtime {realtime}, 10min blocks without completions {stalledBlocks}");
+        flow?.Write(Path.Combine(export, $"{seed}-{target}.tsv"));
         if (drainSeconds > 0)
         {
             sim.Target = 0;
