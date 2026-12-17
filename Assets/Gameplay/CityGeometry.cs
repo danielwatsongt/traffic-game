@@ -172,7 +172,20 @@ namespace Commute.Gameplay
                         Guardrail(street, direction * (half - .10f));
                     else if (street.Class != RoadClass.Circulating)
                     {
-                        if (!street.Shared) Sidewalk(street, direction, half);
+                        // Split Crown has a 60 cm median, shared by two one-way decks.
+                        // A full left sidewalk and sloping verge would cover the
+                        // opposite carriageway, especially at the two lane additions.
+                        if (city.IsBreakwater && street.OneWay && street.Name == "Crown" && direction < 0)
+                        {
+                            Strip(deck, -half - .30f, -half, City.RoadHeight + .015f, Concrete, true,
+                                grade: street.CrossGrade);
+                            foreach (int i in new[] { 0, deck.Length - 1 })
+                            {
+                                var mouth = Unity(City.DeckPoint(street, i, -half)) + Vector3.up * City.RoadHeight;
+                                vergeEnds[mouth] = (mouth, mouth, mouth);
+                            }
+                        }
+                        else if (!street.Shared) Sidewalk(street, direction, half);
                         else if (city.IsFreewayRevolution) SurfaceVerge(street, direction, half);
                     }
                     for (int line = 1; line < street.Lanes; line++)
@@ -1338,7 +1351,8 @@ namespace Commute.Gameplay
                 bool homeVerge = street.From == city.Home && i < 44;
                 var verge = loc + side * offset * (homeVerge ? -1 : 1);
                 verge.y = city.GroundAt(verge.x, verge.z);
-                if (!parking && (arterial || i % 2 == 0) && ClearOfRoads(network, verge, 1, 6.3f))
+                if (!parking && (arterial || i % 2 == 0) && ClearOfRoads(network, verge, 1, 6.3f) &&
+                    !BreakwaterParkingReserved(verge, 1))
                 {
                     Box("Streetlight", verge + Vector3.up * 3, new Vector3(.13f, 6, .13f), Dark);
                     Vector3 inward = side * (homeVerge ? 1 : -1);
