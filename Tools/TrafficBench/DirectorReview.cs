@@ -24,7 +24,7 @@ internal static class DirectorReview
         int seed = Number("--traffic-seed", 197, 0, int.MaxValue);
         int choice = Number("--probe-choice", 0, 0, 2);
         int seconds = Number("--seconds", 120, 1, 3600);
-        int density = Number("--density", 1000, 0, 5000);
+        int density = Number("--density", graph.IsBreakwater ? 5000 : 1000, 0, 10000);
         int intensity = Number("--intensity", 100, 0, 100);
         int pace = Number("--freeway-percent", 82, 50, 150);
         bool connectors = args.Contains("--connectors");
@@ -58,7 +58,7 @@ internal static class DirectorReview
         bool parity = args.Contains("--parity");
         if (all && powers.Length == 0) throw new InvalidOperationException("Empty power registry");
         bool passed = true;
-        foreach (int count in matrix ? new[] { 1000, 3000, 5000 } : new[] { density })
+        foreach (int count in matrix ? graph.IsBreakwater ? new[] { 3000, 5000, 10000 } : new[] { 1000, 3000, 5000 } : new[] { density })
         foreach (int level in parity ? new[] { 0 } : matrix ? new[] { 0, 25, 50, 75, 100 } : new[] { intensity })
         foreach (string id in all ? roadPowers : new[] { solo })
         {
@@ -87,6 +87,7 @@ internal static class DirectorReview
             d.DeadlineRetry = args.Contains("--deadline-retry");
             if (args.Contains("--diagnostics")) d.Diagnostics = new DirectorDiagnostics();
             var sim = new Traffic(graph, seed, count);
+            if (graph.IsBreakwater && count>0) sim.ScheduleParking(seed);
             if (graph.Trips != null && !args.Contains("--car-only")) sim.ConfigureFleet(seed);
             // Keep the same fleet supply, but remove the independent random
             // sweep schedule to diagnose contention on the shared cooldown.
@@ -185,7 +186,7 @@ internal static class DirectorReview
                     if (d.Active.Count > 0) busy++;
                 }
                 int preparing = d.Active.Count(r => r.Preparing);
-                if (preparing > 2 || d.Active.Count - preparing > 3 || d.Reserved < 0 || d.Balance < 0 || sim.Active > count)
+                if (preparing > 2 || d.Active.Count - preparing > 3 || d.Reserved < 0 || d.Balance < 0 || sim.Active - sim.ScheduledOnRoad > count || sim.CountedScheduledActive > sim.ScheduledOnRoad)
                     throw new InvalidOperationException($"Lifecycle violation at tick {i + 1}");
                 if (offers.Pending != null && offers.Pending != priorCard) cards++;
                 if (args.Contains("--trace") && priorCard != offers.Pending)
@@ -236,6 +237,19 @@ internal static class DirectorReview
                     Mix(ref physical, BitConverter.SingleToInt32Bits(actor.Offset(0, sim.Tick)));
                 }
                 Mix(ref decisions, d.Reserved);
+                foreach (var v in sim.Visits)
+                {
+                    if(v.Phase==VisitPhase.OnRoad)continue;
+                    if(prior.TryGetValue(v.Car.Id,out var last) && Vector3.DistanceSquared(v.Position,last.Position)>2.6f*2.6f)
+                        jumps++;
+                    prior[v.Car.Id]=new Sample(-1,-1,v.Position,v.Car.Relocations);
+                    Mix(ref physical,v.Car.Id);
+                    Mix(ref physical,(int)v.Phase);
+                    Mix(ref physical,v.Bay);
+                    Mix(ref physical,BitConverter.SingleToInt32Bits(v.Position.X));
+                    Mix(ref physical,BitConverter.SingleToInt32Bits(v.Position.Y));
+                    Mix(ref physical,BitConverter.SingleToInt32Bits(v.Position.Z));
+                }
                 foreach (var car in sim.Drivers)
                 {
                     if (car.Speed < .25f) stopped++;
@@ -250,7 +264,7 @@ internal static class DirectorReview
                             (Vector3.Distance(viewer, position) > graph.VisibilityDistance ||
                              sim.OutsideCamera?.Invoke(position) == true && Vector3.Distance(viewer, position) > 55);
                         if (!hidden && Vector3.DistanceSquared(position, prev.Position) > 2.6f * 2.6f) jumps++;
-                        if (!hidden && prev.Lane != car.Lane && prev.Exit != car.Lane &&
+                        if (!hidden && prev.Lane >= 0 && prev.Lane != car.Lane && prev.Exit != car.Lane &&
                             !(car.PreviousLane == prev.Lane && graph.LaneChanges[prev.Lane].Contains(car.Lane))) illegal++;
                     }
                     prior[car.Id] = new Sample(car.Lane, car.InJunction ? car.Next : -1, position, car.Relocations);

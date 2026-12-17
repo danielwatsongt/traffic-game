@@ -518,7 +518,8 @@ namespace Commute.Simulation
                     if (braking < acceleration)
                     {
                         acceleration = braking;
-                        car.BrakeReason = crossingStop == car.FleetLimit ? car.Maneuver : "Occupied crossing";
+                        car.BrakeReason = crossingStop == car.FleetLimit ? car.Maneuver :
+                        crossingStop == car.ParkingLimit ? "Parking approach" : "Occupied crossing";
                     }
                 }
                 if (WrongWayLane == car.Lane || car.HeadOnResponse != null || car.EvasionTarget != 0)
@@ -641,7 +642,8 @@ namespace Commute.Simulation
                 car.StopReason = car.StoppedTicks == 0 ? "" : gap < 4 ?
                     (blocker < 0 ? "Physical obstacle" : "Following gap") :
                     yieldingRail && rail.StopFor(car) - next <= .1f ? rail.Reason :
-                    crossingStop - next <= .1f ? (crossingStop == car.FleetLimit ? car.Maneuver : "Occupied crossing") :
+                    crossingStop - next <= .1f ? (crossingStop == car.FleetLimit ? car.Maneuver :
+                        crossingStop == car.ParkingLimit ? "Parking approach" : "Occupied crossing") :
                     yieldingChicane ? "Yielding at shared pavement" :
                     freewayPort && car.Next >= 0 ? FreewayStopReason(car, lane) :
                     !cleared ? car.Next < 0 ? "Waiting for route" : AdmissionBlock(car, lane) : "Starting";

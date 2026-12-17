@@ -166,6 +166,12 @@ namespace Commute.Simulation
                 Circle("Oaks Circle",At(4480,7980),31,1);
                 Circle("Layover Circle",At(4080,2520),53,2);
                 RailOverpasses();
+                // Dairy deliveries climb to Field via the north bank. Keep the
+                // farm gate upstream of the split and the two expressways above it.
+                Route("Creamery",1,50,At(8950,5880),At(8360,5910,28));
+                Link("Creamery",At(8360,5910),At(7930,5940,32),speed:50,bridge:true);
+                Route("Creamery",1,50,At(7930,5940),At(7450,5960,38),At(6680,5980,59),At(6000,6000));
+                Site("job/creamery",8360,5910);
                 var trips = city.Trips;
                 trips.Places = places;
                 int[] Group(string prefix) => places.Where(p=>p.Key.StartsWith(prefix,StringComparison.Ordinal)).Select(p=>p.Value).ToArray();

@@ -2,7 +2,7 @@
 
 **Sprint 3.75 | Approved V2 | 17 December 2026 | #97 / #98 | Construction authorized**
 
-[Open the visual atlas](atlas.html) · [Creative brief, verbatim](WORLD_CREATION_MANIFESTO.md) · [Measured baseline](routes.csv) · [Execution record](execution.md)
+[Review the built network](as-built.png) · [Open the visual atlas](atlas.html) · [Creative brief, verbatim](WORLD_CREATION_MANIFESTO.md) · [Measured baseline](routes.csv) · [Execution record](execution.md)
 
 From the driveway you can see the fin on top of your office tower. Turn **away** from it and you get a fast run at the freeway, followed by a loaded truck trying to climb a bluff. Turn toward it and the queue outside a discount warehouse decides whether you make the light. Or follow the milk tanker through the fields. From the bridge you can look down at the freeway you just outsmarted. On the way home the second train arrives.
 

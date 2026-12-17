@@ -1,4 +1,4 @@
-﻿"""Build the offline atlas and reading view from the plan's small Markdown subset."""
+"""Build the offline atlas and reading view from the plan's small Markdown subset."""
 from pathlib import Path
 import re,html
 root=Path(__file__).parent
@@ -20,7 +20,7 @@ main img{display:block;width:100%;border:1px solid #d4d6c8}h1,h2,h3{line-height:
 p,li{max-width:85ch}li{margin-bottom:.7em}.table{overflow:auto}table{border-collapse:collapse;font-size:15px}th,td{vertical-align:top;text-align:left;border-bottom:1px solid #bdcabc;padding:10px}th{background:#163448;color:white}td:first-child{font-weight:600}tr:nth-child(odd){background:#efeee5}
 footer{position:sticky;bottom:0;background:#163448;color:white;display:flex;gap:1em;padding:7px 4vw;align-items:center}footer a{color:white;font-size:14px}select{max-width:65vw}
 @media print{header,nav,footer,#viewer{display:none}main{padding:0}tr,img,h2,h3{break-inside:avoid}h2,h3{break-after:avoid}}
-</style><body><header id="top"><b>BREAKWATER</b><span>3.75 &nbsp; / &nbsp; REVISION 02 &nbsp; • &nbsp; FINAL REVIEW</span><a href="#plan">Read plan</a><a href="#s11">Decisions</a></header>
+</style><body><header id="top"><b>BREAKWATER</b><span>3.75 &nbsp; / &nbsp; REVISION 02 &nbsp; • &nbsp; FINAL REVIEW</span><a href="as-built.png">Built network</a><a href="#plan">Read plan</a><a href="#s11">Decisions</a></header>
 <nav aria-label="Map plates">''']
 for i in [12,3,13,14,1,2,4,5,6,7,8,9,10,11,0]:
     doc.append(f'<button data-src="{pics[i].name}">{i:02} {names[i]}</button>')

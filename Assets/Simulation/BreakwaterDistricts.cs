@@ -81,7 +81,8 @@ namespace Commute.Simulation
                     Link("High",a,next,3,60,RoadClass.Arterial,bridge:true);
                     a=next;
                 }
-                Route("High",3,55,a,At(7450,6450),Signal(7450,7500,60),exits[3],At(8280,9160,51));
+                Link("High",a,At(7450,6450),3,55,RoadClass.Arterial,bridge:true);
+                Route("High",3,55,At(7450,6450),Signal(7450,7500,60),exits[3],At(8280,9160,51));
                 Route("West",2,50,exits[7],At(4860,2060,15),At(4860,2690,16),At(5070,3000),
                     At(5070,3860,8));
                 Link("West",At(5070,3860),exits[10],2,50,RoadClass.Arterial,bridge:true);

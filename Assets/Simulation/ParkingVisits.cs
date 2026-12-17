@@ -223,7 +223,15 @@ namespace Commute.Simulation
                     car.ParkingLimit=v.Goal.EntryAlong;
                     if(car.Speed>.15f || Math.Abs(car.Along-car.ParkingLimit)>.25f)continue;
                     bool blocked=false;
-                    foreach(var other in movingVisits) if(other.Site==v.Goal){blocked=true;break;}
+                    foreach(var other in movingVisits)
+                    {
+                        if(other.Site!=v.Goal)continue;
+                        // An occupied exit court must not close the entrance. Admit
+                        // the next arrival once the preceding rear clears the throat.
+                        if(other.Phase==VisitPhase.Entering &&
+                            Vector3.DistanceSquared(other.Position,v.Goal.Origin)<100)
+                        {blocked=true;break;}
+                    }
                     if(blocked || !RetireToParking(car))continue;
                     car.ParkingLimit=float.PositiveInfinity;
                     drivingVisits.Remove(car);
@@ -276,6 +284,19 @@ namespace Commute.Simulation
                 var v=movingVisits[index];
                 var site=v.Site;
                 bool inbound=v.Phase==VisitPhase.Entering;
+                if(inbound && v.Cursor==1 && (site.Kind==FacilityKind.Garage || site.Kind==FacilityKind.Lot))
+                {
+                    bool waitForAisle=false;
+                    foreach(var other in movingVisits)
+                    {
+                        if(other.Site!=site || other==v || other.Phase==VisitPhase.Entering)continue;
+                        // Cars already in the outbound court are completely clear of
+                        // the aisles. Drain other cross traffic before driving in.
+                        if(Vector3.Dot(other.Position-site.Origin,site.Into)>26)
+                        {waitForAisle=true;break;}
+                    }
+                    if(waitForAisle)continue;
+                }
                 if(v.Cursor<v.Path.Count)
                 {
                     var (point,reverse)=v.Path[v.Cursor];

@@ -3,7 +3,7 @@ using Commute.Simulation;
 
 internal static class BreakwaterWorldChecks
 {
-    public static void Run(City city,RoadNetwork graph)
+    public static void Run(City city,RoadNetwork graph, string mapFile=null)
     {
         static void Require(bool passed,string what)
         {
@@ -55,14 +55,34 @@ internal static class BreakwaterWorldChecks
         }
         var first=graph.Route(graph.Home,graph.Work,l=>l.Length/l.Speed)[0];
         var routing=new PlayerRouting(graph);
+        var polylines=new Dictionary<string,List<float[]>>();
+        float[] Point(Vector3 p)=>new[]{(p.X+6000)/1000,(p.Z+5000)/1000,p.Y};
         foreach(var pref in Enum.GetValues<RoutePreference>())
         {
             var route=routing.Search(null,first,0,-1,-1,pref,null);
             Require(route!=null && routing.ForwardOnly(route),"No legal "+pref);
+            var points=new List<float[]>();
+            foreach(var leg in route.Legs)points.AddRange(graph.Lanes[leg.DepartureLane].Points.Select(Point));
+            polylines.Add(pref.ToString(),points);
             var ids=route.Legs.Select(l=>l.DepartureLane).ToHashSet();
             Console.WriteLine(string.Join(" -> ",route.Legs.Select(l=>graph.Lanes[l.DepartureLane].Name).Distinct()));
             Console.WriteLine($"{pref} estimate {routing.Estimate(null,route):F0}s, gates {string.Join(",",graph.Rail.Crossings.Where(c=>c.Lanes.Any(b=>ids.Contains(b.Lane))).Select(g=>g.Id))}, " +
                 $"sites {string.Join(",",crossings.Where(s=>s.Lanes.Any(ids.Contains)).Select(s=>s.Kind))}");
+        }
+        var branch=graph.Lanes.First(l=>l.Name=="Milk" && graph.Nodes[l.From].Z==-1180 && graph.Nodes[l.To].Z>-1180);
+        var dairy=routing.Search(null,branch.Id,0,-1,-1,RoutePreference.Backroads,null);
+        Console.WriteLine("Milk estimate "+routing.Estimate(null,dairy)+" "+string.Join(",",dairy.Legs.Select(l=>graph.Lanes[l.DepartureLane].Name)));
+        Require(dairy!=null && routing.ForwardOnly(dairy) && dairy.Legs.Any(l=>crossings.Any(c=>c.Kind==CrossingKind.Herd && c.Lanes.Contains(l.DepartureLane))),"No direct farm exposure");
+        if (mapFile!=null)
+        {
+            var roads=city.Streets.Select(r=>new{r.Name,r.OneWay,r.Lanes,kind=r.Class.ToString(),
+                points=r.Center.Where((_,i)=>i%3==0||i==r.Center.Length-1).Select(Point)});
+            var rail=Enumerable.Range(0,graph.Rail.Lines).Select(i=>Enumerable.Range(0,(int)graph.Rail.LineLength(i)/10)
+                .Select(j=>Point(graph.Rail.LinePoint(i,j*10,0))));
+            var parking=graph.Facilities.Select(site=>new{site.Name,at=Point(site.Origin),site.Capacity});
+            var gates=graph.Rail.Crossings.Select(g=>new{g.Id,at=Point(g.Position)});
+            File.WriteAllText(mapFile,System.Text.Json.JsonSerializer.Serialize(new{atlas.Fingerprint,roads,rail,parking,gates,
+                routes=polylines,home=Point(graph.Nodes[graph.Home]),work=Point(graph.Nodes[graph.Work])}));
         }
         // A local edit must invalidate the affected tiles only and agree with a clean compile.
         var lane=next.Lanes[first];
