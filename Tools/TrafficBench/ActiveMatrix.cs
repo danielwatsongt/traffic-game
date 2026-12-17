@@ -381,6 +381,13 @@ internal static class ActiveMatrix
             .OrderByDescending(d => d.StoppedTicks).Take(5))
             Console.WriteLine($"  waiting {driver.StoppedTicks * Traffic.Dt:F1}s {driver.Id} {graph.Lanes[driver.Lane].Name} " +
                 $"{driver.Lane}->{driver.Next} {driver.StopReason} blocker {driver.BlockingId}");
+        if (traceLanes.Length > 0)
+            foreach (var d in sim.Drivers.Where(d => traceLanes.Contains(d.Lane)).OrderBy(d => d.Lane).ThenBy(d => d.Along))
+                Console.WriteLine($"  vehicle {d.Id} {d.Kind} {d.Lane}@{d.Along:F1}/{graph.Lanes[d.Lane].Length:F1} " +
+                    $"speed {d.Speed:F2} -> {d.Next}, destination {d.Destination}, scheduled {d.ScheduledTrip}, " +
+                    $"door {sim.Visits.FirstOrDefault(v=>v.Car==d)?.Goal?.Approach.Id}, " +
+                    $"next lanes [{string.Join(",",d.Route.Skip(d.RouteIndex).Take(4))}], " +
+                    $"stop {d.StoppedTicks * Traffic.Dt:F1}s {d.StopReason} blocker {d.BlockingId}, decision {d.Decision}");
         Console.WriteLine($"  step p50/p95/p99/max ms {P(.5):F2}/{P(.95):F2}/{P(.99):F2}/{P(1):F2} | " +
             $"rate {rate:F2}x | peak/final debt {peakDebt:F1}/{debt:F1}ms | " +
             $"allocated {allocated / ticks} B/tick | GC {string.Join("/", gc)} | " +

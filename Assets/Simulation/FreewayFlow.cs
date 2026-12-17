@@ -151,7 +151,9 @@ namespace Commute.Simulation
                 {
                     var next = Network.Lanes[car.Route[i]];
                     if (next.From != road.To || !Network.IsFreewayPort(road.To)) break;
-                    if (Network.FreewayDiverge[road.To])
+                    // The off-map turnaround is hidden from ordinary routing and
+                    // therefore is not always tagged as a signed diverge.
+                    if (Network.FreewayDiverge[road.To] || car.ScheduledTrip && Network.PlayerOnly(next))
                     {
                         int bestSide = -1, bestDelta = int.MaxValue;
                         foreach (int id in Network.Incoming[road.To])
@@ -234,6 +236,19 @@ namespace Commute.Simulation
 
         private float FreewayExitApproach(Driver car, Lane lane, float acceleration, float remaining)
         {
+            // A returning household must keep its booked destination. Preserve
+            // room for a legal gap before the final lane change is out of reach.
+            if (remaining < 300 && car.ScheduledTrip && car.RouteIndex < car.Route.Length &&
+                Network.PlayerOnly(Network.Lanes[car.Route[car.RouteIndex]]) &&
+                !Network.AllowsMovement(lane.Id, car.Route[car.RouteIndex]) && drivingVisits.ContainsKey(car))
+            {
+                float targetSpeed = MathF.Sqrt(5 * Math.Max(0, remaining - 110));
+                if (targetSpeed < car.Speed)
+                {
+                    car.BrakeReason = "Waiting for boundary return lane";
+                    return Math.Min(acceleration, Math.Max(-5, (targetSpeed - car.Speed) / Dt));
+                }
+            }
             if (!Network.IsExitOnlyLane(lane)) return acceleration;
             if (Network.LegalMovements[lane.Id].Length == 0) return acceleration;
             int next = Network.LegalMovements[lane.Id][0];
