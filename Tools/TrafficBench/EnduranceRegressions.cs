@@ -15,6 +15,7 @@ internal static class EnduranceRegressions
         foreach (float station in new[] { 32f, 89.47044f, 826.7979f, 873.4788f })
             Check(() => Door(graph, station));
         Check(() => Zipper(graph));
+        Check(() => BlockedFeeder(graph));
         Check(() => Airport(graph));
         if (failures.Count > 0) throw new AggregateException(failures);
     }
@@ -49,7 +50,11 @@ internal static class EnduranceRegressions
         {
             int lane = car.Lane;
             float before = car.Along;
+            sim.Pose(car, out var origin, out _);
             sim.Step(Empty);
+            sim.Pose(car, out var current, out _);
+            if (System.Numerics.Vector3.Distance(origin, current) > 2.5f)
+                throw new Exception($"Position jump on return to bay {bay} from {station}");
             if (visit.Car != car || car.TripGeneration != generation ||
                 visit.Phase == VisitPhase.OnRoad && (visit.Goal != goal || visit.Reserved != bay ||
                     !sim.Drivers.Contains(car) || car.Destination != goal.Approach.To))
@@ -109,6 +114,26 @@ internal static class EnduranceRegressions
         Console.WriteLine($"Zipper order {string.Join(",", order)}");
         if (order.Count != 27 || order.Chunk(3).Any(round => round.Distinct().Count() != 3))
             throw new Exception("Starved a ready feeder");
+    }
+
+    private static void BlockedFeeder(RoadNetwork graph)
+    {
+        var sim = new Traffic(graph, 197, 0) { NaturalWalkers = false };
+        var side = graph.Lanes[1331];
+        var rig = Rig(side, side.Length - 16, 11512, 975);
+        rig.Destination = 243;
+        sim.Drivers.Add(rig);
+        var barrier = new[] { new Obstacle(1331, side.Length - 4, side.Length, 0) };
+        foreach (int id in new[] { 972, 1330 })
+        for (int i = 0; i < 4; i++)
+            sim.Drivers.Add(new Driver { Id = sim.Drivers.Count + 1, Lane = id,
+                Along = graph.Lanes[id].Length - i * 7, Desired = 1, Headway = 1.3f,
+                ChangeTick = 999999, Next = 975, Route = new[] {975}, Destination = 243 });
+        for (int i = 0; i < 800; i++) sim.Step(barrier);
+        if (rig.InJunction || rig.Lane != 1331 || sim.Drivers.Any(d => d.Lane is 972 or 1330))
+            throw new Exception("Unavailable feeder blocked open streams or crossed obstruction");
+        for (int i = 0; i < 400 && !rig.InJunction; i++) sim.Step(Empty);
+        if (!rig.InJunction || rig.Next != 975) throw new Exception("Reopened feeder not served");
     }
 
     private static void Airport(RoadNetwork graph)

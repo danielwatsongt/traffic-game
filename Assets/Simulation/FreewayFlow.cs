@@ -274,6 +274,14 @@ namespace Commute.Simulation
             return Math.Max(approach, departure);
         }
 
+        private bool FeederBlocked(int lane, Driver head)
+        {
+            foreach (var obstacle in obstructions[lane])
+                if (obstacle.End >= head.ObservedAlong && obstacle.Start <= Network.Lanes[lane].Length &&
+                    !(obstacle.AlignedCenter < head.ObservedAlong)) return true;
+            return false;
+        }
+
         private Driver CompetingFeeder(Driver car, Lane approach, float distance)
         {
             if (!IsZipperMerge(approach.To, car.Next)) return null;
@@ -294,8 +302,11 @@ namespace Commute.Simulation
                         head.Displaced || head.PreviousLane >= 0) continue;
                     float remaining = Network.Lanes[id].Length - Station(head, id);
                     if (remaining > Math.Max(18, head.ObservedSpeed * 1.5f)) continue;
+                    // A stopped approach behind a barrier cannot use a turn.
+                    // Let the others rotate until that obstruction is gone.
+                    if (IncidentHold(head) || FeederBlocked(id, head) ||
+                        PhysicalClearance(Network.Movement(id, head.Next), 0) < 6) continue;
                     if (head == car) return null;
-                    if (PhysicalClearance(Network.Movement(id, head.Next), 0) < 6) continue;
                     return head;
                 }
                 return null;
