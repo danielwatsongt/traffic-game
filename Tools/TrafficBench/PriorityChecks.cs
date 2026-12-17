@@ -17,8 +17,19 @@ internal static class PriorityChecks
             int busy = RunFlow(turn, 6);
             if (busy <= open || busy != RunFlow(turn, 6))
                 throw new InvalidOperationException($"Side-street wait or replay failure for {turn.Id}.");
-            Console.WriteLine($"Store {side.Id}->{turn.Id} entry ticks from stop: free {open}, through platoon {busy}.");
+            int truck = RunFlow(turn, 0, true);
+            Console.WriteLine($"Store {side.Id}->{turn.Id} entry ticks from stop: free {open}, through platoon {busy}, loaded {truck}.");
         }
+        var delayed = new Traffic(graph, 197, 0) { NaturalWalkers = false };
+        var driver = new Driver { Id = 59, Lane = side.Id, Along = side.Length - Traffic.RegionalStopSetback,
+            WaitTicks = 1100, SurfaceStopTicks = 1100, StopReason = "Approach priority",
+            Desired = 1, Headway = 1.4f, Route = new[] { left.Id }, Next = left.Id, Destination = left.To };
+        delayed.Drivers.Add(driver);
+        delayed.Step(Array.Empty<Obstacle>());
+        if (driver.Next != right.Id || driver.Route[0] != driver.Next ||
+            driver.Route.Length < 2 || graph.Lanes[driver.Route[1]].To == side.To ||
+            graph.Lanes[driver.Route[^1]].To != left.To)
+            throw new InvalidOperationException("Reroute failed to bind a legal right and recovery route.");
 
         var circles = graph.Lanes.Where(l => l.Class == RoadClass.Circulating).ToArray();
         if (!circles.Any(l => l.Side == 1) || !circles.Any(l => graph.Lanes[graph.OutsideLane[l.Id]].Side == 0))
@@ -64,7 +75,7 @@ internal static class PriorityChecks
         }
         Console.WriteLine($"Checked {circles.Length} circulating lanes and {entries} yielding approaches.");
 
-        int RunFlow(Lane exit, int count)
+        int RunFlow(Lane exit, int count, bool loaded = false)
         {
             var sim = new Traffic(graph, 197, 0) { NaturalWalkers = false };
             if (!sim.RequiresStop(side) || major.Any(sim.RequiresStop))
@@ -78,6 +89,13 @@ internal static class PriorityChecks
                 return driver;
             }
             var minor = Add(side, exit, Traffic.RegionalStopSetback, 0);
+            if (loaded)
+            {
+                minor.Along -= (FreightRig.Length - Traffic.CarLength) * .5f;
+                var point = side.At(minor.Along, out var direction);
+                minor.Kind = VehicleKind.Semi;
+                minor.Rig = new FreightRig(side.From, true, 1, point, direction);
+            }
             foreach (var lane in major)
             {
                 var straight = graph.LegalMovements[lane.Id].Select(id => graph.Lanes[id])

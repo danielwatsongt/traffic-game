@@ -22,9 +22,10 @@ namespace Commute.Simulation
             public float Shoulder = 1.15f;
             public bool Shared;
             public float[] CrossGrade;
-            public bool HasParking => (Class == RoadClass.Local || Class == RoadClass.Collector) &&
+            public bool CurbBays;
+            public bool HasParking => CurbBays || (Class == RoadClass.Local || Class == RoadClass.Collector) &&
                 (From * 3 + To) % 7 == 0;
-            public bool HasParkingChicane => HasParking && Class == RoadClass.Local && (From + To) % 13 == 0;
+            public bool HasParkingChicane => !CurbBays && HasParking && Class == RoadClass.Local && (From + To) % 13 == 0;
             public float HalfPavement => Width * Lanes * (OneWay ? .5f : 1) +
                 (HasParking ? 2.75f : Shoulder);
             public bool Elevated;
@@ -111,6 +112,8 @@ namespace Commute.Simulation
             {
                 var mouths = approaches[node];
                 trims[node] = mouths.Count == 0 ? 0 : mouths.Max(item => item.road.HalfPavement + 3);
+                if (IsBreakwater && mouths.Any(m => m.road.Name is "Ranch" or "Milk" or "Yard" or "Airport" or "High"))
+                    trims[node] = Math.Max(trims[node], 21);
                 for (int i = 0; i < mouths.Count; i++)
                 for (int j = i + 1; j < mouths.Count; j++)
                 {
@@ -319,7 +322,11 @@ namespace Commute.Simulation
             }).ToArray();
             var network = new RoadNetwork(junctions, lanes.ToArray(), Controls.ToArray(), Home, Work, JunctionEdges, Trips);
             if (IsFreewayRevolution) network.Rail = Rail = new RailLayout(this, network);
-            if (IsBreakwater) network.BuildFacilities(this);
+            if (IsBreakwater)
+            {
+                network.BuildFacilities(this);
+                network.CompileManifest();
+            }
             network.BindConstraints(this);
             if (IsFreewayRevolution) network.Crosswalks = new CrossingLayout(this, network);
             return network;

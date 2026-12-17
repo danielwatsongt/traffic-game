@@ -2,7 +2,7 @@
 param(
     [ValidateSet('arterial', 'freeway', 'backroads', 'curb', 'audit', 'movement')]
     [string]$Route,
-    [ValidateRange(0, 5000)]
+    [ValidateRange(0, 10000)]
     [int]$Density = 300,
     [ValidateRange(1, 100)]
     [int]$TimeScale = 10,
@@ -10,6 +10,7 @@ param(
     [switch]$NoCaptures,
     [switch]$Manual,
     [switch]$Director,
+    [switch]$Breakwater,
     [switch]$Sprint0,
     [switch]$Sprint1,
     [ValidateRange(0, 99)]
@@ -23,7 +24,7 @@ param(
     [int]$TimeoutSeconds,
     [ValidateRange(5, 3600)]
     [int]$AuditSeconds = 1800,
-    [ValidateRange(0, 300)]
+    [ValidateRange(0, 10000)]
     [int]$AuditNode = 36,
     [ValidateRange(60, 3600)]
     [int]$SimSeconds = 1100,
@@ -64,6 +65,7 @@ else {
     $Arguments += '-force-d3d11'
     if (!$NoCaptures) { $Arguments += @('-commute-captures', ('"{0}"' -f $Captures)) }
 }
+if ($Breakwater) { $Arguments += '-breakwater' }
 if ($Sprint0) { $Arguments += '-commute-sprint-0' }
 else {
     if ($Sprint1) { $Arguments += '-commute-sprint-1' }

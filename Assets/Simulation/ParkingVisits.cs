@@ -55,7 +55,9 @@ namespace Commute.Simulation
                 var bays=new ParkingVisit[site.Capacity];
                 spaces.Add(site,bays);
                 bool garage=site.Kind==FacilityKind.Garage;
-                int initial=garageWave ? garage ? 200:0 : garage ? 32:site.Kind==FacilityKind.Lot ? 8:1;
+                bool apartment=site.Name.StartsWith("Apartment ",StringComparison.Ordinal);
+                bool downtown=site.Name.StartsWith("Crown ",StringComparison.Ordinal);
+                int initial=garageWave ? garage ? 200:0 : garage ? 32:apartment ? 40:site.Kind==FacilityKind.Lot ? 8:downtown ? (site.Name.EndsWith("/1",StringComparison.Ordinal)?1:0):1;
                 if(initial>site.Capacity)throw new InvalidOperationException("Insufficient inventory at "+site.Name);
                 for(int j=0;j<initial;j++)
                 {
@@ -67,7 +69,7 @@ namespace Commute.Simulation
                     }
                     var visit=new ParkingVisit
                     {
-                        Car=CreateParkedDriver(), Site=site, Bay=bay, Home=garage || site.Kind==FacilityKind.Lot ? null:site,
+                        Car=CreateParkedDriver(), Site=site, Bay=bay, Home=downtown || garage || !apartment && site.Kind==FacilityKind.Lot ? null:site,
                         Position=site.Bay(bay), Heading=site.Facing(bay),
                         Due=600+tripClock.Next(1,Math.Max(2,windowSeconds*20))+(garage&&!garageWave?dwellTicks:0)
                     };
@@ -94,11 +96,13 @@ namespace Commute.Simulation
             if (v.Home==null) return true; // visitor leaving the city through a real gate
             // Use the five central decks for most household trips. In the other direction
             // only the driver's own registered bay can receive it.
-            int start=tripClock.Next(100)<65 ? tripClock.Next(5) : tripClock.Next(sites.Length);
+            int dice=tripClock.Next(100);
+            int start=dice<48 ? tripClock.Next(5) : dice<76 ? 5+tripClock.Next(Math.Max(1,Array.FindLastIndex(sites,f=>f.Name.StartsWith("Crown ",StringComparison.Ordinal))-4)) : tripClock.Next(sites.Length);
             for(int i=0;i<sites.Length;i++)
             {
                 var goal=sites[(start+i)%sites.Length];
-                if (v.Site==v.Home ? goal.Kind is not (FacilityKind.Garage or FacilityKind.Lot) : goal!=v.Home)
+                if(v.Site==v.Home && goal.Name.StartsWith("Apartment ",StringComparison.Ordinal)) continue;
+                if (v.Site==v.Home ? goal.Kind is not (FacilityKind.Garage or FacilityKind.Lot) && !goal.Name.StartsWith("Crown ",StringComparison.Ordinal) : goal!=v.Home)
                     continue;
                 var slots=spaces[goal];
                 int index=Array.FindIndex(slots,item=>item==null);
@@ -129,7 +133,13 @@ namespace Commute.Simulation
                 else {Point(-4,2.9f); Point(-1,.75f); Point(0,0);}
                 return;
             }
-            if(f.Kind is FacilityKind.Driveway or FacilityKind.Angled)
+            if(f.Kind==FacilityKind.Angled)
+            {
+                if(inbound){Point(-.6f,2.9f);Point(1.5f,5);}
+                else {Point(-.6f,2.9f,0,true);Point(-2.5f,.85f,0,true);Point(0,0);}
+                return;
+            }
+            if(f.Kind==FacilityKind.Driveway)
             {
                 if(inbound){Point(0,4,0,true); Point(0,8,0,true);v.Path.Add((f.Bay(0),true));}
                 else {Point(0,6);Point(0,3);Point(0,0);}
@@ -219,7 +229,7 @@ namespace Commute.Simulation
                     drivingVisits.Remove(car);
                     v.Site=v.Goal;v.Bay=v.Reserved;v.Goal=null;
                     v.Position=v.Site.World(0,0);v.Heading=v.Site.Forward;
-                    v.Phase=VisitPhase.Entering;
+                    v.Phase=VisitPhase.Entering; v.Car.Indicator=1;
                     ParkingPath(v,true);
                     movingVisits.Add(v);
                 }
@@ -257,7 +267,7 @@ namespace Commute.Simulation
                         }
                         if(blocked)continue;
                     }
-                    v.Phase=VisitPhase.Leaving;
+                    v.Phase=VisitPhase.Leaving;v.Car.Indicator=-1;
                     movingVisits.Add(v);
                 }
             }
@@ -294,7 +304,7 @@ namespace Commute.Simulation
                 }
                 if(inbound)
                 {
-                    v.Phase=VisitPhase.Dwelling;v.Position=site.Bay(v.Bay);v.Heading=site.Facing(v.Bay);
+                    v.Car.Indicator=0; v.Phase=VisitPhase.Dwelling;v.Position=site.Bay(v.Bay);v.Heading=site.Facing(v.Bay);
                     v.Due=Tick+dwellTicks+tripClock.Next(600);
                     FacilityArrivals++;
                     if(v.Site==v.Home)ReturnedHome++;
@@ -312,7 +322,9 @@ namespace Commute.Simulation
             }
             foreach(var v in movingVisits)
             {
-                if(Vector3.Dot(v.Position-v.Site.Origin,v.Site.Into)>3.25f)continue;
+                // A car waiting in its parallel bay is clear of the traffic lane.
+                // Only a committed pull-out or active arrival occupies pavement.
+                if(v.Phase==VisitPhase.Leaving || Vector3.Dot(v.Position-v.Site.Origin,v.Site.Into)>2.65f)continue;
                 float at=v.Phase==VisitPhase.Entering ? v.Site.EntryAlong : v.Site.ExitAlong;
                 obstructions[v.Site.Approach.Id].Add(new Obstacle(v.Site.Approach.Id,at-6.5f,at+4,0,alignedCenter:at));
             }

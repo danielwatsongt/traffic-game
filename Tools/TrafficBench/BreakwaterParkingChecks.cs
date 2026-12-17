@@ -24,7 +24,14 @@ internal static class BreakwaterParkingChecks
                     throw new Exception($"Jump {v.Car.Id} {v.Phase} {v.Position} from {pos}");
                 last[v.Car.Id]=v.Position;
             }
-            if(t%6000==0)Summary();
+            if(t%6000==0)
+            {
+                Summary();
+                var tracked=sim.Drivers.ToHashSet();
+                foreach(var visit in sim.Visits)
+                    if(visit.Home!=null && visit.Phase==VisitPhase.OnRoad && !tracked.Contains(visit.Car))
+                        throw new Exception("Household driver lost "+visit.Car.Id);
+            }
             if(wave&&sim.FacilityExits==1000)break;
         }
         Summary();

@@ -115,6 +115,12 @@ namespace Commute.Gameplay
                 DressSemi(vehicle);
                 return;
             }
+            if (traffic.Network.IsBreakwater && car.Kind==VehicleKind.Car &&
+                car.Character?.Style!=DrivingStyle.Indecisive)
+            {
+                Part("Left flasher", -.38f,.27f,-.505f,.17f,.15f,.016f,Paint(0xff9914));
+                Part("Right flasher", .38f,.27f,-.505f,.17f,.15f,.016f,Paint(0xff9914));
+            }
             if (car.Character == null && car.Kind == VehicleKind.Car)
             {
                 geometry.AddVehicleTrim(vehicle, false);

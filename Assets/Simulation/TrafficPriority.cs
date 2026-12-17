@@ -37,7 +37,7 @@ namespace Commute.Simulation
                 if (id == car.Next) return;
                 var onward = TrafficRoute(exit.To, car.Destination, Cost, entry.To);
                 if (onward.Length == 0 && exit.To != car.Destination) continue;
-                ReplanMissedExit(car, id, onward, car.Destination);
+                car.Next = ReplanMissedExit(car, id, onward, car.Destination);
                 car.Decision = "Taking a right instead of waiting across traffic";
                 return;
             }

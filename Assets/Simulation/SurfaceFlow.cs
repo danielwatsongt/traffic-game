@@ -29,6 +29,9 @@ namespace Commute.Simulation
 
         private bool SurfaceConflict(Driver car, Driver other)
         {
+            // The selected claimant rechecks admission against the same list.
+            // A turning rig excludes other drivers, never its own reservation.
+            if (car == other) return false;
             if (RigTurning(car) || RigTurning(other)) return true;
             if (car.Lane == other.Lane)
             {

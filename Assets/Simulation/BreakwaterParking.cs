@@ -69,6 +69,7 @@ namespace Commute.Simulation
         public ParkingFacility[] Facilities { get; private set; }=Array.Empty<ParkingFacility>();
         internal void BuildFacilities(City city)
         {
+            BindOneWay(city);
             var result=new List<ParkingFacility>();
             void Add(string name,int e,int n,string road,int floors,int capacity,FacilityKind kind=FacilityKind.Garage)
             {
@@ -85,7 +86,18 @@ namespace Commute.Simulation
             Add("G5 Dock",6000,5800,"Dock",4,60);
             foreach (var lane in Lanes)
             {
-                if(lane.Class!=RoadClass.Local || lane.Side!=0 || lane.Length<125 || lane.ChicaneCenter>=0)continue;
+                if(lane.Side!=0 || lane.Length<125 || lane.ChicaneCenter>=0)continue;
+                if(city.Streets[lane.Road].CurbBays)
+                {
+                    var side=lane.Name=="Market" && Nodes[lane.To].X>Nodes[lane.From].X ?
+                        FacilityKind.Angled : FacilityKind.Parallel;
+                    // Never cut the work throat or a garage court with a second reservation.
+                    if(lane.Name=="Market" && Math.Abs(lane.Points[0].X+500)<220) continue;
+                    for(int i=0;i<3;i++)
+                        result.Add(new ParkingFacility($"Crown {lane.Id}/{i}",lane,1,1,side,lane.Length*.5f+16*(i-1)));
+                    continue;
+                }
+                if(lane.Class!=RoadClass.Local)continue;
                 var street=city.Streets[lane.Road];
                 var district=city.LandUse(lane.Points[0].X,lane.Points[0].Z);
                 if(district!=City.District.Residential)continue;

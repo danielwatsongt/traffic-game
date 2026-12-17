@@ -13,6 +13,7 @@ var city = args.Contains("--breakwater") ? City.Breakwater(Option("--seed", City
     : args.Contains("--sprint-2") ? City.FreewayRevolution(Option("--seed", City.DefaultWorldSeed))
     : City.BuildingTheCity(Option("--seed", City.DefaultWorldSeed), Option("--blocks", 13));
 var graph = city.Bake();
+if (args.Contains("--breakwater-world")) { BreakwaterWorldChecks.Run(city,graph); return; }
 if (args.Contains("--breakwater-parking"))
 {
     BreakwaterParkingChecks.Run(graph,Option("--density",3000),Option("--seconds",3600),args.Contains("--wave"));
@@ -45,7 +46,7 @@ if (args.Contains("--active-matrix"))
         .TakeWhile(arg => !arg.StartsWith("--", StringComparison.Ordinal)).Select(int.Parse).ToArray();
     Environment.ExitCode = ActiveMatrix.Run(graph, Option("--traffic-seed", 197), Option("--seconds", 600),
         targets.Length == 0 ? new[] { 3000, 5000, 10000 } : targets, args.Contains("--replay"),
-        Option("--drain-seconds", 0));
+        Option("--drain-seconds", 0), graph.IsBreakwater && !args.Contains("--no-parking"));
     return;
 }
 if (args.Contains("--patrol-pass-check"))

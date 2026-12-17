@@ -54,6 +54,38 @@ internal static class ActiveMatrix
         if (sim.CountedRoadActive != 0 || sim.RetireToParking(a))
             throw new InvalidOperationException("Displaced body included in active census");
         Console.WriteLine("2,000 route parity queries and parking ownership checks passed.");
+        if (graph.IsBreakwater) CheckDepartureRoutes(graph);
+    }
+
+    private static void CheckDepartureRoutes(RoadNetwork graph)
+    {
+        // Exhaustive empty-road admission for each legal household/facility pair.
+        // This checks ownership and the first/last manoeuvre, not physical travel.
+        var sim = new Traffic(graph, 197, 1);
+        var car = sim.CreateParkedDriver();
+        int tested = 0;
+        static bool PublicLot(ParkingFacility f) => f.Kind is FacilityKind.Garage or FacilityKind.Lot;
+        foreach (var site in graph.Facilities)
+        {
+            foreach (var goal in graph.Facilities)
+                if (PublicLot(site) != PublicLot(goal)) Admit(site, goal.Approach.To, goal.Approach);
+            if (PublicLot(site))
+                foreach (var gate in graph.Trips.Gateways) Admit(site, gate.Outbound, null);
+        }
+        if (tested == 0) throw new InvalidOperationException("No facility pairs in Breakwater.");
+        Console.WriteLine($"{tested} parking departure path checks passed.");
+
+        void Admit(ParkingFacility site, int destination, Lane final)
+        {
+            if (!sim.RequestDeparture(car, site.Approach.Id) ||
+                !sim.TryDepartParking(car, site.Approach.Id, site.ExitAlong, destination, 0, final) ||
+                car.Route.Length > 0 && !graph.AllowsMovement(car.Lane, car.Route[0]) ||
+                final != null && car.Route[^1] != final.Id ||
+                car.Route.Length > 1 && final != null && !graph.AllowsMovement(car.Route[^2], final.Id) ||
+                !sim.RetireToParking(car))
+                throw new InvalidOperationException($"Parking handoff {site.Name} to {destination} failed.");
+            tested++;
+        }
     }
 
     private static float ExhaustiveProjection(Lane lane, System.Numerics.Vector3 point, out System.Numerics.Vector3 nearest)
@@ -75,19 +107,19 @@ internal static class ActiveMatrix
         return station;
     }
 
-    public static int Run(RoadNetwork graph, int seed, int seconds, int[] targets, bool replay, int drainSeconds)
+    public static int Run(RoadNetwork graph, int seed, int seconds, int[] targets, bool replay, int drainSeconds, bool parking)
     {
         if (seconds < 1 || seconds > 3600 || targets.Any(v => v < 1) || drainSeconds < 0 || drainSeconds > 3600)
             throw new ArgumentOutOfRangeException("Use positive targets and 1..3600 measured seconds.");
-        Console.WriteLine($"Active matrix | seed {seed} | {seconds}s after 600 ticks | director off | fleet on | " +
+        Console.WriteLine($"Active matrix | seed {seed} | {seconds}s after 600 ticks | director off | fleet on | schedule {parking} | " +
             $"nodes {graph.Nodes.Length}, lanes {graph.Lanes.Length}, lane km {graph.Lanes.Sum(l => l.Length) / 1000:F1}");
         bool passed = true;
         foreach (int target in targets)
         {
-            var first = Drive(graph, seed, seconds, target, drainSeconds);
+            var first = Drive(graph, seed, seconds, target, drainSeconds, parking);
             passed &= first.Passed;
             if (!replay) continue;
-            var second = Drive(graph, seed, seconds, target, drainSeconds);
+            var second = Drive(graph, seed, seconds, target, drainSeconds, parking);
             bool match = first.Hash == second.Hash;
             Console.WriteLine($"Replay {target}: {(match ? "MATCH" : "MISMATCH")}");
             passed &= match && second.Passed;
@@ -95,14 +127,17 @@ internal static class ActiveMatrix
         return passed ? 0 : 1;
     }
 
-    private static Result Drive(RoadNetwork graph, int seed, int seconds, int target, int drainSeconds)
+    private static Result Drive(RoadNetwork graph, int seed, int seconds, int target, int drainSeconds, bool parking)
     {
         using var process = Process.GetCurrentProcess();
         int ticks = seconds * 20;
         var sim = new Traffic(graph, seed, target);
         sim.ConfigureFleet(seed);
+        if (parking) sim.ScheduleParking(seed);
         var elapsed = new double[ticks];
         var active = new int[ticks];
+        var scheduled = new int[ticks];
+        int minAmbient = int.MaxValue, peakAmbient = 0, ambientTargetTicks = 0;
         ulong hash = 14695981039346656037;
         void Add(int value) => hash = (hash ^ (uint)value) * 1099511628211;
         long moving = 0, queued = 0;
@@ -133,6 +168,7 @@ internal static class ActiveMatrix
             {
                 if (driver.Displaced || driver.Decision == "Arrived") continue;
                 active[i]++;
+                if (driver.ScheduledTrip) scheduled[i]++;
                 if (driver.InJunction && driver.JunctionTick == sim.Tick && driver.Next >= 0)
                 {
                     if (narrows[driver.Lane] && !narrows[driver.Next]) narrowsExits++;
@@ -166,16 +202,25 @@ internal static class ActiveMatrix
                 Add(sim.PendingDepartures);
             }
             if (active[i] >= target) targetTicks++;
+            int ambient = active[i] - scheduled[i];
+            minAmbient = Math.Min(minAmbient, ambient);
+            peakAmbient = Math.Max(peakAmbient, ambient);
+            if (ambient >= target) ambientTargetTicks++;
+            if ((i + 1) % 12000 == 0)
+                Console.WriteLine($"  at {(i+1)/20}s ambient {ambient}, scheduled {scheduled[i]}, " +
+                    $"min ambient {minAmbient}, departures {sim.FacilityExits}, arrivals {sim.FacilityArrivals}, " +
+                    $"completed {sim.CompletedJourneys}, active {active[i]}, queued {sim.Drivers.Count(d => d.Speed < .25f)}");
         }
         allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
         for (int g = 0; g < gc.Length; g++) gc[g] = GC.CollectionCount(g) - gc[g];
         process.Refresh();
         Array.Sort(elapsed);
         Array.Sort(active);
+        Array.Sort(scheduled);
         double P(double percentile) => elapsed[(int)Math.Ceiling(ticks * percentile) - 1];
         double rate = seconds * 1000d / elapsed.Sum();
         int journeys = sim.CompletedJourneys - completed;
-        bool sustained = active[0] >= target;
+        bool sustained = minAmbient >= target;
         bool realtime = rate >= 1 && elapsed[(int)Math.Ceiling(ticks * .95) - 1] <= 50;
         Console.WriteLine($"  active min/median/max {active[0]}/{active[ticks/2]}/{active[^1]} | " +
             $"at target {targetTicks}/{ticks} ticks | mean moving {moving/(double)ticks:F1}, queued {queued/(double)ticks:F1} | " +
@@ -183,6 +228,9 @@ internal static class ActiveMatrix
             $"parked {sim.ParkedCount}, pending {sim.PendingDepartures}, rejected {sim.RejectedAmbientTrips}");
         Console.WriteLine($"  NPC searches {sim.RouteQueries - queries}, changes {sim.LaneChangesStarted - laneChanges} | " +
             $"exits Narrows {narrowsExits}, express {expressExits} | closed gate ticks [{string.Join(",", closedTicks)}]");
+        Console.WriteLine($"  ambient min/max {minAmbient}/{peakAmbient} | ambient target {ambientTargetTicks}/{ticks} ticks | " +
+            $"scheduled min/median/max {scheduled[0]}/{scheduled[ticks/2]}/{scheduled[^1]} | " +
+            $"departures {sim.FacilityExits}, arrivals {sim.FacilityArrivals}, returned {sim.ReturnedHome}");
         foreach (var driver in sim.Drivers.Where(d => d.StoppedTicks > 2400 && d.StopReason != "Following gap")
             .OrderByDescending(d => d.StoppedTicks).Take(5))
             Console.WriteLine($"  waiting {driver.StoppedTicks * Traffic.Dt:F1}s {driver.Id} {graph.Lanes[driver.Lane].Name} " +

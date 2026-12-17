@@ -88,7 +88,8 @@ namespace Commute.Presentation
         private int lastAuditEvent;
         private Vector3 auditCameraPosition, auditCameraTarget;
         private string auditCaptures;
-        private double auditStart;
+        private double auditStart, auditReady;
+        private int auditMinActive=int.MaxValue, auditBelowTarget;
         private readonly float[] auditFrameTimes = new float[2048];
         private int requestedRate;
         private double pumpClock, stepDebt;
@@ -258,7 +259,7 @@ namespace Commute.Presentation
             var (reachable, returning) = graph.CommuteConnectivity();
             float surfaceKm = Centerline(false), freewayKm = Centerline(true);
             int districts = legacy ? 0 : city.Nodes.Select(node => city.LandUse(node.X, node.Z)).Distinct().Count();
-            worldSummary = city.IsBreakwater ? $"Breakwater | seed {worldSeed} | 12 x 10 km | {districts} land uses" :
+            worldSummary = city.IsBreakwater ? $"Breakwater | {graph.Manifest.Fingerprint} | seed {worldSeed} | 12 x 10 km | {districts} land uses" :
                 legacy ? "Sprint 0 world" : city.IsFreewayRevolution ? $"Sprint 2 world | seed {worldSeed} | 6 \u00d7 6 km | {districts} land uses" : $"World seed {worldSeed} | {blocks} blocks per axis | {districts} districts";
             connectivitySummary = $"From home {reachable}/{graph.Nodes.Length} | Return {returning}/{graph.Nodes.Length}";
             worldSummary += $"\n{surfaceKm:F1} km surface | {freewayKm:F1} km freeway | {graph.JunctionCount} junctions";
@@ -342,6 +343,11 @@ namespace Commute.Presentation
                 auditStart = RealSeconds();
             }
             FinishCommuteSetup(validateDrive || audit);
+            if (audit)
+            {
+                auditReady = RealSeconds();
+                Debug.Log($"AUDIT warmupTicks={traffic.Tick} preparationSeconds={auditReady-auditStart:F3} target={traffic.Target}");
+            }
             if (args.Contains("-commute-lot-check"))
             {
                 WorkplaceAudit();
@@ -586,6 +592,9 @@ namespace Commute.Presentation
         {
             bridge.AuditTrajectories();
             int tick = traffic.Tick;
+            int roadActive = traffic.CountedRoadActive;
+            auditMinActive=Math.Min(auditMinActive,roadActive);
+            if(roadActive<traffic.Target)auditBelowTarget++;
             if (!string.IsNullOrEmpty(auditCaptures) && tick is 700 or 710 or 720 or 730 or 740)
             {
                 Directory.CreateDirectory(auditCaptures);
@@ -612,10 +621,10 @@ namespace Commute.Presentation
                 $"stepStagesMs=[{traffic.StepProfile}] " +
                 $"ambientActive={traffic.CountedAmbientActive} scheduledActive={traffic.CountedScheduledActive} " +
                 $"meanViewsMs={bridge.ViewMilliseconds / Math.Max(1, bridge.TimedTicks):F3} " +
-                $"frameP95ms={p95:F2} managedMiB={managed} wallSeconds={RealSeconds() - auditStart:F1} " +
+                $"frameP95ms={p95:F2} managedMiB={managed} wallSeconds={RealSeconds() - auditStart:F1} runSeconds={RealSeconds() - auditReady:F3} minActive={auditMinActive} belowTargetTicks={auditBelowTarget} " +
                 $"queues=[{string.Join(", ", queues)}] extended={traffic.ExtendedTrips} repairs={traffic.RouteRepairs} {bridge.LifecycleSummary}");
             if (tick >= auditTicks)
-                Application.Quit(bridge.Unsupported == 0 && bridge.ElevatedErrors == 0 && bridge.ProxyErrors == 0 &&
+                Application.Quit((!graph.IsBreakwater || auditBelowTarget==0) && bridge.Unsupported == 0 && bridge.ElevatedErrors == 0 && bridge.ProxyErrors == 0 &&
                     bridge.VisibleRemovals == 0 && (!director.Enabled || director.Intensity == 0 ||
                         director.Starts > 0 || tick < 1800) ? 0 : 4);
         }

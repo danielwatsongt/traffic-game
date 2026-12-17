@@ -403,6 +403,7 @@ namespace Commute.Gameplay
                 view.Rotation=rotation;
                 view.TargetTime=time;
                 view.Velocity=(position-view.PreviousTarget)/Traffic.Dt;
+                UpdatePersonality(view);
                 view.Body.detectCollisions=!observeOnly;
             }
         }
@@ -463,7 +464,7 @@ namespace Commute.Gameplay
                 view.Rotation = rotation;
                 view.Velocity = forward * car.Speed;
                 if (car.Rig != null) PoseSemi(view);
-                if (car.Character != null) UpdatePersonality(view);
+                if (car.Character != null || view.SignalLeft!=null) UpdatePersonality(view);
                 if (car.Kind == VehicleKind.Police)
                 {
                     bool flash = car.Maneuver.Length != 0;
@@ -533,6 +534,11 @@ namespace Commute.Gameplay
                     view.Trailer = obj.transform.Find("Trailer");
                 }
                 if (car.Character != null) AttachCharacter(view, car);
+                if(traffic.Network.IsBreakwater && car.Kind==VehicleKind.Car)
+                {
+                    view.SignalLeft=obj.transform.Find("Left flasher").GetComponent<Renderer>();
+                    view.SignalRight=obj.transform.Find("Right flasher").GetComponent<Renderer>();
+                }
                 if (car.Kind == VehicleKind.Police)
                 {
                     view.PatrolLeft = obj.transform.Find("Police left").GetComponent<Renderer>();

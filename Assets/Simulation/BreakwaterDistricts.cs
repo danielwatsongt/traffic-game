@@ -29,6 +29,9 @@ namespace Commute.Simulation
                     Link(along[i],i%2==0?south:id,i%2==0?id:south,i==0 || i==7 ? 2 : 1,
                         30,RoadClass.Collector,true,StreetTreatment.Downtown);
                 }
+                foreach(var street in city.Streets)
+                    if(street.OneWay && street.Lanes==1 && street.Name is "Elm" or "Ash" or "Pike" ||
+                       street.Name=="Market") street.CurbBays=true;
                 city.Work = Site("job/fin",5400,6450);
                 Site("job/civic",5200,6200); Site("job/arena",4400,6000);
                 Site("job/east",5800,6700); Site("visit/market",5000,6200);
