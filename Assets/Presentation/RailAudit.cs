@@ -150,6 +150,7 @@ namespace Commute.Presentation
             var physical = new Railway.Audit(railway, graph, fail);
             var hits = new Collider[32];
             int samples = 0, roadContacts = 0;
+            var blocked = new System.Collections.Generic.Dictionary<string, int>();
             for (int line = 0; line < layout.Lines; ++line)
             for (float s = 1; s < layout.LineLength(line); s += 2)
             for (int side = -1; side <= 1; side += 2)
@@ -165,7 +166,13 @@ namespace Commute.Presentation
                     Quaternion.LookRotation(f), ~PlayerCar.GroundLayers, QueryTriggerInteraction.Ignore);
                 for (int j = 0; j < count; ++j)
                     if (!hits[j].attachedRigidbody)
+                    {
+                        string key = $"line={line} {hits[j].name}";
+                        if (!blocked.TryGetValue(key, out int tally))
+                            Debug.LogWarning($"BREAKWATER rail interference {key} side={side} s={s} p={p}");
+                        blocked[key] = tally + 1;
                         fail($"static obstruction {hits[j].name} line={line} side={side} s={s} p={p}");
+                    }
                 samples++;
             }
             foreach (var crossing in layout.Crossings)
@@ -180,6 +187,8 @@ namespace Commute.Presentation
                     fail($"gate approach {crossing.Id} anchor={route.MatchedLane} expected={lane.Id} ETA={route.HasEta}");
                 roadContacts++;
             }
+            foreach (var pair in blocked)
+                Debug.LogError($"BREAKWATER rail obstruction {pair.Key} hits={pair.Value}");
             Debug.Log($"BREAKWATER rail static samples={samples} gateApproaches={roadContacts}");
             player.DriveForSmokeTest(0, 1, 0);
             for (int frame = 0; frame < 90000 && !physical.Complete; ++frame)

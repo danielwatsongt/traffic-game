@@ -247,6 +247,31 @@ namespace Commute.Gameplay
                 new[] { "East", "Milk median", "Summit" }[station - 4];
             var platform = new GameObject(name).transform;
             platform.SetParent(root, false);
+            if (line >= 0)
+            {
+                // Follow the track through curves. A single long rectangle
+                // crosses the swept train envelope on the inside of a bend.
+                for (int i = -5; i <= 5; i++)
+                {
+                    var a = Sample(s + 4 * i - 2);
+                    var b = Sample(s + 4 * i + 2);
+                    var section = new GameObject("Platform section").transform;
+                    section.SetParent(platform, false);
+                    section.SetPositionAndRotation((a + b) * .5f, Quaternion.LookRotation(b - a));
+                    float length = Vector3.Distance(a, b) + .16f;
+                    Box("Station platform", new Vector3(3.66f * side, -.2f, 0),
+                        new Vector3(3.25f, 1.24f, length), world.Concrete, section);
+                    Box("Safety stripe", new Vector3(2.38f * side, .431f, 0),
+                        new Vector3(.16f, .02f, length), world.Stripe, section, false);
+                    if (Mathf.Abs(i) > 2) continue;
+                    if (i % 2 == 0)
+                        Box("Shelter post", new Vector3(4.55f * side, 1.94f, 0),
+                            new Vector3(.17f, 3.1f, .17f), world.Dark, section);
+                    Box("Shelter canopy", new Vector3(4.01f * side, 3.5f, 0),
+                        new Vector3(3.1f, .24f, length), line == 1 ? world.Paint : glass, section);
+                }
+                return;
+            }
             platform.SetPositionAndRotation(Sample(s), Quaternion.LookRotation(Sample(s + 18) - Sample(s - 18)));
             Box("Station platform", new Vector3(3.42f * side, -.2f, 0), new Vector3(3.25f, 1.24f, 44), world.Concrete, platform);
             Box("Safety stripe", new Vector3(2.1f * side, .431f, 0), new Vector3(.16f, .02f, 44), world.Stripe, platform, false);

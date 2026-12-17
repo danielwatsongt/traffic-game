@@ -31,7 +31,11 @@ namespace Commute.Gameplay
             foreach (var circle in city.Roundabouts)
                 TrafficIsland(Unity(circle.Center), circle.Radius);
             var arena = Site("visit/arena");
-            Stadium(new Vector3(arena.x, EarthHeight(arena.x, arena.z + 200), arena.z + 200), true);
+            // Put the Arena on a structural transfer slab. The shared metro
+            // alignment and its station run diagonally beneath the south stands.
+            var plaza = new Vector3(arena.x, arena.y + .25f, arena.z + 200);
+            Box("Arena concourse", plaza - Vector3.up * 1.1f, new Vector3(264, 2.2f, 232), Concrete);
+            Stadium(plaza, true);
             var bowl = Site("job/bowl");
             Stadium(new Vector3(bowl.x + 325, EarthHeight(bowl.x + 325, bowl.z - 285), bowl.z - 285), false);
 
@@ -131,8 +135,9 @@ namespace Commute.Gameplay
                 var rotation = Quaternion.LookRotation(rib);
                 float width = 2 * Mathf.PI * Mathf.Max(rx, rz) / sections + 2;
                 var plinth = site + rib;
-                var stand = Box("Grandstand", plinth + Vector3.up * (high * .5f - 14),
-                    new Vector3(width, high + 28, 21), i % 4 == 0 ? buildings[2] : Concrete);
+                float baseDepth = enclosed ? 0 : 28;
+                var stand = Box("Grandstand", plinth + Vector3.up * ((high - baseDepth) * .5f),
+                    new Vector3(width, high + baseDepth, 21), i % 4 == 0 ? buildings[2] : Concrete);
                 stand.transform.rotation = rotation;
                 var fascia = Box("Club level", plinth + Vector3.up * (high - 5),
                     new Vector3(width + 1, 4, 22), signBlue);
