@@ -1,4 +1,4 @@
-# Breakwater • Geography Matters
+﻿# Breakwater • Geography Matters
 
 **Sprint 3.75 | Approved V2 | 17 December 2026 | #97 / #98 | Construction authorized**
 
@@ -10,7 +10,7 @@ From the driveway you can see the fin on top of your office tower. Turn **away**
 
 **Recommendation.** Approve the land divisions, crossing hierarchy and three commute corridors together. Reserve the right of way now. Make interchange fit, moving traffic and frame time earn the detailed lane counts in the first playable section. All numbers below are proposed design controls unless identified as observations. No geography carries forward. This is a new world with a separate version, a separate coordinate system and an unchanged legacy test fixture.
 
-## Construction amendment • #97
+### Construction amendment • #97
 
 New work packages #111 compiler and scaling, #112 movements and signals, #113 metro, #114 freight, #115 coast and civic, #116 suburbs, #117 express. Maintain the prior world as a regression fixture. First handoff is a driveable Windows geography preview. Keep implementing after handoff. No final merge without owner QA and approval.
 
@@ -377,3 +377,4 @@ Seed legal occupied lanes with collision and headway checks out of view before p
 | Parking and rail scale | 1,240 downtown garage bays, capped ordinary venue parking, double-track metro and freight with staged dispatch. | Verify net capacities, terminal clearances and grade curves before locking parcels. Event mode will need modal share and satellite inventory. |
 
 **Approved.** Owner approved V2 and authorized construction with the express and density amendments in this document. Owner QA and approval are still required before merging.
+
