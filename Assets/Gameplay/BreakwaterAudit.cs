@@ -59,7 +59,8 @@ namespace Commute.Gameplay
                     }
                 }
             }
-            int badHeads = 0;
+            int badHeads = 0, permissions = 0, allRed = 0, protectedTurns = 0;
+            var byJunction = heads.GroupBy(h => h.Lane.To).ToArray();
             var covered = new HashSet<int>(heads.Select(h => h.Lane.Id));
             int missingHeads = roads.Lanes.Count(l => roads.Controls[l.To] == Control.Signal && !covered.Contains(l.Id));
             var clock = new Traffic(roads, 197, 0);
@@ -73,8 +74,21 @@ namespace Commute.Gameplay
             {
                 clock.Step(System.Array.Empty<Obstacle>());
                 UpdateSignals(clock);
+                foreach (var group in byJunction)
+                    if (group.All(h => h.Circles[0].sharedMaterial == red &&
+                        (h.Arrows == null || h.Arrows[0].sharedMaterial == red))) allRed++;
                 foreach (var head in heads)
                 {
+                    foreach (int id in roads.LegalMovements[head.Lane.Id])
+                    {
+                        var exit = roads.Lanes[id];
+                        bool arrow = head.Arrows != null && head.Arrows[2].sharedMaterial == green &&
+                            roads.SignalLeftTurn(head.Lane, exit);
+                        if (arrow) protectedTurns++;
+                        if (clock.SignalAllows(head.Lane, exit) != (arrow || head.Circles[2].sharedMaterial == green))
+                            badHeads++;
+                        permissions++;
+                    }
                     var aspect = clock.SignalFor(head.Lane);
                     if ((head.Circles[0].sharedMaterial == red) != (aspect is SignalAspect.Red or SignalAspect.LeftArrow) ||
                         (head.Circles[1].sharedMaterial == amber) != (aspect == SignalAspect.Amber) ||
@@ -85,6 +99,9 @@ namespace Commute.Gameplay
                          (head.Arrows[2].sharedMaterial == green) != (aspect == SignalAspect.LeftArrow))) badHeads++;
                 }
             }
+            if (allRed == 0 || protectedTurns == 0) badHeads++;
+            Debug.Log($"BREAKWATER signal audit junctions={byJunction.Length} movements={permissions} " +
+                $"protected={protectedTurns} allRedTicks={allRed} mismatches={badHeads}");
             int boreSections = 0, boreFaults = 0, tubes = 0;
             foreach (var street in city.Streets)
             {

@@ -39,14 +39,11 @@ namespace Commute.Gameplay
 
             if (yield && lane.Length > 45)
             {
-                var next = roads.LegalMovements[lane.Id].Select(i => roads.Lanes[i])
-                    .FirstOrDefault(l => l.Class == RoadClass.Circulating);
-                if (next != null)
-                {
-                    string destination = roads.Lanes[roads.OutsideLane[next.Id]].Side == 0 ? "CIRCLE" :
-                        roads.OutsideLane[next.Id] == next.Id ? "OUTER" : "INNER";
-                    ExpressBoard(lane, lane.Length - 36, "YIELD   /   " + destination, null);
-                }
+                var mark = Unity(lane.At(lane.Length - 36, out var bearing));
+                var right = Vector3.Cross(Vector3.up, Unity(bearing)).normalized;
+                var support = mark + right * (street.HalfPavement - (lane.Side + .5f) * lane.Width + 1);
+                Sign(BreakwaterGuides.CircleAssignment(roads, lane).ToUpperInvariant(),
+                    mark + Vector3.up * 6, Unity(bearing), signBlue, lane.Width - .1f, roads, support);
             }
             if (lane.Id != roads.OutsideLane[lane.Id]) return;
             if (street.OneWay && !street.Freeway && street.Class != RoadClass.Ramp &&
@@ -74,15 +71,20 @@ namespace Commute.Gameplay
             var rotation = Quaternion.LookRotation(forward);
             var position = end + up * height + forward * 3;
             var permitted = roads.LegalMovements[lane.Id];
-            bool left = false, straight = false, turnRight = false;
+            bool left = false, straight = false, turnRight = false, returns = false;
             foreach (var id in permitted)
             {
                 var exit = roads.Lanes[id];
-                if (exit.To == lane.From) continue;
-                exit.At(0, out var exitHeading);
-                if (roads.SignalLeftTurn(lane, exit)) left = true;
-                else if (Vector3.Dot(right, Unity(exitHeading)) > .35f) turnRight = true;
-                else straight = true;
+                switch (BreakwaterGuides.Turn(roads, lane, exit))
+                {
+                    case ManeuverArrow.Left: left = true; break;
+                    case ManeuverArrow.Right: turnRight = true; break;
+                    case ManeuverArrow.UTurn:
+                        returns = true;
+                        left |= roads.SignalLeftTurn(lane, exit);
+                        break;
+                    default: straight = true; break;
+                }
             }
 
             if (lane.Id == roads.OutsideLane[lane.Id])
@@ -117,7 +119,7 @@ namespace Commute.Gameplay
             var head = new LaneHead { Lane = lane, Circles = Lenses(position, false) };
             if (left) head.Arrows = Lenses(position - right * .75f, true);
             heads.Add(head);
-            string assignment = (left ? "← " : "") + (straight ? "↑ " : "") + (turnRight ? "→" : "");
+            string assignment = (returns ? "U " : "") + (left ? "← " : "") + (straight ? "↑ " : "") + (turnRight ? "→" : "");
             if (assignment.Length == 0) return;
             // Place the lane assignment upstream of the stop line, keeping the
             // destination sign and lamps visible for the final approach.

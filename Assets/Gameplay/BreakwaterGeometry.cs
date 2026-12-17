@@ -99,29 +99,68 @@ namespace Commute.Gameplay
                 {
                     var branches = roads.LegalMovements[lane.Id].Select(id => roads.Lanes[id])
                         .Where(l => l.Name?.StartsWith("Exit 9 Crown", System.StringComparison.Ordinal) == true)
+                        .OrderBy(l => BreakwaterGuides.ForkSide(roads, lane, l) == ManeuverArrow.SlightLeft ? 0 : 1)
                         .ToArray();
-                    lane.At(lane.Length, out var approach);
-                    var right = System.Numerics.Vector3.Cross(System.Numerics.Vector3.UnitY, approach);
-                    var left = branches.OrderBy(l => System.Numerics.Vector3.Dot(
-                        l.At(Mathf.Min(l.Length, 30), out _) - roads.Nodes[lane.To], right)).First();
-                    bool westFirst = left.Name.StartsWith("Exit 9 Crown West", System.StringComparison.Ordinal);
-                    ExpressBoard(lane, Mathf.Max(5, lane.Length * .2f),
-                        westFirst ? "←  CROWN WEST    /    EAST  →" : "←  CROWN EAST    /    WEST  →",
-                        westFirst ? "ADDED LANE    /    SIGNAL" : "SIGNAL    /    ADDED LANE");
+                    string Terminal(Lane l) => BreakwaterGuides.AddedLane(roads, l) ? "ADDED LANE" :
+                        roads.Controls[l.To] == Control.Signal ? "SIGNAL" : "MERGE";
+                    if (branches.Length == 2)
+                        ExpressBoard(lane, Mathf.Max(5, lane.Length * .2f),
+                            "← " + BreakwaterGuides.Destination(roads, lane, branches[0]).ToUpperInvariant() +
+                            "  /  " + BreakwaterGuides.Destination(roads, lane, branches[1]).ToUpperInvariant() + " →",
+                            Terminal(branches[0]) + "    /    " + Terminal(branches[1]));
                 }
-                if (!lane.Freeway || roads.OutsideLane[lane.Id] != lane.Id) continue;
-                var exit = roads.LegalMovements[lane.Id].Select(id => roads.Lanes[id])
-                    .FirstOrDefault(l => l.Class == RoadClass.Ramp);
-                if (exit == null) continue;
-                if (exit.Name == "Exit 9 Spine off" && roads.LegalMovements[exit.Id].Any(next =>
-                    roads.Lanes[next].Name?.StartsWith("Exit 9 Crown West", System.StringComparison.Ordinal) == true))
+                if (!lane.Freeway && !lane.Distributor) continue;
+                if (lane.Name == "Narrows")
                 {
-                    ExpressBoard(lane, Mathf.Max(10, lane.Length - 225), "EXIT 9    CROWN  →",
-                        "EAST SIGNAL   /   WEST FREE FLOW");
+                    var following = roads.Lanes[roads.LegalMovements[lane.Id][0]];
+                    int count = roads.Lanes[roads.OutsideLane[lane.Id]].Side + 1;
+                    bool split = following.Name != lane.Name;
+                    if (split || count == 3)
+                    {
+                        string name = BreakwaterGuides.NarrowsExit(roads, lane).ToUpperInvariant();
+                        var center = Unity(lane.At(lane.Length * .46f, out var bearing));
+                        var right = Vector3.Cross(Vector3.up, Unity(bearing)).normalized;
+                        var curb = center + right * ((count - .5f - lane.Side) * lane.Width + 1);
+                        Sign(name + "  ↑", center + Vector3.up * 6.5f, Unity(bearing), signBlue, lane.Width - .15f,
+                            roads, curb);
+                    }
+                    else if ((count == 5 && lane.Side == 0 || count == 4 &&
+                             roads.OutsideLane[lane.Id] == lane.Id) &&
+                             roads.Lanes[roads.OutsideLane[following.Id]].Side < count - 1)
+                    {
+                        ExpressBoard(lane, lane.Length * .36f, lane.Side == 0 ? "LEFT LANE ENDS  →" :
+                            "←  RIGHT LANE ENDS", null);
+                    }
                     continue;
                 }
-                string name = string.IsNullOrWhiteSpace(exit.Name) ? "EXIT" : exit.Name.ToUpperInvariant();
-                ExpressBoard(lane, Mathf.Max(10, lane.Length - 120), name + "  →", null);
+                if (roads.OutsideLane[lane.Id] != lane.Id) continue;
+                var turns = roads.LegalMovements[lane.Id].Select(id => roads.Lanes[id]).ToArray();
+                if (turns.Any(l => l.Name == "Narrows"))
+                {
+                    var left = roads.Lanes[roads.Outgoing[lane.To].First(i => roads.Lanes[i].Side == 0)];
+                    var right = roads.Lanes[roads.OutsideLane[left.Id]];
+                    ExpressBoard(lane, lane.Length * .53f, "NARROWS  /  5 LANES TO 3",
+                        "← " + BreakwaterGuides.NarrowsExit(roads, left).ToUpperInvariant() +
+                        "     " + BreakwaterGuides.NarrowsExit(roads, right).ToUpperInvariant() + " →");
+                }
+                var exit = turns.FirstOrDefault(l => l.Class == RoadClass.Ramp && (!lane.Distributor || !l.Distributor));
+                if (exit == null) continue;
+                string label = BreakwaterGuides.Destination(roads, lane, exit).ToUpperInvariant();
+                bool leftExit = BreakwaterGuides.ForkSide(roads, lane, exit) == ManeuverArrow.SlightLeft;
+                string guide = leftExit ? "←  " + label : label + "  →";
+                bool fork = exit.Name == "Exit 9 Spine off" && roads.LegalMovements[exit.Id].Any(next =>
+                    roads.Lanes[next].Name?.StartsWith("Exit 9 Crown West", System.StringComparison.Ordinal) == true);
+                // A short link can sit immediately after another decision.
+                // Warn before it on each continuous feeding carriageway.
+                if (lane.Length < 175)
+                    foreach (int id in roads.FeederLanes[lane.Id])
+                    {
+                        var prior = roads.Lanes[id];
+                        if (prior.Name != lane.Name || prior.Length < 310) continue;
+                        ExpressBoard(prior, prior.Length - 278, guide, "NEXT JUNCTION");
+                    }
+                ExpressBoard(lane, Mathf.Max(4, lane.Length - 205), guide,
+                    fork ? "WEST AND EAST  /  FORK AHEAD" : null);
             }
         }
 
