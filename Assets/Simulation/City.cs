@@ -112,7 +112,7 @@ namespace Commute.Simulation
             {
                 var mouths = approaches[node];
                 trims[node] = mouths.Count == 0 ? 0 : mouths.Max(item => item.road.HalfPavement + 3);
-                if (IsBreakwater && mouths.Any(m => m.road.Name is "Ranch" or "Milk" or "Yard" or "Airport" or "High" or "West"))
+                if (IsBreakwater && mouths.Any(m => m.road.Name is "Ranch" or "Milk" or "Yard" or "Airport" or "High" or "West" or "Produce"))
                     trims[node] = Math.Max(trims[node], 21);
                 for (int i = 0; i < mouths.Count; i++)
                 for (int j = i + 1; j < mouths.Count; j++)

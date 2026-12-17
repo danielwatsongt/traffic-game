@@ -310,6 +310,52 @@ namespace Commute.Simulation
             private Action connectCrown;
             private int crownExit = -1, crownLanding = -1, eastLanding = -1;
 
+            private void JuniperAccess(int terminal)
+            {
+                // Let southbound airport and cargo traffic turn off the end
+                // of the neighborhood collector before the Parkway signal.
+                // Both approaches must zipper onto the same existing ramp.
+                var outer = city.Streets.First(s => s.Name == "Outer" && s.To == terminal);
+                var ramp = city.Streets.Single(s => s.Name == "Exit 1 Perimeter on" &&
+                    s.From == terminal && city.Nodes[s.To].Z < city.Nodes[s.From].Z);
+                int port = ramp.To;
+                int split = ramp.Alignment.Length / 2;
+                var point = ramp.Alignment[split];
+                int join = Node(point);
+                var tail = ramp.Alignment.Skip(split).ToArray();
+                ramp.To = join;
+                ramp.Alignment = ramp.Alignment.Take(split + 1).ToArray();
+                int original = movements.FindIndex(m => m.From == terminal && m.To == port);
+                if (original >= 0) movements[original] = new RegionalMovement(ramp.Name,terminal,join);
+                Ramp(join,port,"Exit 1 Perimeter south",tail,62);
+                Vector3 start = city.Nodes[outer.From];
+                Ramp(outer.From,join,"Juniper south slip",
+                    Curve(start,start+new Vector3(84,0,7),point+new Vector3(-60,0,51),point),45);
+
+                // School and Milk share a four-arm, two-direction crossing.
+                // Give both streets measured clearances and a protected left
+                // on the multi-lane trunk. This also serves school walkers.
+                var school = city.Streets.Single(s => s.Name == "School");
+                city.Controls[school.To] = Control.Signal;
+
+                // Add a second parkway approach one block west of the school
+                // entrance. Split the existing boulevard at the new signal.
+                var parkway = city.Streets.Single(s => s.Name == "Juniper Parkway" && s.To == school.To);
+                int bench = city.Streets.Single(s => s.Name == "Juniper 3" && s.From == school.From).To;
+                int cut = Array.FindIndex(parkway.Alignment,p => p.X <= city.Nodes[bench].X);
+                int junction = city.Nodes.Count;
+                city.Nodes.Add(parkway.Alignment[cut]);
+                city.Controls.Add(Control.Signal);
+                var west = parkway.Alignment.Skip(cut).ToArray();
+                parkway.Alignment = parkway.Alignment.Take(cut+1).ToArray();
+                parkway.To = junction;
+                city.Road(junction,school.To,parkway.Speed,parkway.Lanes,roadClass:RoadClass.Arterial,name:parkway.Name);
+                city.Streets[^1].Alignment = west;
+                city.Road(bench,junction,40/3.6f,1,roadClass:RoadClass.Collector,name:"Juniper Gate");
+                city.Streets[^1].Alignment = Curve(city.Nodes[bench],city.Nodes[bench]+Vector3.UnitZ*60,
+                    city.Nodes[junction]-Vector3.UnitZ*60,city.Nodes[junction]);
+            }
+
             private void CrownFlyover(int terminal)
             {
                 if (crownExit < 0) return;
@@ -689,6 +735,7 @@ namespace Commute.Simulation
                 trips.ExpressRoad = expressRoad;
                 foreach (var way in ways) Mainlines(way);
                 connectCrown?.Invoke();
+                if (terminals.TryGetValue(1,out int juniperTerminal)) JuniperAccess(juniperTerminal);
                 Turns();
                 trips.Gateways = gates.ToArray();
                 trips.Movements = movements.ToArray();

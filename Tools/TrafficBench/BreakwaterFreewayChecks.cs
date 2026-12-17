@@ -50,15 +50,30 @@ internal static class BreakwaterFreewayChecks
             Check(narrows.Skip(i).Take(5).Select(s => s.Lanes).SequenceEqual(new[]{5,4,3,4,5}), "Taper order");
             Check(graph.Incoming[narrows[i].From].Length == 5 && graph.Outgoing[narrows[i+4].To].Length == 5,
                 "Two complete mainlines required");
+            var direction = narrows.Skip(i).Take(5).ToArray();
+            DrainNarrows(graph,direction,1);
+            DrainNarrows(graph,direction,12);
         }
         Check(city.Streets.Count(s=>s.Name?.StartsWith("C clover loop",StringComparison.Ordinal)==true)==4,"Cloverleaf");
         Check(city.Streets.Count(s=>s.Name?.StartsWith("S flyover",StringComparison.Ordinal)==true)==4,"Stack");
+        var slip = graph.Lanes.Single(l => l.Name == "Juniper south slip");
+        var ramp = graph.Lanes[graph.LegalMovements[slip.Id].Single()];
+        Check(graph.Controls[slip.To] == Control.Merge && graph.FeederLanes[ramp.Id].Length == 2 &&
+            graph.FeederLanes[ramp.Id].Any(id => graph.Lanes[id].Name == "Exit 1 Perimeter on") &&
+            graph.LegalMovements[ramp.Id].All(id => graph.Lanes[id].Name == "Perimeter"),
+            "Juniper slip must join the existing Perimeter ramp");
+        var approaches = graph.Lanes.Where(l => l.Name is "School" or "Juniper Gate" &&
+            graph.Controls[l.To] == Control.Signal).ToArray();
+        Check(approaches.Length == 2 && approaches[0].To != approaches[1].To &&
+            approaches.All(l=>graph.LegalMovements[l.Id].Any(i=>graph.Lanes[i].Name=="Juniper Parkway" &&
+                graph.SignalLeftTurn(l,graph.Lanes[i]))), "Juniper should have independent signalized lefts");
 
         // Broad-phase crossing screen for unrelated road decks. The junction
         // inspector and Windows tyre sweeps remain independent acceptance tests.
         var cells = new Dictionary<(int,int), List<(City.Street road, Vector3 point)>>();
         int samples = 0;
-        foreach (var road in city.Streets)
+        // Inspect all surface roads first, including those authored after ramps.
+        foreach (var road in city.Streets.OrderBy(s => s.Freeway || s.Class == RoadClass.Ramp))
         {
             foreach (var point in road.Pavement)
             {
@@ -85,5 +100,56 @@ internal static class BreakwaterFreewayChecks
             }
         }
         Console.WriteLine($"Breakwater freeway checks passed. Express {express.Length:F0} m, median entry/exit, Crown recovery, cost diversion, Narrows, stack, loops, {samples} clearance samples.");
+    }
+
+    // Release a short, dense pulse through all five incoming lanes. Every
+    // vehicle must discharge legally even if it cannot make its intended fork.
+    private static void DrainNarrows(RoadNetwork graph,City.Street[] links,int rows)
+    {
+        var sim = new Traffic(graph,197,0);
+        int start = links[0].From, end = links[^1].To;
+        var branches = graph.Outgoing[end].Select(i=>graph.Lanes[i]).Where(l=>l.Side==0).ToArray();
+        var common = links.Select(link=>graph.Outgoing[link.From].First()).ToArray();
+        var intended = new Dictionary<int,int>();
+        int id = 0, repairs = 0, maxQueue = 0;
+        var discharges = new int[branches.Length];
+        foreach (int laneId in graph.Incoming[start])
+        {
+            var lane = graph.Lanes[laneId];
+            int first = graph.LegalMovements[laneId].Single();
+            for (int i=0; i<rows; i++)
+            {
+                float at = lane.Length-24-i*14-(rows==1 ? id*45 : 0);
+                if (at<15) throw new InvalidOperationException("Narrows queue storage");
+                var branch = branches[id%branches.Length];
+                intended.Add(++id,branch.Road);
+                var vehicle = new Driver{Id=id,Lane=laneId,Speed=10,Desired=1,Along=at,
+                    Headway=1.35f,Courtesy=.5f,Next=first,Route=common.Append(branch.Id).ToArray(),
+                    Destination=branch.To};
+                sim.Drivers.Add(vehicle);
+            }
+        }
+        var passed = new HashSet<int>();
+        for(int t=0;t<12000 && passed.Count<id;t++)
+        {
+            sim.Step(Array.Empty<Obstacle>());
+            int slow=0;
+            foreach(var vehicle in sim.Drivers)
+            {
+                if(passed.Contains(vehicle.Id))continue;
+                if(vehicle.Speed<2)slow++;
+                if(vehicle.InJunction && !graph.AllowsMovement(vehicle.Lane,vehicle.Next))
+                    throw new InvalidOperationException("Invalid Narrows connector");
+                var lane=graph.Lanes[vehicle.Lane];
+                if(lane.From!=end)continue;
+                passed.Add(vehicle.Id);
+                if(lane.Road!=intended[vehicle.Id])repairs++;
+                discharges[Array.FindIndex(branches,l=>l.Road==lane.Road)]++;
+            }
+            maxQueue=Math.Max(maxQueue,slow);
+        }
+        Console.WriteLine($"Narrows {start} to {end}: {passed.Count}/{id} reached forks ({string.Join('/',discharges)}), " +
+            $"missed choices {repairs}, peak below 2 m/s {maxQueue}, last exit {sim.Tick*Traffic.Dt:F1}s");
+        if(passed.Count!=id || discharges.Any(n=>n==0))throw new InvalidOperationException("Narrows failed to clear");
     }
 }
