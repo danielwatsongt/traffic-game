@@ -18,10 +18,16 @@ namespace Commute.Simulation
         private const float PairGap = 1.60f, MaxInset = .16f;
         private const float PairCatch = 18, PairBuffer = 65;
 
-        private static bool PairDriver(Driver car, int lane) =>
-            car.Lane == lane && car.Kind == VehicleKind.Car && car.Character == null &&
+        private bool PairDriver(Driver car, int lane) =>
+            car.Lane == lane && car.Character == null &&
+            (car.Kind == VehicleKind.Car ||
+                car.Kind == VehicleKind.Semi && car.Rig != null && !TrailerStillAcross(car)) &&
             car.Decision != "Arrived" && !car.InJunction && !car.Displaced && !car.SurfaceCommitted &&
             car.PreviousLane < 0 && car.HeadOnResponse == null && car.Evasion == 0 && car.Speed >= 8;
+
+        // The original catch and braking distances use car centers. A rig's
+        // tail extends another 6.3 m behind the same center station.
+        private static float ExtraReach(Driver driver) => Math.Max(0, (driver.Length - CarLength) * .5f);
 
         private bool PairRoad(Lane road) => road.Length > 200 && !road.Auxiliary && !road.LeftPocket &&
             !road.Distributor && road.Class != RoadClass.Ramp && road.Class != RoadClass.Circulating &&
@@ -38,13 +44,13 @@ namespace Commute.Simulation
                 if (other == member || other.InJunction || other.Displaced) continue;
                 float at = Station(other, lane.Id);
                 if (at <= start) continue;
-                float gap = at - member.Along;
+                float gap = at - member.Along - ExtraReach(member) - ExtraReach(other);
                 if (gap < 10 + cruise * 1.3f + Math.Max(0, cruise - other.Speed) * seconds) return false;
                 break;
             }
             foreach (var obstacle in obstructions[lane.Id])
                 if (!obstacle.IsPlayer && obstacle.End >= start &&
-                    obstacle.Start < member.Along + cruise * seconds + 15) return false;
+                    obstacle.Start < member.Along + ExtraReach(member) + cruise * seconds + 15) return false;
             return true;
         }
 
@@ -131,6 +137,7 @@ namespace Commute.Simulation
                         if (links == 2 && Network.Lanes[c.Lane].Length - c.Along < 8) approach = 0;
                         distance = first.Along + approach;
                     }
+                    distance -= Math.Max(ExtraReach(first), ExtraReach(second));
                     // Include the distance covered while easing down to cruise.
                     float excess = Math.Max(0, Math.Max(first.Speed, second.Speed) - cruise);
                     float catchTime = (distance - PairCatch + excess * excess / 3.6f) / closing;
@@ -178,6 +185,7 @@ namespace Commute.Simulation
         {
             int missing = (addLeft ? 1 : 0) + (addRight ? 1 : 0);
             int generationA = first.TripGeneration, generationB = second.TripGeneration;
+            float extra = Math.Max(ExtraReach(first), ExtraReach(second));
             bool deployed = false, holding = false, matched = false;
             int stable = 0, lost = 0, interrupted = 0;
             int holdTicks = 100 + (int)(40 * c.Severity);
@@ -225,14 +233,17 @@ namespace Commute.Simulation
                 float approach = here ? frame.Along * left.Length / Network.Lanes[frame.Lane].Length : 0;
                 float gap = first.Along - approach;
                 float delta = Longitudinal(left, first, right, second, out float width);
-                if (width < 3.25f || width > 3.8f || Math.Abs(delta) > 16 || here && gap < -9)
+                if (width < 3.25f || width > 3.8f || Math.Abs(delta) > 16 || here && gap < -9 - extra)
                 {
                     effect.Detail += here && gap < -9 ? ", player passed" : ", lanes or cars diverged";
                     return EffectState.Finished;
                 }
 
-                // No squeezing in on a car already entering the seam.
-                float inset = Math.Clamp((width - (first.Width + second.Width) * .5f - PairGap) * .5f, 0, MaxInset);
+                // Approach distances refer to the longer tail. No inward
+                // steering is necessary when a full-width rig is involved.
+                gap -= extra;
+                float inset = extra > 0 ? 0 :
+                    Math.Clamp((width - (first.Width + second.Width) * .5f - PairGap) * .5f, 0, MaxInset);
                 if (here && !holding && stable < 6 && gap + Math.Min(delta, 0) <= 10)
                 {
                     effect.Detail += ", caught before alignment";
@@ -257,7 +268,7 @@ namespace Commute.Simulation
                 if (!holding)
                 {
                     effect.Phase = stable >= 6 ? "Paired" : "Matching";
-                    if (!here || stable < 6 || gap + Math.Min(delta, 0) < 4 || gap + Math.Max(0, delta) > PairCatch ||
+                    if (!here || stable < 6 || gap + Math.Min(delta, 0) < CarLength || gap + Math.Max(0, delta) > PairCatch ||
                         frame.Lane != left.Id && frame.Lane != right.Id) return EffectState.Pending;
                     if (Math.Min(left.Length - first.Along, right.Length - second.Along) < PairBuffer + cruise * holdTicks * Dt)
                         return EffectState.Failed;
