@@ -12,6 +12,7 @@ When assigned a parent issue:
 - Obtain human approval before implementation.
 
 ### Execution phase
+- Prefer inexpensive, reversible experiments over speculative debate. Within an approved objective, proactively test plausible solutions without requesting additional approval. Measure the outcome, retain improvements, and discard unsuccessful experiments. Failed experiments are acceptable. Unvalidated changes are not.
 - Create a single feature branch for the epic.
 - Persist the approved plan and execution progress in a repository document so work can resume across sessions.
 - Implement all child issues in dependency order.
