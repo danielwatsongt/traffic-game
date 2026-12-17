@@ -47,6 +47,52 @@ internal sealed class FlowSample
         if (tick - c.Last >= 80) c.Idle++;
     }
 
+    // Cumulative lane counters stay compatible with the ten-minute export.
+    // At each quarter hour difference them by node and record the live queue.
+    private readonly Dictionary<int, (int arrivals, int entries, int ticks)> previous = new();
+    public void Snapshot(string folder, int seed, int target, int seconds, int trips)
+    {
+        Directory.CreateDirectory(folder);
+        string prefix = Path.Combine(folder, $"{seed}-{target}");
+        bool quarter = seconds % 900 == 0;
+        var active = sim.Drivers.Where(d => !d.Displaced && d.Decision != "Arrived").ToArray();
+        // Preserve the immediate blocker, movement and trip identity for long
+        // holds between snapshots, including queue heads on other approaches.
+        using var trace = new StreamWriter(prefix + "-waits.tsv", append: seconds > 30);
+        if (seconds == 30)
+            trace.WriteLine("seconds\tid\ttrip\tkind\tlane\tm\tconnector\tnext\tspeed\tstoppedTicks\treason\tblocker\tgoal\tdecision\tplan\tprevious\tscheduled");
+        foreach (var d in active)
+        {
+            if (!quarter && d.StoppedTicks < 600 && d.Speed >= .25f) continue;
+            trace.WriteLine(FormattableString.Invariant($"{seconds}\t{d.Id}\t{d.TripGeneration}\t{d.Kind}\t{d.Lane}\t{d.Along:F1}\t{(d.InJunction ? d.ConnectorT : -1):F1}\t{d.Next}\t{d.Speed:F2}\t{d.StoppedTicks}\t{d.StopReason}\t{d.BlockingId}\t{d.Destination}\t{d.Decision}\t{string.Join(",", d.Route.Skip(d.RouteIndex).Take(3))}\t{d.PreviousLane}\t{d.ScheduledTrip}"));
+        }
+        if (!quarter) return;
+        Write($"{prefix}-{seconds / 60:D3}m.tsv");
+        using var output = new StreamWriter(prefix + "-junctions.csv", append: seconds > 900);
+        if (seconds == 900)
+            output.WriteLine("minute,node,x_m,z_m,control,arrivals,departures,queue,stopped_in_connector,oldest_id,trip,lane,wait_s,reason,stopped_vehicle_s");
+        var queues = active.Where(d => d.Speed < .25f).ToLookup(d => sim.Network.Lanes[d.Lane].To);
+        for (int node = 0; node < sim.Network.Nodes.Length; node++)
+        {
+            int arrivals = 0, entries = 0, stopped = 0;
+            foreach (int id in sim.Network.Incoming[node])
+            {
+                var lane = lanes[id];
+                arrivals += lane.Arrivals;
+                entries += lane.Entries;
+                stopped += lane.Stopped;
+            }
+            var last = previous.GetValueOrDefault(node);
+            previous[node] = (arrivals, entries, stopped);
+            var p = sim.Network.Nodes[node];
+            var queue = queues[node];
+            var oldest = queue.OrderByDescending(d => d.StoppedTicks).ThenBy(d => d.Id).FirstOrDefault();
+            string reason = (oldest?.StopReason ?? "").Replace('"', ' ').Replace(',', ' ');
+            output.WriteLine(FormattableString.Invariant($"{seconds/60},{node},{p.X:F1},{p.Z:F1},{sim.Network.Controls[node]},{arrivals-last.arrivals},{entries-last.entries},{queue.Count(d => !d.InJunction)},{queue.Count(d => d.InJunction)},{oldest?.Id},{oldest?.TripGeneration},{oldest?.Lane},{(oldest?.StoppedTicks ?? 0)/20.0:F2},{reason},{(stopped-last.ticks)/20.0:F2}"));
+        }
+        Console.WriteLine($"  snapshot {seconds / 60}m active {active.Length}, trips {trips}, stopped {queues.Sum(g => g.Count())}");
+    }
+
     public void Write(string path)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);

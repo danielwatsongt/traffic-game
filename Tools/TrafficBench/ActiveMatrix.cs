@@ -210,8 +210,8 @@ internal static class ActiveMatrix
     public static int Run(RoadNetwork graph, int seed, int seconds, int[] targets, bool replay, int drainSeconds,
         bool parking, int[] traceLanes, string export = null)
     {
-        if (seconds < 1 || seconds > 3600 || targets.Any(v => v < 1) || drainSeconds < 0 || drainSeconds > 10800)
-            throw new ArgumentOutOfRangeException("Use positive targets and 1..3600 measured seconds and 0..10800 drain seconds.");
+        if (seconds < 1 || seconds > 7200 || targets.Any(v => v < 1) || drainSeconds < 0 || drainSeconds > 10800)
+            throw new ArgumentOutOfRangeException("Use positive targets and 1..7200 measured seconds and 0..10800 drain seconds.");
         if (traceLanes.Any(id => (uint)id >= graph.Lanes.Length))
             throw new ArgumentOutOfRangeException(nameof(traceLanes), "Lane ID outside this graph.");
         if (graph.IsBreakwater) Console.WriteLine($"Breakwater package v{BreakwaterManifest.Version} {graph.Manifest.Fingerprint}");
@@ -337,6 +337,13 @@ internal static class ActiveMatrix
             {
                 Add(sim.ParkedCount);
                 Add(sim.PendingDepartures);
+            }
+            if (flow != null && seconds >= 900)
+            {
+                int tick = i + 1;
+                if (tick == 12000) Console.WriteLine($"  600s hash {hash:x16}");
+                if (tick % 600 == 0)
+                    flow.Snapshot(export, seed, target, tick / 20, sim.CompletedJourneys - completed);
             }
             if (active[i] >= target) targetTicks++;
             int ambient = active[i] - scheduled[i];
