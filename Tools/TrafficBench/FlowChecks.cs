@@ -202,7 +202,63 @@ internal static class FlowChecks
         if (free.Lane != 217 || held.Lane != 216) throw new Exception("Parallel release failed");
         Queue(graph, 5);
         Queue(graph, 20);
+        JuniperYield(graph);
         EnduranceRegressions.Run(graph);
+    }
+
+    private static void JuniperYield(RoadNetwork graph)
+    {
+        var empty = Array.Empty<Obstacle>();
+        Driver Approach(int lane, int exit, float distance, float speed) => new Driver
+        {
+            Id = lane, Lane = lane, Along = graph.Lanes[lane].Length - distance, Speed = speed,
+            Headway = 1.3f, Desired = 1, Route = new[] { exit }, Destination = graph.Lanes[exit].To
+        };
+
+        // Water Tower / Juniper 3. Check every legal turn and through movement.
+        int node = graph.Lanes[436].To;
+        foreach (int entry in graph.Incoming[node])
+        foreach (int exit in graph.LegalMovements[entry])
+        {
+            var sim = new Traffic(graph, 197, 0) { NaturalWalkers = false };
+            var lane = graph.Lanes[entry];
+            var car = Approach(entry, exit, 50, lane.Speed);
+            sim.Drivers.Add(car);
+            float slowest = lane.Speed;
+            while (!car.InJunction && sim.Tick < 200)
+            {
+                sim.Step(empty);
+                slowest = Math.Min(slowest, car.Speed);
+            }
+            if (sim.RequiresStop(lane) || !car.InJunction || car.Next != exit || slowest < 4 || slowest > 7)
+                throw new Exception($"Bad clear Juniper approach {entry}->{exit} at {slowest:F2} m/s");
+        }
+
+        // A short crossing can clear during the approach. A sustained blockage
+        // must still make the same driver stop outside the intersection.
+        foreach (bool blocked in new[] { false, true })
+        {
+            var sim = new Traffic(graph, 197, 0) { NaturalWalkers = false };
+            var across = Approach(512, 514, 5.5f, 5.5f);
+            var car = Approach(436, 438, 17.5f, graph.Lanes[436].Speed);
+            sim.Drivers.Add(across);
+            sim.Drivers.Add(car);
+            var obstruction = new[] { new Obstacle(438, 0, 8, 0) };
+            float slowest = car.Speed;
+            while (!car.InJunction && sim.Tick < 240)
+            {
+                bool closed = blocked && sim.Tick < 120;
+                sim.Step(closed ? obstruction : empty);
+                slowest = Math.Min(slowest, car.Speed);
+                if (closed && (car.SurfaceCommitted || car.Along + car.Length / 2 >= graph.Lanes[436].Length))
+                    throw new Exception("Entered Juniper without receiving space");
+                if ((car.SurfaceCommitted || car.InJunction) && across.Lane == 512 &&
+                    (!across.InJunction || across.ConnectorT <= graph.LastConflict(512, 514, 436, 438)))
+                    throw new Exception("Failed to yield to cross traffic");
+            }
+            if (!car.InJunction || car.Next != 438 || (blocked ? slowest > .05f : slowest < 1))
+                throw new Exception($"Juniper release failed, blocked={blocked}, min={slowest:F2} m/s");
+        }
     }
 
     // Replay identical arrivals through the three East signals and competing streets.

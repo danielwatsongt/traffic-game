@@ -108,6 +108,7 @@ namespace Commute.Simulation
         private readonly int[] signalShift, pendingSignalShift;
         private readonly bool[,] protectedLeftPhase;
         private readonly bool[] protectedLeftApproach;
+        private readonly bool[] neighborhoodYield;
         private readonly List<Driver>[] crossings;
         private readonly int[] commuters, workplaces, freewayNodes;
         private readonly Driver[] priority;
@@ -212,6 +213,15 @@ namespace Commute.Simulation
                     protectedLeftApproach[lane.Id] = left;
                     if (left) protectedLeftPhase[lane.To, MajorSignalApproach(lane) ? 0 : 1] = true;
                 }
+            // Mark the whole junction so a collector entering the 30 km/h
+            // residential grid observes the same yield point as the side streets.
+            neighborhoodYield = new bool[network.Nodes.Length];
+            if (network.IsBreakwater)
+                foreach (var lane in network.Lanes)
+                    if (lane.Class == RoadClass.Local && lane.Speed <= 30 / 3.6f &&
+                        network.Controls[lane.To] == Control.Yield && network.IsJunction(lane.To) &&
+                        network.Constraints(lane.Id, lane.Length).Treatment == StreetTreatment.Parking)
+                        neighborhoodYield[lane.To] = true;
             priority = new Driver[network.Nodes.Length];
             surfaceClaims = network.Nodes.Select(_ => new List<Driver>()).ToArray();
             lastMergeFeeder = Enumerable.Repeat(-1, network.Lanes.Length).ToArray();
@@ -480,8 +490,18 @@ namespace Commute.Simulation
                     }
                     if (junction && !Network.FreewayDiverge[lane.To])
                     {
-                        float stopSpeed = MathF.Sqrt(6 * Math.Max(0, remaining - StopSetback(lane)));
-                        float brake = Math.Max(-8, (stopSpeed - car.Speed) / Dt);
+                        bool rolling = neighborhoodYield[lane.To] && !car.SurfaceCommitted;
+                        float room = Math.Max(0, remaining - (rolling ? StopSetback(lane, car) : StopSetback(lane)));
+                        float brake = Math.Max(-8, (MathF.Sqrt(6 * room) - car.Speed) / Dt);
+                        if (rolling)
+                        {
+                            // Ease up before an unsigned crossing. Follow the occupied
+                            // junction like a queue, then roll on as soon as it clears.
+                            float scanSpeed = MathF.Sqrt(6.5f * 6.5f + 3 * room);
+                            acceleration = Math.Min(acceleration, Math.Max(-3, (scanSpeed - car.Speed) / Dt));
+                            if (room < 30)
+                                brake = Math.Min(brake, Math.Max(-3, Follow(car, desired, room + 1.5f, 0)));
+                        }
                         if (brake < acceleration && !CanEnter(car, lane)) acceleration = brake;
                     }
                     else if (!CanEnter(car, lane))
@@ -1449,8 +1469,10 @@ namespace Commute.Simulation
             return car.WaitTicks + lane.Speed * 1.4f - left + (committed ? 1000000 : 0);
         }
 
+        // Unsigned residential crossings have no marked stop bar. Keep the
+        // front bumper about a metre behind the mouth when forced to wait.
         private float StopSetback(Lane lane) => Network.Controls[lane.To] == Control.Merge ? 7.5f :
-            Network.Trips == null ? 2.25f : RegionalStopSetback;
+            Network.Trips == null ? 2.25f : neighborhoodYield[lane.To] ? 3.25f : RegionalStopSetback;
         private float StopSetback(Lane lane, Driver car) => StopSetback(lane) +
             (car.Rig == null ? 0 : (car.Length - CarLength) * .5f);
 
