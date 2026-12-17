@@ -97,10 +97,18 @@ namespace Commute.Gameplay
             }
             if (tubes != 2) boreFaults++;
             Debug.Log($"BREAKWATER tunnel audit bores={tubes} sections={boreSections} failures={boreFaults}");
-            int bayChecks = 0, rampChecks = 0, lotFailures = 0;
+            int bayChecks = 0, rampChecks = 0, lotFailures = 0, doors = 0;
             foreach (var site in roads.Facilities)
             {
-                if (site.Kind is not (FacilityKind.Garage or FacilityKind.Lot)) continue;
+                if (site.Kind is FacilityKind.Garage or FacilityKind.Lot)
+                {
+                    for (int door = 0; door <= 1; door++)
+                    for (int step = 1; step <= 8; step++)
+                    {
+                        ProbeLot(Unity(site.World(door * 68, step * 2.5f)), Unity(site.Into), site.Name);
+                        doors++;
+                    }
+                }
                 for (int i = 0; i < site.Capacity; i++)
                 {
                     ProbeLot(Unity(site.Bay(i)), Unity(site.Facing(i)), site.Name);
@@ -127,7 +135,7 @@ namespace Commute.Gameplay
                     Debug.LogWarning($"BREAKWATER lot {name} at={at} surface={hit.collider?.name} " +
                         $"delta={hit.point.y - at.y:F2} obstacle={(overlap > 0 ? hits[0].name : "none")}");
             }
-            Debug.Log($"BREAKWATER parking audit bays={bayChecks} ramps={rampChecks} failures={lotFailures}");
+            Debug.Log($"BREAKWATER parking audit bays={bayChecks} ramps={rampChecks} approaches={doors} failures={lotFailures}");
             int failures = boreFaults + lotFailures + unsupported + blocked + gaps + missingHeads + badHeads + (checkedRails == 0 ? 1 : 0);
             Debug.Log($"BREAKWATER street audit samples={samples} unsupported={unsupported} obstructions={blocked} " +
                 $"expressSamples={checkedRails} gaps={gaps} heads={heads.Count} missing={missingHeads} mismatches={badHeads} failures={failures}");

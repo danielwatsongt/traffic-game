@@ -113,6 +113,8 @@ namespace Commute.Gameplay
                 Apron(68);
 
                 Vector3 into = Unity(site.Into), along = Unity(site.Forward);
+                if (site.Name.StartsWith("Apartment ", System.StringComparison.Ordinal))
+                    ApartmentFrontage(site, into, along);
                 void SignAt(string name, float x, float z, int floor, Vector3 dir)
                 {
                     var at = P(x, z, floor);
@@ -180,6 +182,37 @@ namespace Commute.Gameplay
             {
                 var half = dir * (length * .5f);
                 Strip(new[] { Numeric(at - half), Numeric(at + half) }, -.055f, .055f, .027f, ink, false);
+            }
+        }
+
+        private void ApartmentFrontage(ParkingFacility site, Vector3 into, Vector3 along)
+        {
+            var orientation = Quaternion.LookRotation(into);
+            foreach (int z in new[] { 34, 75 })
+            {
+                var at = Unity(site.World(116, z));
+                at.y = TerrainSurface(at);
+                if (!ClearOfRoads(roads, at, 18, 28) || !ReserveFrontage(at, 18)) continue;
+                int floors = 4 + (site.Approach.Id + z) % 3;
+                float height = 3.35f * floors;
+                var facade = buildings[(site.Approach.Id + z) % buildings.Length];
+                var building = Box("Apartment block", at + Vector3.up * (height * .5f - 2),
+                    new Vector3(24, height + 4, 22), facade);
+                building.transform.rotation = orientation;
+                for (int i = 0; i < floors; i++)
+                {
+                    var windows = Box("Apartments", at + Vector3.up * (2.2f + i * 3.35f),
+                        new Vector3(24.1f, 1.3f, 22.1f), Dark);
+                    windows.transform.rotation = orientation;
+                    Object.Destroy(windows.GetComponent<Collider>());
+                    var balcony = Box("Balconies", at - along * 12.4f + Vector3.up * (1.1f + i * 3.35f),
+                        new Vector3(2, .28f, 18), Concrete);
+                    balcony.transform.rotation = orientation;
+                    Object.Destroy(balcony.GetComponent<Collider>());
+                }
+                var walk = Unity(site.World(80, z));
+                Path("Apartment walk", walk.x + 6000, walk.z + 5000,
+                    at.x + 6000 - along.x * 12, at.z + 5000 - along.z * 12, 2.4f, Concrete);
             }
         }
     }

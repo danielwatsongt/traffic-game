@@ -28,6 +28,24 @@ namespace Commute.Simulation
                 }
             }
 
+            // A pair of courts faces opposite collectors. Do not retain the
+            // household curb or driveway assigned to that same frontage.
+            void Courts(string name, int west, int east, int south, int north, string lower, string upper)
+            {
+                Row($"Apartment {name} A", lower, east, south, west, south, 1, 32);
+                Row($"Apartment {name} B", upper, west, north, east, north, 1, 32);
+            }
+            Courts("Juniper",8800,9020,2140,2360,"Juniper 0","Juniper 1");
+            Courts("Terrace",9020,9230,2140,2360,"Juniper 0","Juniper 1");
+            Courts("Tower",9230,9430,2140,2360,"Juniper 0","Juniper 1");
+            Courts("Orchard",9430,9650,2140,2360,"Juniper 0","Juniper 1");
+            Courts("Oaks",4750,5000,7190,7500,"Oaks 0","Oaks 1");
+            Courts("Grove",4750,5000,7500,7750,"Oaks 1","Oaks 2");
+            var apartmentFronts = result.Where(site => site.Name.StartsWith("Apartment ",StringComparison.Ordinal))
+                .Select(site => site.Approach.Id).ToHashSet();
+            result.RemoveAll(site => site.Name.StartsWith("Home ",StringComparison.Ordinal) &&
+                apartmentFronts.Contains(site.Approach.Id));
+
             // Airport short stay lies inside the terminal loop. Longer stays and
             // staff have separate approaches on the north side of the cargo road.
             Row("Terminal short", "Terminal", 5180,930,4470,930,3,48);
