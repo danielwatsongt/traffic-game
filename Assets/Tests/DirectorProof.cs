@@ -31,6 +31,38 @@ public class DirectorProof
         NUnit.Framework.Assert.That(d.Export(), NUnit.Framework.Is.EqualTo(trace));
     }
 
+    [NUnit.Framework.Test]
+    public void DiagnosticsRecordDisabledTravelAndLeaveReplayCommandsIntact()
+    {
+        var sensor = new Sensor();
+        var d = new GodDirector(17, sensor) { Diagnostics = new DirectorDiagnostics() };
+        d.Register(new Synthetic("a", sensor));
+        var t = new Traffic(City.FirstCommute().Bake(), 17, 0);
+        d.Begin(0);
+        d.Command("Enable", value: 0);
+        for (int i = 0; i < 20; i++)
+        {
+            t.Step(Array.Empty<Obstacle>());
+            d.Step(t, -1, 0, 0, 420);
+        }
+        d.Diagnostics.RecordNavigation(20, new Navigation(t.Network), true);
+        var disabled = d.Export();
+        NUnit.Framework.Assert.That(disabled, NUnit.Framework.Does.Contain("ticks=20 arrivedTick=-1 stopped=20 unmatched=20")
+            .And.Contain("GPS_SUMMARY notices=1 dropped=0").And.Contain("GPS tick=20 ")
+            .And.Contain("POSE 20 ").And.Not.Contain("DECISIONS a"));
+        d.Command("Enable", value: 1);
+        d.Command("Trigger", "a");
+        for (int i = 0; i < 5; i++)
+        {
+            t.Step(Array.Empty<Obstacle>());
+            d.Step(t, 0, 1, 7, 419);
+        }
+        var trace = d.Export();
+        NUnit.Framework.Assert.That(trace, NUnit.Framework.Does.Contain("DECISIONS a group=crossing checks=2 manual=1 evaluated=1 proposed=1 ranked=1 reserved=1 started=1")
+            .And.Contain("REJECT a 1 Cooldown"));
+        NUnit.Framework.Assert.That(System.Linq.Enumerable.Count(d.ReadCommands(trace)), NUnit.Framework.Is.EqualTo(3));
+    }
+
     private sealed class Sensor : IDirectorSensor
     {
         public int Crossing;
@@ -76,7 +108,7 @@ public class DirectorProof
         float before = d.Balance; Step(5); Check(d.Balance >= before && d.Reserved == 0 && d.Active.Count == 0);
         a.Fail = false; Step(5); Check(a.Applied);
         d.Command("ClearSolo","b"); Check(!a.Applied && d.Effective(a)==0 && d.Effective(b)==100);
-        d.Command("All","",0); d.Command("Trigger","b"); Step(5); Check(b.Applied);
+        d.Command("All","",0); d.Command("Trigger","b"); Step(1); Check(b.Applied);
         d.Command("Enable","",0); Check(!b.Applied);
         return d.Export();
     }

@@ -42,6 +42,16 @@ Development is organized into epics and child issues. Each epic receives an appr
 
 Open \`Assets/FirstCommute.unity\` in Unity 6000.6.12f1 and enter Play Mode.
 Drive from home to work, choose among three GPS routes, or explore the city.
+The regional commute ends when you park at work. Follow the employee parking
+signs, pull or reverse fully into a free marked bay, then hold still until the
+arrival message appears. The clock runs during the search.
+
+F9 opens the Director. Pick a power, use Clear and Solo, then Trigger Now.
+The feed reports eligibility, holds and encounters. F10 opens railway controls.
+F3 includes fleet, farm, crosswalk and parking options. With F3 open, P starts
+the developer-only pursuit if a clear approach is available behind the camera.
+See the [Sprint 3.5 guide](docs/sprint-3.5/review.md) for scenarios and limitations.
+
 Use F2 for vehicle tuning, F3 for traffic scenarios, and F4 for the screenshot overlay.
 Use Previous junction and Next junction in F4 to visit junctions in ID order.
 The list wraps at either end. The buttons work while simulation is held.

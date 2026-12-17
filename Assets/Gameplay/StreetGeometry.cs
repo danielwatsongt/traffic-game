@@ -14,6 +14,12 @@ namespace Commute.Gameplay
                 height += city.StreetWorks.DrainageHeight(x, z);
             if (city.Rail != null && city.Rail.TryGround(x, z, out float ceiling))
                 height = Mathf.Min(height, ceiling);
+            if (roads.Workplace is { } site)
+            {
+                var p = site.Local(new N3(x, height, z));
+                float t = Mathf.Min(Mathf.Min(p.X + 25, 84 - p.X), Mathf.Min(p.Y - 3, 62 - p.Y));
+                if (t > 0) height = Mathf.Lerp(height, site.World(p).Y - .25f, Mathf.Clamp01(t / 3));
+            }
             return height;
         }
 
@@ -23,6 +29,7 @@ namespace Commute.Gameplay
         private Vector3[] TerrainCells(Vector3[] corners, List<int> indices, int resolution, float spacing)
         {
             bool Fine(float x, float z) =>
+                roads.Workplace?.Reserved(new N3(x, 0, z), spacing) == true ||
                 city.StreetWorks != null && city.StreetWorks.NearDrainage(x, z, spacing) ||
                 city.Rail != null && city.Rail.Intersects(new N3(x, 0, z), spacing);
 

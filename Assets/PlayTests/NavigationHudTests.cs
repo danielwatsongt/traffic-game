@@ -1,3 +1,7 @@
+using System.Collections;
+using System.Linq;
+using N3 = System.Numerics.Vector3;
+using UnityEngine.TestTools;
 using Commute.Gameplay;
 using Commute.Presentation;
 using Commute.Simulation;
@@ -6,8 +10,82 @@ using UnityEngine;
 
 namespace Commute.Tests
 {
+    public sealed class OfferHudProbe : MonoBehaviour
+    {
+        public RouteOffer Card;
+        public bool Painted;
+        private NavigationHud hud;
+
+        private void Awake() => hud = new NavigationHud();
+
+        private void OnGUI()
+        {
+            if (Card == null) return;
+            var layout = new NavigationHudLayout(Screen.width, Screen.height, 1, false);
+            var matrix = GUI.matrix;
+            GUI.matrix = Matrix4x4.Scale(new Vector3(layout.UiScale, layout.UiScale, 1));
+            hud.DrawOffer(layout.Offer, Card);
+            GUI.matrix = matrix;
+            Painted |= Event.current.type == EventType.Repaint;
+        }
+    }
+
     public sealed class NavigationHudTests
     {
+        private sealed class Opportunity : IDirectorSensor
+        {
+            public bool Observe(DirectorContext c) => c.Tick == 1;
+        }
+
+        [UnityTest]
+        public IEnumerator DirectorDetourRepaintsAndRemainsActionable()
+        {
+            var nodes = new[] { N3.Zero, new N3(200, 0, 0), new N3(500, 0, 0),
+                new N3(500, 0, 80), new N3(800, 0, 0) };
+            Lane Link(int id, int from, int to)
+            {
+                var offset = 5 * N3.Normalize(nodes[to] - nodes[from]);
+                return new Lane(id, from, to, id, -1, 0, new[] { nodes[from] + offset, nodes[to] - offset },
+                    4, 10, false, RoadClass.Arterial);
+            }
+            var graph = new RoadNetwork(nodes,
+                new[] { Link(0, 0, 1), Link(1, 1, 2), Link(2, 2, 4), Link(3, 1, 3), Link(4, 3, 4) },
+                Enumerable.Repeat(Control.Priority, nodes.Length).ToArray(), 0, 4);
+            var traffic = new Traffic(graph, 197, 0);
+            var director = new GodDirector(197, new Opportunity());
+            var gps = new Navigation(graph, new DirectorReporting(director));
+            var offers = new RouteOffers(gps);
+            director.Command("Intensity", value: 100);
+            director.Command("ClearSolo", "gps.offer");
+            traffic.Step(System.Array.Empty<Obstacle>());
+            gps.Update(traffic, 0, 180, 0);
+            float original = gps.ActualEta;
+            director.Step(traffic, 0, 10, 10, 900, gps, offers);
+            var card = offers.Pending;
+            offers.Update(.05, 10);
+            Assert.That(card, Is.Not.Null, director.Export());
+            Assert.That(offers.Pending, Is.SameAs(card));
+            var host = new GameObject("Offer HUD test");
+            try
+            {
+                // Unity batch tests do not render the Game view.
+                // Exercise the real card and acceptance on every backend.
+                var layout = new NavigationHudLayout(2564, 990, 1, false);
+                Assert.That(layout.Offer.height, Is.GreaterThanOrEqualTo(104));
+                if (!Application.isBatchMode && SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
+                {
+                    var probe = host.AddComponent<OfferHudProbe>();
+                    probe.Card = card;
+                    for (int frame = 0; frame < 60 && !probe.Painted; frame++) yield return null;
+                    Assert.That(probe.Painted, Is.True);
+                }
+                Assert.That(offers.TryAccept(card, 2, 10), Is.True);
+                Assert.That(gps.ActualEta, Is.GreaterThan(original));
+                Assert.That(offers.Pending, Is.Null);
+            }
+            finally { Object.DestroyImmediate(host); }
+        }
+
         [TestCase(2564, 990)]
         [TestCase(1920, 1080)]
         [TestCase(1280, 720)]
@@ -129,6 +207,33 @@ namespace Commute.Tests
             }
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void FreewayNoticeWaitsForTheRoadActuallyTaken(bool takeExit)
+        {
+            var graph = City.FreewayRevolution().Bake();
+            var traffic = new Traffic(graph, 197, 0);
+            var gps = new Navigation(graph);
+            var notice = new RecalculationNotice(graph);
+            bool Move(int lane, float remaining, double time)
+            {
+                gps.Update(traffic, lane, remaining, (int)RoutePreference.Freeway);
+                return notice.Observe(gps, time);
+            }
+
+            Assert.That(Move(520, graph.Lanes[520].Length, 0), Is.False);
+            Assert.That(gps.ActiveRoute.Legs[1].EntryLane, Is.EqualTo(376));
+            Assert.That(Move(520, 20, 1), Is.False);
+            Assert.That(gps.ActiveRoute.Legs[1].EntryLane, Is.EqualTo(524));
+            Assert.That(notice.Visible(1), Is.False);
+            if (takeExit) Assert.That(Move(521, 5, 2), Is.False);
+            int actual = takeExit ? 376 : 524;
+            Assert.That(Move(actual, graph.Lanes[actual].Length - 3, 3), Is.EqualTo(!takeExit));
+            Assert.That(notice.Visible(3), Is.EqualTo(!takeExit));
+            Assert.That(Move(actual, graph.Lanes[actual].Length - 15, 4), Is.False);
+            Assert.That(notice.Visible(4.5), Is.False);
+        }
+
         [Test]
         public void AutomaticReplanHidesGuidanceForOneAndAHalfSecondsWithoutStallingGps()
         {
@@ -141,7 +246,7 @@ namespace Commute.Tests
             var graph = city.Bake();
             var traffic = new Traffic(graph, 37, 0);
             var gps = new Navigation(graph);
-            var notice = new RecalculationNotice();
+            var notice = new RecalculationNotice(graph);
 
             void Move(int lane, double time, int choice = 0)
             {

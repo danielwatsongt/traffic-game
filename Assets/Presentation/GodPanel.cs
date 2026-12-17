@@ -10,6 +10,7 @@ namespace Commute.Presentation
     {
         private static readonly string[] Presets =
             { "God on vacation", "Mild inconvenience", "Typical Tuesday", "God hates you", "Biblical punishment" };
+        internal static string Preset(int intensity) => intensity % 25 == 0 ? Presets[intensity / 25] : "Custom";
         private static readonly Color Shell = new(.045f, .073f, .095f, .98f);
         private static readonly Color Surface = new(.075f, .115f, .145f);
         private static readonly Color Mint = new(.39f, .98f, .79f);
@@ -97,7 +98,7 @@ namespace Commute.Presentation
                 : "ETA unavailable", normal);
             GUI.Label(new Rect(10, 95, 340, 20), $"Target ETA {Seconds(c.Eta)}    Slack {Seconds(c.Slack)}", normal);
             GUI.Label(new Rect(10, 117, 340, 20),
-                $"Intensity {d.Intensity}   /   {(d.Intensity % 25 == 0 ? Presets[d.Intensity / 25] : "Custom")}", title);
+                $"Intensity {d.Intensity}   /   {Preset(d.Intensity)}", title);
             int intensity = Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(10, 141, 340, 18), d.Intensity, 0, 100));
             if (intensity != d.Intensity) d.Command("Intensity", value: intensity);
             for (int i = 0; i < Presets.Length; ++i)
@@ -145,7 +146,7 @@ namespace Commute.Presentation
         {
             const int width = 316;
             int count = tab == 0 ? d.Powers.Count : tab == 1 ? d.Active.Count : d.Events.Count;
-            int height = tab == 0 ? 128 : tab == 1 ? 132 : 144;
+            int height = tab == 0 ? 150 : tab == 1 ? 132 : 144;
             int bottom = Mathf.Max(0, Mathf.CeilToInt(count * height - area.height));
             if (tab == 2 && follow) scroll[tab].y = bottom;
             scroll[tab] = GUI.BeginScrollView(area, scroll[tab], new Rect(0, 0, width, count * height));
@@ -172,11 +173,13 @@ namespace Commute.Presentation
                     if (Press(6, y + 94, 54, "Solo")) d.Command("Solo", p.Id);
                     if (Press(64, y + 94, 130, "Clear and Solo")) d.Command("ClearSolo", p.Id);
                     if (Press(198, y + 94, 112, "Trigger Now")) d.Command("Trigger", p.Id);
+                    GUI.Label(new Rect(6, y + 121, 304, 22),
+                        $"Held {p.Holds}/{p.Starts}   Seen {p.Encounters}   Missed {p.Misses}", normal);
                 }
                 else if (tab == 1)
                 {
                     var r = d.Active[i];
-                    string phase = r.Releasing ? "Draining" : r.Pending ? "Pending" : "Active";
+                    string phase = r.Phase;
                     GUI.Label(new Rect(6, y + 2, 304, 22), $"{phase}   /   {r.Power.Name}", title);
                     GUI.Label(new Rect(6, y + 26, 304, 96),
                         $"{r.Charge}/{r.Cost} pts   {Seconds(Math.Max(0, r.Until - d.Tick) * Traffic.Dt)} left\n{r.Effect.Target}\n{r.Effect.Detail}", normal);

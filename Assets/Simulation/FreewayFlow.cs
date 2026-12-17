@@ -238,7 +238,7 @@ namespace Commute.Simulation
                     var otherMovement = Network.Movement(other.Lane, other.Next);
                     float otherTail = otherMovement.Length - other.ConnectorT;
                     if (station >= 0 && otherTail >= tail) continue;
-                    room = tail - otherTail - CarLength - .65f;
+                    room = tail - otherTail - PairLength(car, other) - .65f;
                 }
                 else
                 {
@@ -249,7 +249,7 @@ namespace Commute.Simulation
                     var ahead = branch.At(other.ConnectorT, out _);
                     var parallel = movement.At(Math.Min(other.ConnectorT, movement.Length), out _);
                     if (System.Numerics.Vector3.DistanceSquared(ahead, parallel) >= 3 * 3) continue;
-                    room = other.ConnectorT - station - CarLength - .65f;
+                    room = other.ConnectorT - station - PairLength(car, other) - .65f;
                 }
                 if (room >= gap) continue;
                 gap = room;
@@ -261,7 +261,7 @@ namespace Commute.Simulation
             if (target.Count > 0)
             {
                 var leader = target[0];
-                float room = tail + Station(leader, car.Next) - CarLength - .65f;
+                float room = tail + Station(leader, car.Next) - PairLength(car, leader) - .65f;
                 if (room < gap)
                 {
                     gap = room;
@@ -274,7 +274,7 @@ namespace Commute.Simulation
             {
                 if (!includePlayer && obstacle.IsPlayer) continue;
                 if (obstacle.AlignedCenter is float center && center < -tail) continue;
-                float room = tail + obstacle.Start - CarLength * .5f;
+                float room = tail + obstacle.Start - car.Length * .5f;
                 if (room >= gap) continue;
                 gap = room;
                 speed = obstacle.Speed;
@@ -343,6 +343,7 @@ namespace Commute.Simulation
             float acceleration = Follow(car, desired, lead.Gap, lead.Speed, MergeFollowingBlend(car, lane), tightMerge);
             car.BrakeReason = acceleration < -.3f ? (float.IsPositiveInfinity(lead.Gap) ? "Ramp curve speed" : lead.Reason) : "";
             car.Speed = Math.Max(0, car.Speed + acceleration * Dt);
+            if (car == respondingOfficer) car.Speed = Math.Min(car.Speed, ResponseSpeed);
             float progress = car.Speed * Dt;
             if (progress > lead.Gap)
                 progress = Math.Min(progress, Math.Max(0, FreewayLead(car, lane, movement, car.ConnectorT,

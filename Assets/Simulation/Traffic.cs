@@ -22,11 +22,11 @@ namespace Commute.Simulation
 
     public readonly struct PhysicalFootprint
     {
-        public readonly Vector3 Position, Heading;
+        public readonly Vector3 Position, Heading, Velocity;
         public readonly bool IsPlayer;
-        public PhysicalFootprint(Vector3 position, Vector3 heading, bool isPlayer = false)
+        public PhysicalFootprint(Vector3 position, Vector3 heading, bool isPlayer = false, Vector3 velocity = default)
         {
-            Position = position; Heading = heading;
+            Position = position; Heading = heading; Velocity = velocity;
             IsPlayer = isPlayer;
         }
     }
@@ -41,11 +41,33 @@ namespace Commute.Simulation
         internal int JunctionTick;
         internal int LastZipperExitTick = -1;
         internal int SurfaceStopTicks;
+        internal int AmberLane = -1, AmberUntil;
         internal bool SurfaceCommitted;
         internal float ObservedAlong, ObservedSpeed;
         public bool InJunction, Displaced;
         public float TargetSpeed;
+        public VehicleKind Kind;
+        public string Maneuver = "";
+        internal float FleetLimit = float.PositiveInfinity;
+        public int SplitLane = -1;
+        public bool Splitting => SplitLane >= 0;
+        internal int SplitTick, SplitReturn;
+        internal bool Encouraged;
+        internal float SplitEnd;
+        internal Driver SplitLead, MergeYield;
+        public NamedDriver Character;
+        public bool Revving, Encountered;
+        public int Indicator, Relocations;
+        internal int ChallengeUntil, ReactionUntil;
+        public bool Motorcycle => Kind == VehicleKind.Bike || Kind == VehicleKind.Police;
+        public float Length => Motorcycle ? 2.1f : Kind == VehicleKind.Truck ? 5f : Traffic.CarLength;
+        public float Width => Motorcycle ? .76f : Kind == VehicleKind.Truck ? 2.08f : 1.85f;
         internal float FollowingGapVariation, LaneOffset;
+        internal float EvasionRate;
+        internal float Evasion, EvasionTarget, EvasionSlope;
+        internal float PairSpeed, PairTrim, PairGoal;
+        public string HeadOnResponse { get; internal set; }
+        public float AvoidanceOffset => Evasion;
         public int StoppedTicks, BlockingId = -1;
         public string StopReason = "", BrakeReason = "";
         public int[] Route;
@@ -53,7 +75,7 @@ namespace Commute.Simulation
         public string Decision = "Spawn";
     }
 
-    public enum SignalAspect { Red, Green, LeftArrow }
+    public enum SignalAspect { Red, Green, LeftArrow, Amber }
 
     public sealed partial class Traffic
     {
@@ -102,9 +124,10 @@ namespace Commute.Simulation
         public Vector3? SpawnExclusion;
         public int SlowDriver = -1, FastDriver = -1;
 
-        public Traffic(RoadNetwork network, int seed, int target)
+        public Traffic(RoadNetwork network, int seed, int target, float amberExtraSeconds = 0)
         {
             Network = network; Target = target;
+            amberTicks = AmberDurations(network, amberExtraSeconds);
             // NPC search goes node to node. The lane meshes stop short of the
             // merge/diverge connectors, so a segmented distributor would otherwise
             // skip hundreds of metres compared with its parallel mainline.
@@ -117,6 +140,7 @@ namespace Commute.Simulation
                 }
             InitializeRail(seed);
             denseCity = network.Lanes.Any(lane => lane.Class != RoadClass.Unclassified);
+            responseSeed = seed;
             random = new Random(seed);
             occupancy = network.Lanes.Select(_ => new List<Driver>()).ToArray();
             stationOrder = network.Lanes.Select(lane => new Comparison<Driver>((a, b) =>
@@ -157,6 +181,7 @@ namespace Commute.Simulation
             freewayDestinations = network.Lanes.Where(lane => lane.Class == RoadClass.Ramp &&
                 network.Incoming[lane.From].Any(id => network.Lanes[id].Freeway))
                 .Select(lane => lane.To).Distinct().ToArray();
+            InitializeCrossings(seed);
             freewayNodes = Enumerable.Range(0, network.Nodes.Length)
                 .Where(i => network.Outgoing[i].Any(id => network.Lanes[id].Freeway)).ToArray();
         }
@@ -194,7 +219,8 @@ namespace Commute.Simulation
             if (lane.To == Network.Trips?.RavineEast)
                 green = RavineGreen(lane);
             else if (protectedLeftPhase[lane.To, major ? 0 : 1] && !protectedLeftApproach[lane.Id]) green -= 50;
-            int red = cycle - green;
+            // Amber is only for drivers already inside their stopping horizon.
+            int red = cycle - (green - amberTicks[lane.To]);
             // Expected residual red for an approach with an unknown arrival phase.
             return red * red * Dt / (2 * cycle);
         }
@@ -214,12 +240,14 @@ namespace Commute.Simulation
         public void Step(IReadOnlyList<Obstacle> obstacles)
         {
             Tick++;
+            ObserveOncoming();
             for (int node = 0; node < signalShift.Length; node++)
             {
                 if (SignalPhase(node) != 0) continue;
                 signalShift[node] = pendingSignalShift[node];
                 if (Network.Trips != null && Network.Controls[node] == Control.Signal)
                     signalShift[node] += DemandSignalShift(node);
+                signalShift[node] = SafeSignalShift(node, signalShift[node]);
                 LatchDirectorSignal(node);
                 pendingSignalShift[node] = 0;
             }
@@ -238,6 +266,8 @@ namespace Commute.Simulation
                 car.ObservedAlong = car.Along;
                 car.ObservedPreviousAlong = car.PreviousAlong;
                 car.ObservedSpeed = car.Speed;
+                if (Network.Controls[Network.Lanes[car.Lane].To] == Control.Signal)
+                    ObserveAmber(car, Network.Lanes[car.Lane]);
                 occupancy[car.Lane].Add(car);
                 if (car.PreviousLane >= 0)
                     occupancy[car.PreviousLane].Add(car);
@@ -255,6 +285,14 @@ namespace Commute.Simulation
             }
             if (Tick % 200 == 0) routes.Clear();
             if (Rail != null) StepRail();
+            StepCrossings();
+            if (Fleet.Enabled)
+            {
+                if (Tick == 1) DispatchService();
+                StepService();
+                StepBreak();
+                StepRiders();
+            }
 
             foreach (var claims in surfaceClaims) claims.Clear();
             surfaceCandidates.Clear();
@@ -313,6 +351,8 @@ namespace Commute.Simulation
                 var lane = Network.Lanes[car.Lane];
                 float desired = FreewayApproachSpeed(lane, lane.Length - car.Along) * car.Desired;
                 desired *= car.Pace;
+                if (car.Character != null) desired = Personality(car, lane, desired);
+                if (car.Splitting) desired = Math.Min(desired, RiderSpeed(car));
                 if (car.Id == SlowDriver) desired *= .65f;
                 if (car.Id == FastDriver) desired *= 1.12f;
                 float acceleration = Acceleration(car, lane.Id, desired);
@@ -382,12 +422,19 @@ namespace Commute.Simulation
                 if (Network.Trips != null && (lane.Class == RoadClass.Arterial || Network.IsRampTurnLane(lane)) && remaining < 260 &&
                     car.RouteIndex < car.Route.Length)
                     exitLane = Network.LaneForPocket(lane, Network.Lanes[car.Route[car.RouteIndex]]).Id;
-                if (!car.SurfaceCommitted && !IncidentHold(car) && remaining > 40 && car.Along > 20 && Tick - car.ChangeTick > 42 &&
+                if (car.Character?.Style == DrivingStyle.Indecisive && lane.Freeway && remaining > 95)
+                    exitLane = -1;
+                if ((car.PairSpeed <= 0 || exitLane >= 0) && car.Evasion == 0 && !car.Splitting && float.IsPositiveInfinity(car.FleetLimit) && !car.SurfaceCommitted && !IncidentHold(car) && remaining > 40 && car.Along > 20 && Tick - car.ChangeTick > 42 &&
                     exitLane != lane.Id && (Tick + car.Id) % 11 == 0)
                     TryLaneChange(car, lane, desired, acceleration, exitLane);
                 if (car.PreviousLane >= 0)
                     acceleration = Math.Min(acceleration, Acceleration(car, car.PreviousLane, desired));
 
+                if (car.Character != null && desired <= 0) acceleration = Math.Min(acceleration, Math.Max(-5, -car.Speed / Dt));
+                // Matching is a gentle speed ceiling. Ordinary following,
+                // mandatory lane changes and all stronger braking still win.
+                if (car.PairSpeed > 0)
+                    acceleration = Math.Min(acceleration, Math.Max(-1.8f, (car.PairSpeed - car.Speed) / Dt));
                 acceleration = IncidentAcceleration(car, acceleration);
                 if (Rail != null && railApproach[car.Lane] is { } approach && approach.MustStop(car))
                 {
@@ -400,6 +447,22 @@ namespace Commute.Simulation
                         car.BrakeReason = approach.Reason;
                     }
                 }
+                float crossingStop = Math.Min(car.FleetLimit, CrossingStop(car, Network.Lanes[car.Lane]));
+                if (crossingStop < float.PositiveInfinity)
+                {
+                    float decel = rollingBreak?.Officer == car && crossingStop == car.FleetLimit ?
+                        rollingBreak.Braking : 3.5f;
+                    float step = decel * Dt;
+                    float speed = MathF.Sqrt(2 * decel * Math.Max(0, crossingStop - car.Along) + step * step) - step;
+                    float braking = Math.Max(-8, (speed - car.Speed) / Dt);
+                    if (braking < acceleration)
+                    {
+                        acceleration = braking;
+                        car.BrakeReason = crossingStop == car.FleetLimit ? car.Maneuver : "Occupied crossing";
+                    }
+                }
+                if (WrongWayLane == car.Lane || car.HeadOnResponse != null || car.EvasionTarget != 0)
+                    acceleration = ReactToOncoming(car, acceleration);
                 car.TargetSpeed = desired;
                 car.LastAcceleration = acceleration;
             }
@@ -414,7 +477,7 @@ namespace Commute.Simulation
                 }
                 var lane = Network.Lanes[car.Lane];
                 float speedLimit = FreewayApproachSpeed(lane, lane.Length - car.Along);
-                car.Speed = Math.Clamp(car.Speed + car.LastAcceleration * Dt, 0, speedLimit * 1.2f);
+                car.Speed = Math.Clamp(car.Speed + car.LastAcceleration * Dt, 0, PatrolCeiling(car, speedLimit * 1.2f));
                 bool finish = car.Next < 0 && CanFinish(car, lane);
                 bool freewayPort = Network.IsFreewayPort(lane.To);
                 bool surface = IsSurfaceJunction(lane);
@@ -442,6 +505,8 @@ namespace Commute.Simulation
                 var rail = Rail == null ? null : railApproach[car.Lane];
                 bool yieldingRail = rail != null && rail.MustStop(car);
                 if (yieldingRail) limit = Math.Min(limit, rail.Binding.Stop);
+                float crossingStop = Math.Min(car.FleetLimit, CrossingStop(car, lane));
+                limit = Math.Min(limit, crossingStop);
                 float next = Math.Min(limit, car.Along + car.Speed * Dt);
                 bool yieldingChicane = false;
                 if (lane.ChicaneCenter >= 0)
@@ -476,6 +541,7 @@ namespace Commute.Simulation
                 car.StopReason = car.StoppedTicks == 0 ? "" : gap < 4 ?
                     (blocker < 0 ? "Physical obstacle" : "Following gap") :
                     yieldingRail && rail.Binding.Stop - next <= .1f ? rail.Reason :
+                    crossingStop - next <= .1f ? (crossingStop == car.FleetLimit ? car.Maneuver : "Occupied crossing") :
                     yieldingChicane ? "Yielding at shared pavement" :
                     freewayPort && car.Next >= 0 ? FreewayStopReason(car, lane) :
                     !cleared ? car.Next < 0 ? "Waiting for route" : AdmissionBlock(car, lane) : "Starting";
@@ -488,6 +554,13 @@ namespace Commute.Simulation
                     car.Speed = progress / Dt;
                 if (car.PreviousLane >= 0)
                     car.PreviousAlong += progress * Network.Lanes[car.PreviousLane].Length / lane.Length;
+                if (car.PairTrim != car.PairGoal)
+                {
+                    float shift = Math.Min(.23f * Dt, Math.Max(0, progress) * .025f);
+                    car.PairTrim += Math.Clamp(car.PairGoal - car.PairTrim, -shift, shift);
+                }
+                if (car.Evasion != 0 || car.EvasionTarget != 0 || car.EvasionSlope != 0)
+                    SteerAside(car, Math.Max(0, progress));
                 car.Along = next;
                 if (car.Along < lane.Length - .001f || car.PreviousLane >= 0) continue;
                 if (car.Next < 0)
@@ -495,6 +568,7 @@ namespace Commute.Simulation
                     if (!finish) continue;
                     car.Decision = "Arrived";
                     CompletedJourneys++;
+                    if (car.Character != null) named.Remove(car.Character.Id);
                     TripEnded?.Invoke(car);
                     continue;
                 }
@@ -503,6 +577,8 @@ namespace Commute.Simulation
                     car.Speed = 0;
                     continue;
                 }
+                car.Evasion = car.EvasionTarget = car.EvasionSlope = 0;
+                car.HeadOnResponse = null;
                 car.InJunction = true;
                 car.SurfaceCommitted = false;
                 car.Along = lane.Length;
@@ -578,20 +654,23 @@ namespace Commute.Simulation
             float along = station ?? Station(car, lane);
             var cars = occupancy[lane];
             int next = Ahead(lane, along);
-            if (next < cars.Count)
+            while (next < cars.Count && IsFiltering(cars[next]) && cars[next].MergeYield != car) next++;
+            if (next < cars.Count && !(lane == car.Lane && IsFiltering(car)))
             {
                 var leader = cars[next];
-                gap = Station(leader, lane) - along - CarLength - .65f;
+                gap = Station(leader, lane) - along - PairLength(car, leader) - .65f;
                 speed = leader.ObservedSpeed;
                 blocker = leader.Id;
             }
+            if (rollingBreak?.Officer == car && lane == car.Lane)
+                SweepLeader(rollingBreak, ref gap, ref speed, ref blocker);
             var road = Network.Lanes[lane];
             if (road.Length - along < 100)
             {
                 foreach (var crossing in crossings[road.To])
                 {
                     if (crossing.Lane != lane || crossing.ConnectorT > 45) continue;
-                    float distance = road.Length - along + crossing.ConnectorT - CarLength - .65f;
+                    float distance = road.Length - along + crossing.ConnectorT - PairLength(car, crossing) - .65f;
                     if (distance >= gap) continue;
                     gap = distance;
                     speed = crossing.Speed;
@@ -612,11 +691,11 @@ namespace Commute.Simulation
             }
             foreach (var obstacle in obstructions[lane])
             {
-                if (!includePlayer && obstacle.IsPlayer) continue;
-                if (obstacle.End < along - CarLength * .5f) continue;
+                if (obstacle.IsPlayer && (!includePlayer || IsFiltering(car) && ClearOfPlayer(car))) continue;
+                if (obstacle.End < along - car.Length * .5f) continue;
                 // A following car can overlap the rear clearance envelope before contact.
                 if (obstacle.AlignedCenter is float center && center < along) continue;
-                float distance = obstacle.Start - along - CarLength * .5f;
+                float distance = obstacle.Start - along - car.Length * .5f;
                 if (distance >= gap) continue;
                 gap = distance; speed = obstacle.Speed; blocker = -1;
             }
@@ -648,7 +727,11 @@ namespace Commute.Simulation
             float ratio = car.Speed / Math.Max(1, desired);
             float proximity = targetGap / Math.Max(.25f, gap);
             float power = surface ? 2.7f : road == RoadClass.Freeway || road == RoadClass.Ramp ? 2.25f : 2f;
-            return Math.Clamp(power * (1 - ratio * ratio * ratio * ratio - proximity * proximity), -8, power);
+            if (car.Motorcycle) power *= 1.48f;
+            if (car.Character?.Style == DrivingStyle.Aggressive || car.Character?.Style == DrivingStyle.Rider)
+                power *= 1.21f;
+            if (car.Kind == VehicleKind.Truck) power *= .64f;
+            return Math.Clamp(power * (1 - ratio * ratio * ratio * ratio - proximity * proximity), car.Motorcycle ? -9 : -8, power);
         }
 
         private void TryLaneChange(Driver car, Lane lane, float desired, float current, int exitLane)
@@ -657,7 +740,8 @@ namespace Commute.Simulation
             float duration = LaneChangeTicks * Dt;
             float clearance = Math.Max(car.Speed, desired) * duration + 12;
             if (car.PreviousLane >= 0 || lane.Length - car.Along < clearance) return;
-            if (RailExclusion(lane.Id, car.Along, lane.Speed * 1.2f * duration)) return;
+            if (RailExclusion(lane.Id, car.Along, lane.Speed * 1.2f * duration) ||
+                SplitReserved(lane.Id, car.Along, clearance)) return;
             foreach (int id in Network.LaneChanges[lane.Id])
             {
                 var other = Network.Lanes[id];
@@ -667,7 +751,8 @@ namespace Commute.Simulation
                 var cars = occupancy[id];
                 var position = lane.At(car.Along, out var heading);
                 float along = other.Project(position, out var parallel);
-                if (RailExclusion(id, along, other.Speed * 1.2f * duration)) continue;
+                if (RailExclusion(id, along, other.Speed * 1.2f * duration) ||
+                    SplitReserved(id, along, clearance)) continue;
                 if (!mandatory && IncidentRestricts(id, along)) continue;
                 other.At(along, out var otherHeading);
                 if (other.Length - along < clearance ||
@@ -678,7 +763,7 @@ namespace Commute.Simulation
                 if (index > 0)
                 {
                     var follower = cars[index - 1];
-                    float gap = along - Station(follower, id) - CarLength;
+                    float gap = along - Station(follower, id) - PairLength(car, follower);
                     float future = Follow(follower, other.Speed * follower.Desired, gap, car.Speed);
                     if (gap < 4 || future < -3) continue;
                     followerLoss = Math.Max(0, Acceleration(follower, id, other.Speed * follower.Desired) - future);
@@ -686,6 +771,7 @@ namespace Commute.Simulation
                 Leader(car, id, out float frontGap, out float frontSpeed, along);
                 if (frontGap < 8 + car.Speed * .35f) continue;
                 float incentive = car.IncentiveLane == id ? car.LaneIncentive : 0;
+                if (car.Character != null) incentive += PersonalIncentive(car, lane, other);
                 if (!mandatory && incentive > 0)
                 {
                     bool nearPlayer = false;
@@ -911,22 +997,26 @@ namespace Commute.Simulation
             return Math.Abs(direction.X) > Math.Abs(direction.Z);
         }
 
-        public SignalAspect SignalFor(Lane lane)
+        // Exclusive end includes amber. Preserve the full all-red gap after it.
+        private (int start, int end) SignalWindow(Lane lane, int shift)
         {
-            int phase = SignalPhase(lane.To);
             if (lane.To == Network.Trips?.RavineEast)
             {
                 int slot = Array.IndexOf(Network.Trips.RavineApproaches, lane.From);
-                int offset = slot * RavineSlot + Math.Min(slot, 4 - slot) * signalShift[lane.To];
-                return phase >= offset && phase < offset + RavineGreen(lane)
-                    ? SignalAspect.Green : SignalAspect.Red;
+                int offset = slot * RavineSlot + Math.Min(slot, 4 - slot) * shift;
+                return (offset, offset + RavineSlot - RavineClear + (MajorSignalApproach(lane) ? shift : -shift));
             }
-            int boundary = 460 + signalShift[lane.To];
-            bool major = MajorSignalApproach(lane);
-            int start = major ? 0 : boundary + 31;
-            int end = major ? boundary : 920;
+            return MajorSignalApproach(lane) ? (0, 460 + shift) : (491 + shift, 920);
+        }
+
+        public SignalAspect SignalFor(Lane lane)
+        {
+            int phase = SignalPhase(lane.To);
+            var (start, end) = SignalWindow(lane, signalShift[lane.To]);
             if (phase < start || phase >= end) return SignalAspect.Red;
-            if (protectedLeftPhase[lane.To, major ? 0 : 1] && phase - start < 50)
+            if (phase >= end - amberTicks[lane.To]) return SignalAspect.Amber;
+            if (lane.To != Network.Trips?.RavineEast && phase - start < 50 &&
+                protectedLeftPhase[lane.To, MajorSignalApproach(lane) ? 0 : 1])
                 return protectedLeftApproach[lane.Id] ? SignalAspect.LeftArrow : SignalAspect.Red;
             return SignalAspect.Green;
         }
@@ -969,7 +1059,8 @@ namespace Commute.Simulation
         {
             if (IsSurfaceJunction(lane)) return SurfaceBlock(car, lane);
             if (BlockedJunctions.Contains(lane.To)) return "Junction blocked";
-            if (Network.Controls[lane.To] == Control.Signal && !Green(lane)) return "Red signal";
+            if (Network.Controls[lane.To] == Control.Signal && !Green(lane) && !CanClearAmber(car, lane))
+                return SignalFor(lane) == SignalAspect.Amber ? "Amber signal" : "Red signal";
             if (RequiresStop(lane) && car.WaitTicks < 16) return "Stop sign";
             if (!DownstreamClear(car.Next))
             {
@@ -1015,6 +1106,8 @@ namespace Commute.Simulation
         private bool MovementAllowed(Driver car, Lane lane)
         {
             if (BlockedJunctions.Contains(lane.To)) return false;
+            if (Network.Controls[lane.To] == Control.Signal &&
+                !SignalAllows(lane, Network.Lanes[car.Next]) && !CanClearAmber(car, lane)) return false;
             if (Network.Controls[lane.To] == Control.Merge)
             {
                 // A vehicle beyond its hold line owns the approach until it
@@ -1093,15 +1186,15 @@ namespace Commute.Simulation
                     if (!obstacle.IsPlayer) hardExitSpace = Math.Min(hardExitSpace, obstacle.Start);
                 }
             float remaining = movement.Length - car.ConnectorT;
-            float limit = Math.Min(exitSpace + remaining - CarLength - 1,
+            float limit = Math.Min(exitSpace + remaining - (target.Count == 0 ? car.Length : PairLength(car, target[0])) - 1,
                 PhysicalClearance(movement, car.ConnectorT));
-            float hardLimit = Math.Min(hardExitSpace + remaining - CarLength - 1,
+            float hardLimit = Math.Min(hardExitSpace + remaining - (target.Count == 0 ? car.Length : PairLength(car, target[0])) - 1,
                 PhysicalClearance(movement, car.ConnectorT, includePlayer: false));
             foreach (var leading in crossings[lane.To])
                 if (leading != car && leading.Lane == car.Lane && leading.Next == car.Next &&
                     leading.ConnectorT > car.ConnectorT)
                 {
-                    float gap = leading.ConnectorT - car.ConnectorT - CarLength - 1.6f;
+                    float gap = leading.ConnectorT - car.ConnectorT - PairLength(car, leading) - 1.6f;
                     limit = Math.Min(limit, gap);
                     hardLimit = Math.Min(hardLimit, gap);
                 }
@@ -1169,10 +1262,14 @@ namespace Commute.Simulation
                 position = Network.Movement(car.Lane, car.Next).At(car.ConnectorT, out forward);
                 return;
             }
-            position = LanePose(lane, car.Along, car.LaneOffset, out forward);
+            position = LanePose(lane, car.Along, car.LaneOffset + car.Evasion + car.PairTrim, out forward);
+            if (car.EvasionSlope != 0)
+                forward = Vector3.Normalize(forward + new Vector3(forward.Z, 0, -forward.X) * car.EvasionSlope);
+            if (rollingBreak?.Officer == car) Sweep(rollingBreak, ref position, ref forward);
+            if (car.Splitting) SplitPose(car, ref position, ref forward);
             if (car.PreviousLane < 0) return;
             var old = Network.Lanes[car.PreviousLane];
-            var start = LanePose(old, car.PreviousAlong, car.LaneOffset, out var oldHeading);
+            var start = LanePose(old, car.PreviousAlong, car.LaneOffset + car.PairTrim, out var oldHeading);
             float t = Math.Clamp((Tick - car.ChangeTick) / (float)LaneChangeTicks, 0, 1);
             float ease = t * t * (3 - 2 * t);
             var direction = Vector3.Lerp(oldHeading, forward, ease) * Math.Max(2, car.Speed);
@@ -1198,6 +1295,11 @@ namespace Commute.Simulation
         public void Displace(Driver car)
         {
             if (car.InJunction) crossings[Network.Lanes[car.Lane].To].Remove(car);
+            if (rollingBreak?.Officer == car) FinishBreak();
+            if (car.Splitting) EndSplit(car);
+            car.Evasion = car.EvasionTarget = car.EvasionSlope = 0;
+            car.HeadOnResponse = null;
+            car.PairTrim = car.PairGoal = car.PairSpeed = 0;
             car.Displaced = true;
             car.InJunction = false;
             car.Decision = "Incident";
@@ -1209,7 +1311,7 @@ namespace Commute.Simulation
             int node = Network.Lanes[car.Lane].To;
             if (BlockedJunctions.Contains(node) || crossings[node].Any(other =>
                 other.Lane == car.Lane && other.Next == car.Next
-                    ? Math.Abs(other.ConnectorT - station) < CarLength + 2
+                    ? Math.Abs(other.ConnectorT - station) < PairLength(car, other) + 2
                     : Network.MovementsConflict(car.Lane, car.Next, other.Lane, other.Next)))
                 return false;
             car.ConnectorT = station;
@@ -1226,7 +1328,7 @@ namespace Commute.Simulation
         public float RecoveryStation(int laneId, float along)
         {
             along = Math.Min(along, Math.Max(0, Network.Lanes[laneId].Length - 1f));
-            if (!RailExclusion(laneId, along, .05f)) return along;
+            if (!RailExclusion(laneId, along, .05f) || Rail == null || railApproach[laneId] == null) return along;
             var approach = railApproach[laneId];
             var b = approach.Binding;
             return along < (b.Start + b.End) * .5f ? b.Stop - 3.4f : approach.Clear + 8.4f;
@@ -1235,9 +1337,9 @@ namespace Commute.Simulation
         public bool Rejoin(Driver car, int laneId, float along, float speed, IReadOnlyList<Obstacle> currentObstacles)
         {
             var lane = Network.Lanes[laneId];
-            if (RailExclusion(laneId, along, speed * speed / 8)) return false;
+            if (RailExclusion(laneId, along, speed * speed / 8) || SplitReserved(laneId, along, 15)) return false;
             if (currentObstacles.Any(item => item.Lane == laneId && item.End > along - 3.1f && item.Start < along + 3.1f) ||
-                occupancy[laneId].Any(other => Math.Abs(Station(other, laneId) - along) < CarLength + .65f) ||
+                occupancy[laneId].Any(other => Math.Abs(Station(other, laneId) - along) < PairLength(car, other) + .65f) ||
                 along > lane.Length - .75f) return false;
             var path = lane.Freeway && denseCity
                 ? TrafficRoute(lane.To, car.Destination, Cost, lane.From)
@@ -1327,7 +1429,8 @@ namespace Commute.Simulation
 
         private void SpawnTrip(int source, int destination)
         {
-            var route = GetRoute(source, destination);
+            bool directed = demandBias?.Attempt == true;
+            var route = directed ? demandBias.Route : GetRoute(source, destination);
             if (route.Length == 0) return;
             int index = InitialFill && Tick < 600 ? random.Next(route.Length) : 0;
             var lane = Network.Lanes[route[index]];
@@ -1347,10 +1450,11 @@ namespace Commute.Simulation
                 lane = Network.LaneForPocket(lane, Network.Lanes[route[index + 1]]);
             float along = InitialFill && Tick < 600
                 ? 10 + (float)random.NextDouble() * Math.Max(0, lane.Length - 60) : 7;
-            if (RailExclusion(lane.Id, along, 0)) return;
+            if (RailExclusion(lane.Id, along, 0) || SplitReserved(lane.Id, along, 15)) return;
             if (lane.ChicaneCenter >= 0 && Math.Abs(along - lane.ChicaneCenter) <= Lane.ChicaneClearance)
                 return;
-            if (Network.Trips != null && !InitialFill && VisibilityCenter is Vector3 observer &&
+            if (directed && VisibilityCenter != null && !SpawnClear(lane, along)) return;
+            if (!directed && Network.Trips != null && !InitialFill && VisibilityCenter is Vector3 observer &&
                 Vector3.DistanceSquared(observer, lane.At(along, out _)) <= RetirementRange * RetirementRange) return;
             if (SpawnExclusion is Vector3 exclusive &&
                 Vector3.DistanceSquared(exclusive, lane.At(along, out _)) < 45 * 45)
@@ -1366,6 +1470,7 @@ namespace Commute.Simulation
                 Headway = 1.03f + spacing * .75f, FollowingGapVariation = Network.Trips == null ? 0 : 2 * spacing - 1,
                 Courtesy = courtesy, LaneOffset = Network.Trips == null ? 0 : .22f * (2 * courtesy - 1) };
             Drivers.Add(car);
+            if (Fleet.Enabled && !NaturalDriver(car)) AssignVehicle(car);
             RecordDemandTrip(car, source);
             var cars = occupancy[car.Lane];
             cars.Insert(Ahead(car.Lane, along), car);

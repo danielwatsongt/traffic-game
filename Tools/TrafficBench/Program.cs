@@ -12,6 +12,51 @@ var city = args.Contains("--sprint-0") ? City.FirstCommute()
     : args.Contains("--sprint-2") ? City.FreewayRevolution(Option("--seed", City.DefaultWorldSeed))
     : City.BuildingTheCity(Option("--seed", City.DefaultWorldSeed), Option("--blocks", 13));
 var graph = city.Bake();
+if (args.Contains("--patrol-pass-check"))
+{
+    RoadblockCheck.Patrol(graph, Option("--traffic-seed", 197), Option("--density", 3000));
+    return;
+}
+if (args.Contains("--roadblock-check"))
+{
+    RoadblockCheck.Run(graph, Option("--traffic-seed", 197), Option("--density", 3000));
+    return;
+}
+if (args.Contains("--wrong-way-check"))
+{
+    WrongWayCheck.Run(graph, Option("--traffic-seed", 197), Option("--density", 3000), !args.Contains("--disabled"));
+    return;
+}
+if (args.Contains("--queue-release-check"))
+{
+    QueueReleaseCheck.Run(graph, Option("--traffic-seed", 197), Option("--density", 3000));
+    return;
+}
+if (args.Contains("--corridor-checks"))
+{
+    Environment.ExitCode = CorridorChecks.Run(city, graph);
+    return;
+}
+if (args.Contains("--rail-power-checks"))
+{
+    Environment.ExitCode = RailPowerChecks.Run();
+    return;
+}
+if (args.Contains("--world-checks"))
+{
+    Environment.ExitCode = WorldChecks.Run(city, graph);
+    return;
+}
+if (args.Contains("--fleet-checks"))
+{
+    Environment.ExitCode = FleetChecks.Run(graph);
+    return;
+}
+if (args.Contains("--signal-checks"))
+{
+    Environment.ExitCode = SignalChecks.Run();
+    return;
+}
 if (args.Contains("--clover-review"))
 {
     CloverReview.Run(graph, Option("--traffic-seed", 197), Option("--density", 3000),

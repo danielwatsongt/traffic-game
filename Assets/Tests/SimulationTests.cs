@@ -217,6 +217,44 @@ namespace Commute.Tests
         }
 
         [Test]
+        public void FreewayThroughLanesPreserveTheRoadsAcrossShortLinksAndConnectors()
+        {
+            var graph = City.FreewayRevolution().Bake();
+            var traffic = new Traffic(graph, 197, 0);
+            var gps = new Navigation(graph);
+            const int choice = (int)RoutePreference.Freeway;
+            gps.Update(traffic, 477, 30, choice);
+            var itinerary = gps.ActiveRoute.Legs.Select(l => graph.Lanes[l.EntryLane].Road).ToArray();
+            int revision = gps.RouteRevision;
+
+            void Verify(int roadIndex)
+            {
+                CheckLegalRoute(graph, gps.ActiveRoute);
+                Assert.That(gps.RouteRevision, Is.EqualTo(revision));
+                CollectionAssert.AreEqual(itinerary.Skip(roadIndex),
+                    gps.ActiveRoute.Legs.Select(l => graph.Lanes[l.EntryLane].Road));
+            }
+
+            foreach (int lane in new[] { 478, 477, 478 })
+            {
+                gps.Update(traffic, lane, 15, choice);
+                Assert.That(gps.ActiveRoute.Legs[0].DepartureLane, Is.EqualTo(lane));
+                Verify(0);
+            }
+            var connector = graph.Movement(477, 479);
+            var position = connector.At(connector.Length / 2, out var heading);
+            gps.Match(position, heading);
+            gps.Update(traffic, gps.MatchedLane, gps.Remaining, choice);
+            Assert.That(gps.ActiveRoute.FirstConnectorRemaining, Is.GreaterThan(0));
+            Assert.That(gps.ActiveRoute.Legs[1].EntryLane, Is.EqualTo(479));
+            Verify(0);
+            gps.Update(traffic, 479, 12, choice);
+            Verify(1);
+            gps.Update(traffic, 483, 20, choice);
+            Verify(2);
+        }
+
+        [Test]
         public void FreewayRecoveryCannotJumpAcrossLanesAtADivergence()
         {
             var graph = City.FreewayRevolution().Bake();

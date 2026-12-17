@@ -274,7 +274,15 @@ namespace Commute.Presentation
             var view = new MapView(center, up, span);
             if (renderedRecalculation != recalculating) frameReady = false;
             renderedRecalculation = recalculating;
-            var route = recalculating ? null : navigation.ActiveRoute;
+            // The road graph ends at Work. On the signed final block,
+            // never draw a loop back to that node or off-road recovery
+            // toward it. The driveway and actual lot perimeter take over.
+            var site = graph.Workplace;
+            var p = site?.Local(new N3(position.x, position.y, position.z)) ?? default;
+            bool inLot = site != null && site.Inside(p);
+            bool onApproach = site != null && navigation.MatchedLane == site.Approach.Id &&
+                p.X <= 1 && p.X >= -site.Along - 3;
+            var route = recalculating || inLot || onApproach ? null : navigation.ActiveRoute;
             bool newReport = report != navigation.ReportedTraffic;
             bool newSelection = renderedRouteRevision != navigation.RouteRevision || (renderedRoute == null) != (route == null);
             float now = Time.unscaledTime;
@@ -294,7 +302,21 @@ namespace Commute.Presentation
                 Array.Copy(basePixels, pixels, pixels.Length);
                 DrawRoute(route, casing: true);
                 DrawRoute(route, casing: false);
-                if (!recalculating) DrawRecovery(navigation, position);
+                if (inLot || onApproach)
+                {
+                    void Edge(int a, int b, int c, int d) =>
+                        Line(site.World(a, b), site.World(c, d), 2, Casing, pixels);
+                    Edge(-9, 5, -9, 40);
+                    Edge(-9, 40, 66, 40);
+                    Edge(66, 40, 66, 5);
+                    Edge(66, 5, 7, 5);
+                    if (onApproach)
+                    {
+                        Line(site.World(p.X, 0), site.Origin, 4, Route, pixels);
+                        Line(site.Origin, site.World(0, 8), 4, Route, pixels);
+                    }
+                }
+                else if (!recalculating) DrawRecovery(navigation, position);
                 DrawMarkers(player, heading, work);
                 upload = frameReady = true;
                 renderedRoute = route;
@@ -420,7 +442,26 @@ namespace Commute.Presentation
                     lane = change.ToLane;
                     along = change.TargetAlong;
                 }
-                LanePath(graph.Lanes[lane], along, graph.Lanes[lane].Length);
+                var workplace = graph.Workplace;
+                if (workplace != null && i == route.Legs.Count - 1 && graph.Lanes[lane].To == graph.Work)
+                {
+                    if (graph.Lanes[lane].Road == workplace.Approach.Road)
+                    {
+                        float entry = graph.Lanes[lane].Project(workplace.Origin, out var turn);
+                        if (entry > along)
+                        {
+                            LanePath(graph.Lanes[lane], along, entry);
+                            Segment(turn, workplace.World(0, 9));
+                            continue;
+                        }
+                    }
+                    LanePath(graph.Lanes[lane], along, graph.Lanes[lane].Length);
+                    var link = graph.Movement(lane, workplace.Approach.Id);
+                    LanePath(link, 0, link.Length);
+                    LanePath(workplace.Approach, 0, workplace.Along);
+                    Segment(workplace.Origin, workplace.World(0, 9));
+                }
+                else LanePath(graph.Lanes[lane], along, graph.Lanes[lane].Length);
             }
 
             void Segment(N3 from, N3 to) => Line(from, to, radius, color, pixels);

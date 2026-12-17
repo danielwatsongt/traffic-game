@@ -14,6 +14,7 @@ namespace Commute.Presentation
     {
         private readonly RoadNetwork graph;
         private readonly Traffic traffic;
+        private readonly bool ignoreLights = Environment.GetCommandLineArgs().Contains("-commute-ignore-lights");
         private readonly PlayerCar car;
         private readonly CommuteRun run;
         private readonly int choice;
@@ -41,7 +42,7 @@ namespace Commute.Presentation
         private readonly int requestedRate;
         private readonly bool manual;
         private readonly float timeLimit, stallLimit;
-        private int physicsSteps;
+        private int physicsSteps, lotEntrance = -1, selectedBay = -1;
         private readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
         public bool Finished => finished;
 
@@ -190,6 +191,32 @@ namespace Commute.Presentation
                     lane = next;
                     along = change.TargetAlong;
                 }
+                if (i == plan.Legs.Count - 1 && traffic.Lot is { } lot)
+                {
+                    var site = lot.Site;
+                    var entry = site.Approach;
+                    bool opposite = lane.Road == entry.Road;
+                    if (!opposite)
+                    {
+                        AddLaneSegment(lane, along, lane.Length);
+                        var link = graph.Movement(lane.Id, entry.Id);
+                        foreach (var point in link.Points) Add(CityGeometry.Unity(point), lane, true, 6);
+                        lane = entry;
+                        along = 0;
+                    }
+                    float turn = lane.Project(site.Origin, out _);
+                    AddLaneSegment(lane, along, turn - 7);
+                    float side = opposite ? 1 : -1;
+                    float z = opposite ? -lane.Width : 0;
+                    for (int j = 0; j <= 16; j++)
+                    {
+                        float t = j * Mathf.PI / 32;
+                        Add(CityGeometry.Unity(site.World(side * 7 * (1 - Mathf.Sin(t)), z + 7 * (1 - Mathf.Cos(t)))), lane, true, 3.8f);
+                    }
+                    for (int j = 8; j <= 20; j++) Add(CityGeometry.Unity(site.World(0, j)), lane, true, 3);
+                    lotEntrance = path.Count - 1;
+                    return;
+                }
                 AddLaneSegment(lane, along, lane.Length);
                 previous = lane;
             }
@@ -213,6 +240,48 @@ namespace Commute.Presentation
             return position;
         }
 
+        private void FindBay()
+        {
+            var lot = traffic.Lot;
+            if (lotEntrance < 0 || !lot.Exposed || lot.Player.Y < 16) return;
+            // Choose at the aisle rather than the driveway. A rival already
+            // manoeuvring through it can take the last slot before we arrive.
+            if (selectedBay >= 0)
+            {
+                if (lot.Occupants[selectedBay] == 0 || lot.Player.Y > 27) return;
+                Debug.Log($"DRIVE lost bay={selectedBay + 1} at {lot.Player} t={elapsed:F1}");
+                selectedBay = -1;
+                path.RemoveRange(lotEntrance + 1, path.Count - lotEntrance - 1);
+                at = Mathf.Min(at, lotEntrance - 1);
+            }
+            if (lot.Moving != null && lot.Phase != LotPhase.Leaving && lot.Player.Y < 20) return;
+            int bay = -1;
+            for (int i = 0; i < lot.Site.Capacity; i++)
+            {
+                if (lot.Occupants[i] != 0 || lot.Site.BayX(i) < lot.Player.X + 5.5f) continue;
+                if (lot.Reservation == i && lot.Moving != null && lot.Moving.Position.X > lot.Player.X - 3) continue;
+                bay = i;
+                break;
+            }
+            if (bay < 0) return;
+            selectedBay = bay;
+            float x = lot.Site.BayX(bay);
+            void Point(float a, float b) => Add(CityGeometry.Unity(lot.Site.World(a, b)), path[lotEntrance].Lane, true, 2.6f);
+            for (int j = 1; j <= 16; j++)
+            {
+                float t = j * Mathf.PI / 32;
+                Point(6 * (1 - Mathf.Cos(t)), 20 + 6 * Mathf.Sin(t));
+            }
+            for (int j = 7; j < x - 6; j++) Point(j, Workplace.Aisle);
+            for (int j = 0; j <= 16; j++)
+            {
+                float t = j * Mathf.PI / 32;
+                Point(x - 6 + 6 * Mathf.Sin(t), 32 - 6 * Mathf.Cos(t));
+            }
+            Point(x, 33); Point(x, 34); Point(x, Workplace.Row);
+            Debug.Log($"DRIVE lot bay={bay + 1} t={elapsed:F2} phase={lot.Phase} available={lot.Available}");
+        }
+
         public void Step(Navigation gps, Action<bool> map, Func<bool> recover, float dt)
         {
             if (finished) return;
@@ -224,6 +293,7 @@ namespace Commute.Presentation
                 Build(gps);
             }
 
+            FindBay();
             elapsed += dt;
             if (car.TiresOnGrass >= 2) grassSeconds += dt;
             var position = car.Body.position;
@@ -311,9 +381,17 @@ namespace Commute.Presentation
             }
 
             Vector3 course = path[Mathf.Min(path.Count - 1, at + 1)].Position - current.Position;
-            if (!curbExercise && CanDriveOut(position, course, Mathf.Sqrt(close))) return;
-
-            float lookAhead = curbExercise ? 5.5f : current.Crossing
+            bool inLot = lotEntrance >= 0 && at >= lotEntrance - 13;
+            if (!inLot && !curbExercise && CanDriveOut(position, course, Mathf.Sqrt(close))) return;
+            if (inLot && elapsed >= nextLog)
+            {
+                var lot = traffic.Lot;
+                Debug.Log($"DRIVE parking t={elapsed:F1} local={lot.Player} heading={lot.Heading} " +
+                    $"target={selectedBay + 1} held={lot.Held:F2} free={lot.Available} " +
+                    $"mode={lot.Active} phase={lot.Phase} intent={lot.Reservation + 1} " +
+                    $"car={lot.Moving?.Position} waiting={lot.WaitTicks}");
+            }
+            float lookAhead = inLot ? 2.6f : curbExercise ? 5.5f : current.Crossing
                 ? Mathf.Clamp(3.2f + car.Speed * .43f, 3.8f, 10)
                 : Mathf.Clamp(5 + car.Speed * .60f, 5, 20);
             int look = at + 1;
@@ -331,13 +409,13 @@ namespace Commute.Presentation
                 desired = Mathf.Min(desired, Mathf.Sqrt(path[i].Speed * path[i].Speed + 2 * 3.0f * ahead));
             }
             desired *= Mathf.Lerp(1, .50f, Mathf.Abs(steer) * Mathf.Abs(steer));
-            desired = Mathf.Min(desired, Mathf.Sqrt(Mathf.Max(0, remaining - 1) * 5));
+            desired = Mathf.Min(desired, Mathf.Sqrt(Mathf.Max(0, remaining - (inLot ? .28f : 1)) * 5));
 
             if (!curbExercise && !current.Crossing)
             {
                 var lane = current.Lane;
                 float left = lane.Length - lane.Project(CityGeometry.Numeric(position), out _);
-                if (left > 3.8f && left < 90 && graph.Controls[lane.To] == Control.Signal)
+                if (!ignoreLights && left > 3.8f && left < 90 && graph.Controls[lane.To] == Control.Signal)
                 {
                     int next = at + 1;
                     while (next < path.Count && path[next].Lane == lane) next++;
@@ -353,7 +431,7 @@ namespace Commute.Presentation
                 .50f, front, obstacles, reach, ~PlayerCar.GroundLayers, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < hits; i++)
                 if (obstacles[i].rigidbody != car.Body && obstacles[i].rigidbody != null)
-                    desired = Mathf.Min(desired, Mathf.Sqrt(Mathf.Max(0, obstacles[i].distance - 4.5f) * 4.8f));
+                    desired = Mathf.Min(desired, Mathf.Sqrt(Mathf.Max(0, obstacles[i].distance - (inLot ? .45f : 4.5f)) * 4.8f));
 
             if (!curbExercise && traffic.Active > 0)
             {

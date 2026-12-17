@@ -52,6 +52,7 @@ namespace Commute.Simulation
         // Keep the stop line, track and first reserved discharge space clear of new
         // lane changes, spawns, simulated breakdowns and physics recoveries.
         private bool RailExclusion(int lane, float along, float advance) =>
+            CrossingExclusion(lane, along, advance) ||
             Rail != null && railApproach[lane] is { } approach &&
             along + advance >= approach.Binding.Stop - 3 && along <= approach.Clear + 8;
 
@@ -74,7 +75,7 @@ namespace Commute.Simulation
                 int head = Ahead(lane, approach.Binding.Stop);
                 var cars = occupancy[lane];
                 if (approach.Committed != null ||
-                    head < cars.Count && Station(cars[head], lane) <= approach.Clear)
+                    head < cars.Count && Station(cars[head], lane) <= approach.Clear + Math.Max(0, (cars[head].Length - CarLength) * .5f))
                     railOccupied[approach.Gate] = true;
             }
 
@@ -166,19 +167,20 @@ namespace Commute.Simulation
             // Reserve enough discharge room for all moving cars beyond the
             // stop line, even if the queue ahead comes to a complete halt.
             int lane = approach.Binding.Lane;
-            const float spacing = CarLength + 2.6f;
+            var cars = occupancy[lane];
+            float margin = first > 0 ? Math.Max(0, cars[first - 1].Length - CarLength) : 0;
             var road = Network.Lanes[lane];
             float end = Math.Min(road.Length - StopSetback(road), approach.Clear + 100);
             foreach (var obstacle in obstructions[lane])
                 if (obstacle.End >= approach.Binding.Stop)
                     end = Math.Min(end, obstacle.Start - CarLength * .5f - 2);
-            var cars = occupancy[lane];
-            float required = approach.Clear;
+            float required = approach.Clear + margin;
             for (int i = first; i < cars.Count; i++)
             {
                 var car = cars[i];
                 float station = Station(car, lane);
                 if (station >= end) break;
+                float spacing = Math.Max(CarLength, car.Length) + 2.6f;
                 if (car.ObservedSpeed < 1) return station >= required + spacing;
                 required += spacing;
             }

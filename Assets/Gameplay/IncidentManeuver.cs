@@ -55,18 +55,67 @@ namespace Commute.Gameplay
             return CityGeometry.Unity(point) + Vector3.up * (City.RoadHeight + .54f);
         }
 
-        // Only use the car's occupied corridor or the original approach if it
-        // was pushed onto a verge. Crossing a median never grants a route.
+        // The contact footprint can span several lanes. It describes an
+        // obstruction, not a new route. Keep the original lane, or the
+        // movement and receiving lane already committed to on a connector.
         private Lane RecoveryLane(View view)
         {
-            var lane = view.LaneAtImpact >= 0 ? view.LaneAtImpact : view.Car.Lane;
-            var path = traffic.Network.Lanes[lane];
+            var car = view.Car;
+            var path = traffic.Network.Lanes[car.Lane];
             if (!view.ImpactOnConnector) return path;
-            var connector = traffic.Network.Movement(view.Car.Lane, view.Car.Next);
+            var connector = traffic.Network.Movement(car.Lane, car.Next);
+            var exit = traffic.Network.Lanes[car.Next];
             var p = Numeric(view.Body.position);
             path.Project(p, out var a);
             connector.Project(p, out var b);
-            return (b - p).LengthSquared() < (a - p).LengthSquared() ? connector : path;
+            exit.Project(p, out var c);
+            if ((c - p).LengthSquared() <= Mathf.Min((a - p).LengthSquared(), (b - p).LengthSquared()))
+                return exit;
+            return (b - p).LengthSquared() <= (a - p).LengthSquared() ? connector : path;
+        }
+
+        // Try a rolling merge first. Aim a few metres beyond the current
+        // projection on every step, so any safe downstream station can win.
+        private bool ForwardMerge(View view, Lane path, Arc start, float lookahead, int straightSteps = 0)
+        {
+            var current = start;
+            search.Clear();
+            search.Add(start);
+            for (int i = 0; i < 32; i++)
+            {
+                float at = path.Project(Numeric(current.Position), out _);
+                float aim = Mathf.Min(path.Length - 1, at + lookahead);
+                if (aim <= at) return false;
+                var point = path.Id >= 0 && path.Id < traffic.Network.Lanes.Length && traffic.Network.Lanes[path.Id] == path
+                    ? traffic.RejoinPose(view.Car, path, aim, out _) : path.At(aim, out _);
+                var local = Quaternion.Inverse(current.Rotation) *
+                    (CityGeometry.Unity(point) + Vector3.up * (City.RoadHeight + .54f) - current.Position);
+                float curvature = i < straightSteps ? 0 : Mathf.Clamp(2 * local.x / Mathf.Max(.1f, local.x * local.x + local.z * local.z),
+                    -MaxCurvature, MaxCurvature);
+                var next = StepArc(current, i, 1, curvature);
+                if (!ArcClear(view.Body, current, ref next)) return false;
+                var target = RejoinPoint(view, path, next.Position, out float station, out var heading);
+                if (station < at - .01f || Vector3.Dot(next.Position - target, heading) > .1f) return false;
+                search.Add(next);
+                if (Aligned(next.Position, next.Rotation, target, heading)) return true;
+                current = next;
+            }
+            return false;
+        }
+
+        private static Arc StepArc(Arc current, int parent, int gear, float curvature)
+        {
+            var delta = Quaternion.AngleAxis(curvature * gear * ArcLength * Mathf.Rad2Deg, Vector3.up);
+            var next = new Arc
+            {
+                Gear = gear, Curvature = curvature, Parent = parent, Depth = current.Depth + 1,
+                Cost = current.Cost + (gear == 1 ? 1 : 1.08f) +
+                    (current.Gear != 0 && current.Gear != gear ? 1.5f : 0),
+                Rotation = delta * current.Rotation
+            };
+            next.Position = current.Position + Quaternion.Slerp(current.Rotation, next.Rotation, .5f)
+                * Vector3.forward * (gear * ArcLength);
+            return next;
         }
 
         private void PlanRecovery(View view)
@@ -84,15 +133,28 @@ namespace Commute.Gameplay
             if (Aligned(start.Position, start.Rotation, goal, forward) ||
                 (goal - start.Position).sqrMagnitude > 14 * 14 || Mathf.Abs(goal.y - start.Position.y) > 2) return;
 
+            int best;
+            if (Vector3.Dot(start.Rotation * Vector3.forward, forward) > 0 &&
+                (ForwardMerge(view, path, start, 3.5f) || ForwardMerge(view, path, start, 2.2f) ||
+                 ForwardMerge(view, path, start, 5f) ||
+                 // If the nearest merge is obstructed, an aligned car can
+                 // continue beside the obstruction before turning back in.
+                 Vector3.Dot(start.Rotation * Vector3.forward, forward) > .96f &&
+                 (ForwardMerge(view, path, start, 3.5f, 6) || ForwardMerge(view, path, start, 3.5f, 12))))
+            {
+                best = search.Count - 1;
+                goto Found;
+            }
+
             search.Clear();
             visited.Clear();
             frontier.Clear();
             search.Add(start);
             frontier.Add((0, 0));
-            int best = 0;
+            best = 0;
             float bestScore = Score(start, goal, forward);
-            // A bounded search over drivable arcs, with a small preference for
-            // continuing in the current gear and going forward when equivalent.
+            // The forward merges are obstructed or cannot fix the heading.
+            // Allow a bounded multi-point maneuver, stopping at gear changes.
             for (int budget = 0; budget < 144 && frontier.Count > 0; budget++)
             {
                 var item = frontier.Min;
@@ -107,16 +169,7 @@ namespace Commute.Gameplay
                 {
                     float curvature = steer == 3 ? Mathf.Clamp(gear * align, -MaxCurvature, MaxCurvature)
                         : steer * MaxCurvature * .5f;
-                    var delta = Quaternion.AngleAxis(curvature * gear * ArcLength * Mathf.Rad2Deg, Vector3.up);
-                    var next = new Arc
-                    {
-                        Gear = gear, Curvature = curvature, Parent = item.node, Depth = current.Depth + 1,
-                        Cost = current.Cost + (gear == 1 ? 1 : 1.08f) +
-                            (current.Gear != 0 && current.Gear != gear ? 1.5f : 0),
-                        Rotation = delta * current.Rotation
-                    };
-                    next.Position = current.Position + Quaternion.Slerp(current.Rotation, next.Rotation, .5f)
-                        * Vector3.forward * (gear * ArcLength);
+                    var next = StepArc(current, item.node, gear, curvature);
                     var cell = (Mathf.RoundToInt(next.Position.x * 5), Mathf.RoundToInt(next.Position.z * 5),
                         Mathf.RoundToInt(next.Rotation.eulerAngles.y / 3), gear);
                     if (visited.Contains(cell) || !ArcClear(body, current, ref next)) continue;

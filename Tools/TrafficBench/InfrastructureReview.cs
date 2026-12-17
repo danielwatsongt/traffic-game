@@ -6,6 +6,7 @@ internal static class InfrastructureReview
     public static int Run(RoadNetwork graph, int seed, int density, int seconds, bool pressure)
     {
         var sim = new Traffic(graph, seed, density);
+        sim.ConfigureFleet(seed);
         var service = sim.Rail;
         var gates = graph.Rail.Crossings;
         var watches = gates.Select(_ => new Watch()).ToArray();
@@ -19,6 +20,7 @@ internal static class InfrastructureReview
             service.Request(false, 1);
         }
         int simultaneous = 0, violations = 0, maxStopped = 0, completed = 0;
+        int splitWait = 0, splitId = -1, splitLane = -1;
         var durations = new double[seconds * 20];
         for (int tick = 0; tick < durations.Length + 12000; tick++)
         {
@@ -60,7 +62,7 @@ internal static class InfrastructureReview
                     foreach (var car in sim.OnLane(b.Lane))
                     {
                         if (car.Lane != b.Lane || car.Displaced || car.InJunction) continue;
-                        if (gate.Occupied && car.Along > b.Start - Traffic.CarLength / 2 && car.Along < b.End + Traffic.CarLength / 2)
+                        if (gate.Occupied && car.Along > b.Start - car.Length / 2 && car.Along < b.End + car.Length / 2)
                         {
                             if (violations++ < 3) Console.WriteLine($"CONFLICT tick {tick} {gates[i].Id} {car.Id} lane {b.Lane}");
                         }
@@ -81,6 +83,14 @@ internal static class InfrastructureReview
                 }
             }
             simultaneous = Math.Max(simultaneous, closed);
+            if (tick % 20 == 0)
+                foreach (var rider in sim.Drivers)
+                    if (rider.Splitting && rider.StoppedTicks > splitWait)
+                    {
+                        splitWait = rider.StoppedTicks;
+                        splitId = rider.Id;
+                        splitLane = rider.Lane;
+                    }
             if (tick % 12000 == 11999)
             {
                 var oldest = sim.Drivers.MaxBy(c => c.StoppedTicks);
@@ -90,6 +100,7 @@ internal static class InfrastructureReview
             }
         }
         Array.Sort(durations);
+        Console.WriteLine($"Longest sampled split stop {splitWait * Traffic.Dt:F1}s rider={splitId} lane={splitLane}");
         bool passed = violations == 0;
         for (int i = 0; i < gates.Length; i++)
         {

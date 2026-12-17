@@ -21,10 +21,27 @@ namespace Commute.Simulation
 
         public bool Observe(DirectorContext c)
         {
+            c.Corridor.Confirmed = false;
             var network = c.Traffic.Network;
-            // Losing the road or re-enabling after a gap is a new match, never a lane switch.
-            if (c.Tick != lastTick + 1 || (uint)c.Lane >= (uint)network.Lanes.Length)
+            bool valid = (uint)c.Lane < (uint)network.Lanes.Length;
+            bool continuous = c.Tick == lastTick + 1 && c.Gps?.Preference == preference;
+            bool reacquired = valid && continuous && c.Corridor.TrackingGap;
+            c.Corridor.TrackingGap = false;
+            if (!valid && continuous && stable >= 0 && c.Corridor.RetainApproach(c))
             {
+                c.Corridor.TrackingGap = true;
+                c.Ahead = Array.Empty<int>();
+                c.Eta = float.NaN;
+                c.Reason = "Reacquiring approach";
+                c.Choice = false;
+                candidate = -1;
+                lastTick = c.Tick;
+                return false;
+            }
+            // A lost approach or a disabled sensor cannot imply a lane switch.
+            if (c.Tick != lastTick + 1 || !valid)
+            {
+                c.Corridor.SetRoute(null);
                 stable = candidate = c.PreviousLane = -1;
                 c.ChangedAt = choiceAt = -ChoiceWindow;
                 preference = null;
@@ -50,6 +67,8 @@ namespace Commute.Simulation
                 }
                 if (c.Tick - candidateSince + 1 < ConfirmTicks)
                 {
+                    if (stable >= 0 && c.Corridor.Contains(c.Lane))
+                        c.Corridor.TrackingGap = c.Corridor.RetainApproach(c);
                     c.Reason = "Confirming lane";
                     return false;
                 }
@@ -60,7 +79,8 @@ namespace Commute.Simulation
             var intent = c.Gps?.Preference;
             bool switched = preference != intent && stable >= 0;
             preference = intent;
-            string reason = switched ? "Route preference changed" : null;
+            string reason = switched ? "Route preference changed" :
+                reacquired && !entering && c.Tick - c.Corridor.LastConfirmedTick >= 10 ? "Reacquired approach" : null;
             if (switched) choiceAt = c.Tick;
             if (entering)
             {
@@ -111,7 +131,9 @@ namespace Commute.Simulation
                 var route = routing.Search(sample, c.Lane, station, -1, -1, preference, null);
                 cachedEta = route == null ? float.NaN : routing.Estimate(sample, route);
                 cachedAhead = Lookahead(route);
+                c.Corridor.SetRoute(route);
             }
+            c.Corridor.Update(c, sample);
             c.Ahead = cachedAhead;
             c.Eta = cachedEta;
             if (reason == null) return false;

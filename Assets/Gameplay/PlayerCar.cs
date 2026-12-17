@@ -26,6 +26,16 @@ namespace Commute.Gameplay
         public bool Tuning { get; private set; }
         public float Speed => Body.linearVelocity.magnitude;
         public bool Scripted { get; set; }
+        public Action<float, bool> ImpactRecorded;
+
+        private void OnCollisionEnter(Collision collision)
+        {
+            // The wheel contact surface is not an incident. Track real chassis
+            // contacts, not predictive NPC displacement or approach proximity.
+            if (ImpactRecorded == null || (GroundLayers & (1 << collision.gameObject.layer)) != 0) return;
+            ImpactRecorded(collision.relativeVelocity.magnitude,
+                collision.rigidbody != null && collision.rigidbody.TryGetComponent<TrafficCollisionRelay>(out _));
+        }
         public int TiresOnGrass { get; private set; }
         public void DriveForSmokeTest(float drive, float stopping, float steering, bool reverse = false)
         {
@@ -34,6 +44,7 @@ namespace Commute.Gameplay
             brake = stopping;
             steer = steering;
         }
+        public const float VehicleMass = 1320;
         public const int SidewalkLayer = 11;
         public const int GroundLayers = (1 << 8) | (1 << 9) | (1 << 10) | (1 << SidewalkLayer);
         private readonly float[] sidewalkContact = new float[4];
@@ -57,7 +68,7 @@ namespace Commute.Gameplay
         private void Configure(Material paint, Material dark)
         {
             Body = gameObject.AddComponent<Rigidbody>();
-            Body.mass = 1320;
+            Body.mass = VehicleMass;
             Body.centerOfMass = new Vector3(0, -.16f, -.12f);
             Body.solverIterations = 12;
             Body.solverVelocityIterations = 5;
@@ -138,6 +149,7 @@ namespace Commute.Gameplay
 
         private void Update()
         {
+            if (Time.timeScale == 0) { heldHorn.volume = 0; return; }
             var keyboard = Keyboard.current;
             heldHorn.volume = !Scripted && keyboard?.spaceKey.isPressed == true ? .6f : 0;
             if (Scripted) return;

@@ -8,26 +8,53 @@ namespace Commute.Presentation
     // driver-facing guidance waits, using the same real-time clock as offers.
     internal sealed class RecalculationNotice
     {
+        private readonly RoadNetwork graph;
         private int revision;
         private RoutePreference preference;
-        private bool hadRoute, recovering;
+        private bool recovering;
         private double until;
+        private PlayerRoute expected;
+        private int leg;
 
+        public RecalculationNotice(RoadNetwork graph) => this.graph = graph;
         public bool Visible(double now) => now < until;
 
-        public void Observe(Navigation gps, double now, bool manual = false)
+        public bool Observe(Navigation gps, double now, bool manual = false)
         {
-            if (manual || gps.Preference != preference || gps.Status == NavigationStatus.Arrived)
-                until = 0;
-            else if (hadRoute && gps.RouteRevision != revision && !(recovering && gps.Recovering) && !Visible(now))
-                until = now + 1.5;
+            bool reset = manual || gps.Preference != preference || gps.Status == NavigationStatus.Arrived;
+            bool changed = expected != null && gps.RouteRevision != revision && !(recovering && gps.Recovering);
+            bool tracking = false;
+            if (reset) until = 0;
+            else if (expected != null && !recovering && !gps.Recovering &&
+                gps.ActiveRoute != null && gps.MatchedLane >= 0 && graph.Lanes[ExpectedLane(leg)].Freeway)
+            {
+                // Legal guidance can switch to an exit-only lane's destination
+                // before the driver actually takes it. Confirm the directed road
+                // after the split, even if the navigator already replanned.
+                if (!OnRoad(leg) && leg + 1 < expected.Legs.Count && OnRoad(leg + 1)) leg++;
+                tracking = OnRoad(leg);
+                changed = !tracking;
+            }
 
-            // Traffic refreshes and progress along the route leave the revision
-            // unchanged. Periodic off-road exit probes never prolong the notice.
+            bool started = !reset && changed && !Visible(now);
+            if (started) until = now + 1.5;
+            if (!tracking)
+            {
+                expected = gps.ActiveRoute;
+                leg = 0;
+            }
             revision = gps.RouteRevision;
             preference = gps.Preference;
-            hadRoute = gps.ActiveRoute != null;
             recovering = gps.Recovering;
+            return started;
+
+            int ExpectedLane(int index) => expected.Legs[index].EntryLane;
+            bool OnRoad(int index)
+            {
+                var planned = graph.Lanes[ExpectedLane(index)];
+                var actual = graph.Lanes[gps.MatchedLane];
+                return actual.Road == planned.Road && actual.From == planned.From && actual.To == planned.To;
+            }
         }
     }
 
@@ -77,11 +104,18 @@ namespace Commute.Presentation
         }
 
         public void Draw(NavigationHudLayout layout, Navigation navigation, bool testing,
-            string[] routeLabels, int choice, Action<int> select, bool recalculating)
+            string[] routeLabels, int choice, Action<int> select, bool recalculating, string local = null)
         {
             EnsureStyles();
             Fill(layout.Panel, Shell, 12);
-            if (recalculating)
+            if (local != null)
+            {
+                Fill(layout.Guidance, Surface, 8);
+                var area = layout.Guidance;
+                GUI.Label(new Rect(area.x + 14, area.y + 12, area.width - 28, 20), "WORK   /   EMPLOYEE PARKING", caption);
+                GUI.Label(new Rect(area.x + 14, area.y + 42, area.width - 28, area.height - 48), local, road);
+            }
+            else if (recalculating)
             {
                 Fill(layout.Guidance, Surface, 8);
                 GUI.Label(layout.Guidance, "RECALCULATING", button);

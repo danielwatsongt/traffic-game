@@ -25,7 +25,10 @@ namespace Commute.Gameplay
             public Maneuver Maneuver;
             public int IncidentStationaryTicks;
             public bool ImpactOnConnector;
-            public int FootprintStart, FootprintEnd, LaneAtImpact;
+            public Renderer PatrolLeft, PatrolRight, SignalLeft, SignalRight;
+            public AudioSource Engine;
+            public float Curb;
+            public int FootprintStart, FootprintEnd;
         }
 
         private readonly PlayerCar player;
@@ -33,7 +36,7 @@ namespace Commute.Gameplay
         private readonly CityGeometry geometry;
         private readonly bool observeOnly;
         private readonly Dictionary<int, View> views = new();
-        private readonly Stack<View> pool = new();
+        private readonly Dictionary<string, Stack<View>> pools = new();
         private readonly HashSet<int> seen = new(), candidates = new();
         private readonly List<int> retired = new();
         private readonly List<Obstacle> obstacles = new();
@@ -64,6 +67,14 @@ namespace Commute.Gameplay
 
         public void WarmUp(int ticks, bool finishWhenFilled = false)
         {
+            foreach (var _ in WarmUpBatches(ticks, finishWhenFilled, int.MaxValue)) { }
+        }
+
+        // Yield between complete traffic ticks so setup remains interactive.
+        // The same fill threshold and settle time apply to scripted runs.
+        public IEnumerable<int> WarmUpBatches(int ticks, bool finishWhenFilled, int budgetMs = 24)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             traffic.VisibilityCenter = CityGeometry.Numeric(Center);
             traffic.PhysicalFootprints.Clear();
             if (!observeOnly)
@@ -72,10 +83,15 @@ namespace Commute.Gameplay
             for (int i = 0; i < ticks; i++)
             {
                 traffic.Step(obstacles);
-                if (!finishWhenFilled) continue;
-                // Give the admitted traffic three simulated seconds to settle.
-                filledTicks = traffic.Active >= traffic.Target * .99f ? filledTicks + 1 : 0;
-                if (filledTicks >= 60) break;
+                if (finishWhenFilled)
+                {
+                    // Give the admitted traffic three simulated seconds to settle.
+                    filledTicks = traffic.Active >= traffic.Target * .99f ? filledTicks + 1 : 0;
+                    if (filledTicks >= 60) break;
+                }
+                if (clock.ElapsedMilliseconds < budgetMs) continue;
+                yield return traffic.Active;
+                clock.Restart();
             }
             Physics.SyncTransforms();
             UpdateViews();
@@ -88,6 +104,15 @@ namespace Commute.Gameplay
             traffic = model; player = car; geometry = world;
             this.observeOnly = observeOnly;
             geometry.ResetParkedCars();
+            traffic.EvasionClear = (driver, target, heading) =>
+            {
+                if (!views.TryGetValue(driver.Id, out var view)) return false;
+                var center = CityGeometry.Unity(target) + Vector3.up * (City.RoadHeight + .54f);
+                var rotation = Quaternion.LookRotation(CityGeometry.Unity(heading));
+                return ProxySpaceClear(center, rotation, view.Body) &&
+                    ProxySpaceClear(Vector3.Lerp(view.Body.position, center, .5f), rotation, view.Body);
+            };
+            traffic.FleetEvent = message => Debug.Log("FLEET " + message);
             traffic.TripEnded = car => Record("TripCompleted", car,
                 CityGeometry.Unity(traffic.Network.Lanes[car.Lane].Points[^1]));
         }
@@ -111,10 +136,13 @@ namespace Commute.Gameplay
         public void Dispose()
         {
             foreach (var view in views.Values) Release(view);
-            foreach (var view in pool) Release(view);
+            foreach (var pool in pools.Values) foreach (var view in pool) Release(view);
+            foreach (var paint in fleetPaint.Values) UnityEngine.Object.Destroy(paint);
             if (rolling != null) UnityEngine.Object.Destroy(rolling);
+            if (revClip != null) UnityEngine.Object.Destroy(revClip);
             views.Clear();
-            pool.Clear();
+            pools.Clear();
+            fleetPaint.Clear();
 
             static void Release(View view)
             {
@@ -158,6 +186,10 @@ namespace Commute.Gameplay
             obstacles.Clear();
             if (!observeOnly)
                 PlayerLane = AddFootprint(player.Body.position, player.Body.rotation, player.Body.linearVelocity, isPlayer: true);
+            // A late or displaced cow remains a physical obstacle even when
+            // the scheduled crossing has finished.
+            foreach (var cow in geometry.Cattle)
+                AddFootprint(cow.position, cow.rotation, cow.linearVelocity, cow: true);
             // A parked vehicle remains an obstacle even after it goes back to sleep.
             // Only displaced bodies need lane projections or connector footprints.
             foreach (var parked in geometry.DisplacedParking)
@@ -173,12 +205,12 @@ namespace Commute.Gameplay
                     ? view.IncidentStationaryTicks + 1 : 0;
                 view.FootprintStart = obstacles.Count;
                 var body = view.Body;
-                view.LaneAtImpact = AddFootprint(body.position, body.rotation, body.linearVelocity);
+                AddFootprint(body.position, body.rotation, body.linearVelocity, driver: view.Car);
                 view.FootprintEnd = obstacles.Count;
             }
             foreach (var view in views.Values)
             {
-                if (!view.Car.Displaced) continue;
+                if (!view.Car.Displaced || view == pursuer) continue;
                 var body = view.Body;
                 if (time - view.ImpactTime < 2 || body.linearVelocity.magnitude > .38f ||
                     body.angularVelocity.magnitude > .5f ||
@@ -212,19 +244,12 @@ namespace Commute.Gameplay
         private bool TryRejoin(View view)
         {
             var car = view.Car;
-            Vector3 direction;
-            if (view.ImpactOnConnector)
-            {
-                var connector = traffic.Network.Movement(car.Lane, car.Next);
-                if (CheckRejoinPose(view, connector, out float station, out direction) &&
-                    traffic.RejoinConnector(car, station,
-                        Mathf.Max(0, Vector3.Dot(view.Body.linearVelocity, direction)))) return true;
-            }
-            if (view.LaneAtImpact < 0) return false;
-            var lane = traffic.Network.Lanes[view.LaneAtImpact];
-            return CheckRejoinPose(view, lane, out float along, out direction) &&
-                traffic.Rejoin(car, lane.Id, along, Mathf.Max(0, Vector3.Dot(view.Body.linearVelocity, direction)),
-                    recoveryObstacles);
+            var lane = RecoveryLane(view);
+            if (!CheckRejoinPose(view, lane, out float along, out var direction)) return false;
+            float speed = Mathf.Max(0, Vector3.Dot(view.Body.linearVelocity, direction));
+            if (view.ImpactOnConnector && lane == traffic.Network.Movement(car.Lane, car.Next))
+                return traffic.RejoinConnector(car, along, speed);
+            return traffic.Rejoin(car, lane.Id, along, speed, recoveryObstacles);
         }
 
         private bool CheckRejoinPose(View view, Lane path, out float along, out Vector3 direction)
@@ -234,18 +259,20 @@ namespace Commute.Gameplay
             var playerPosition = player.Body.position + Vector3.up * .45f;
             var rotation = Quaternion.LookRotation(direction);
             return Aligned(body.position, body.rotation, ideal, direction) &&
-                !PlayerOccupiesRecoverySpace(playerPosition - body.position, body.rotation) &&
-                !PlayerOccupiesRecoverySpace(playerPosition - ideal, rotation) &&
+                !PlayerOccupiesRecoverySpace(playerPosition - body.position, body.rotation, view.Car) &&
+                !PlayerOccupiesRecoverySpace(playerPosition - ideal, rotation, view.Car) &&
                 RecoveryPathClear(body, ideal, rotation);
         }
 
-        private int AddFootprint(Vector3 position, Quaternion rotation, Vector3 velocity, bool isPlayer = false)
+        private int AddFootprint(Vector3 position, Quaternion rotation, Vector3 velocity, bool isPlayer = false, Driver driver = null, bool cow = false)
         {
             var network = traffic.Network;
             var numeric = CityGeometry.Numeric(position);
             network.Nearby(numeric, 12, candidates);
             int best = -1;
             float score = float.PositiveInfinity;
+            float width = cow ? .4f : driver == null ? .96f : driver.Width * .5f + .035f;
+            float length = cow ? 1.2f : (driver?.Length ?? Traffic.CarLength) * .5f;
             foreach (int id in candidates)
             {
                 var lane = network.Lanes[id];
@@ -254,10 +281,10 @@ namespace Commute.Gameplay
                 Vector3 forward = CityGeometry.Unity(direction);
                 Vector3 right = Vector3.Cross(Vector3.up, forward).normalized;
                 float lateral = Mathf.Abs(Vector3.Dot(position - CityGeometry.Unity(nearest), right));
-                float halfWidth = Mathf.Abs(Vector3.Dot(rotation * Vector3.right, right)) * .96f +
-                    Mathf.Abs(Vector3.Dot(rotation * Vector3.forward, right)) * 2.2f;
-                float halfLength = Mathf.Abs(Vector3.Dot(rotation * Vector3.right, forward)) * .96f +
-                    Mathf.Abs(Vector3.Dot(rotation * Vector3.forward, forward)) * 2.2f;
+                float halfWidth = Mathf.Abs(Vector3.Dot(rotation * Vector3.right, right)) * width +
+                    Mathf.Abs(Vector3.Dot(rotation * Vector3.forward, right)) * length;
+                float halfLength = Mathf.Abs(Vector3.Dot(rotation * Vector3.right, forward)) * width +
+                    Mathf.Abs(Vector3.Dot(rotation * Vector3.forward, forward)) * length;
                 float longitudinal = Vector3.Dot(position - CityGeometry.Unity(nearest), forward);
                 if (Mathf.Abs(position.y - nearest.Y) > 2.1f ||
                     lateral > lane.Width * .5f + halfWidth || Mathf.Abs(longitudinal) > halfLength + 1.4f) continue;
@@ -269,8 +296,9 @@ namespace Commute.Gameplay
                 float candidate = lateral + (1 - alignment) * .8f;
                 if (candidate < score || candidate == score && id < best) { best = id; score = candidate; }
             }
+            if (cow && best < 0) return -1;
             traffic.PhysicalFootprints.Add(new PhysicalFootprint(numeric,
-                CityGeometry.Numeric(rotation * Vector3.forward), isPlayer));
+                CityGeometry.Numeric(rotation * Vector3.forward), isPlayer, CityGeometry.Numeric(velocity)));
             return best;
         }
 
@@ -337,7 +365,7 @@ namespace Commute.Gameplay
                     position.y = surface.point.y + .54f;
                 if (view == null)
                 {
-                    if (distance < 30 && !ProxySpaceClear(position, rotation, null))
+                    if (distance < 30 && !ProxySpaceClear(position, rotation, null, car))
                     {
                         Record("ActivationDeferred", car, position);
                         continue;
@@ -352,12 +380,20 @@ namespace Commute.Gameplay
                     bool collisions = !observeOnly && distance < colliderRange;
                     if (view.Body.detectCollisions != collisions) view.Body.detectCollisions = collisions;
                 }
+                if (car.Character?.Style == DrivingStyle.Aggressive && distance < 170) TryCurb(view, ref position, rotation);
                 seen.Add(car.Id);
                 view.PreviousTarget = view.Target;
                 view.Target = position;
                 view.TargetTime = time;
                 view.Rotation = rotation;
                 view.Velocity = forward * car.Speed;
+                if (car.Character != null) UpdatePersonality(view);
+                if (car.Kind == VehicleKind.Police)
+                {
+                    bool flash = car.Maneuver.Length != 0;
+                    view.PatrolLeft.enabled = flash && traffic.Tick % 8 < 4;
+                    view.PatrolRight.enabled = flash && traffic.Tick % 8 >= 4;
+                }
             }
             retired.Clear();
             foreach (var pair in views)
@@ -370,7 +406,7 @@ namespace Commute.Gameplay
                 Record(visible ? "RemovedWithinFog" : view.Car.Decision == "Arrived" ?
                     "TripCompletedProxy" : "OutsideFog", view.Car, view.Body.position);
                 view.Body.gameObject.SetActive(false);
-                pool.Push(view);
+                Pool(view.Car).Push(view);
                 views.Remove(id);
             }
         }
@@ -386,9 +422,11 @@ namespace Commute.Gameplay
             return true;
         }
 
-        private bool ProxySpaceClear(Vector3 position, Quaternion rotation, Rigidbody ignore)
+        private bool ProxySpaceClear(Vector3 position, Quaternion rotation, Rigidbody ignore, Driver car = null)
         {
-            int count = Physics.OverlapBoxNonAlloc(position, new Vector3(.92f, .53f, Traffic.CarLength * .49f),
+            var size = ignore == null ? new Vector3(car?.Width ?? 1.85f, 1.08f, car?.Length ?? Traffic.CarLength)
+                : ignore.transform.localScale;
+            int count = Physics.OverlapBoxNonAlloc(position, new Vector3(size.x * .497f, .53f, size.z * .49f),
                 activationHits, rotation, ~PlayerCar.GroundLayers, QueryTriggerInteraction.Ignore);
             if (count == activationHits.Length) return false;
             for (int i = 0; i < count; i++)
@@ -398,21 +436,27 @@ namespace Commute.Gameplay
 
         private View GetView(Driver car, Vector3 position, Quaternion rotation)
         {
-            if (!pool.TryPop(out var view))
+            if (!Pool(car).TryPop(out var view))
             {
-                var obj = geometry.Box("Traffic vehicle", position, new Vector3(1.85f, 1.08f, Traffic.CarLength),
+                var obj = geometry.Box("Traffic vehicle", position, new Vector3(car.Width, 1.08f, car.Length),
                     car.Id % 3 == 0 ? geometry.Concrete : car.Id % 2 == 0 ? geometry.Dark : geometry.Paint);
-                geometry.AddVehicleTrim(obj, false);
+                DressVehicle(obj, car);
                 var body = obj.AddComponent<Rigidbody>();
-                body.mass = 1350;
+                body.mass = car.Motorcycle ? 265 : car.Kind == VehicleKind.Truck ? 5200 : 1350;
                 body.interpolation = RigidbodyInterpolation.Interpolate;
                 body.linearDamping = .47f;
                 body.angularDamping = 1.8f;
                 view = new View { Body = body };
+                if (car.Character != null) AttachCharacter(view, car);
+                if (car.Kind == VehicleKind.Police)
+                {
+                    view.PatrolLeft = obj.transform.Find("Police left").GetComponent<Renderer>();
+                    view.PatrolRight = obj.transform.Find("Police right").GetComponent<Renderer>();
+                }
                 var created = view;
                 obj.AddComponent<TrafficCollisionRelay>().OnContact = other =>
                 {
-                    if (observeOnly || other != player.Body) return;
+                    if (observeOnly || (other != player.Body && (pursuer == null || other != pursuer.Body))) return;
                     if (!created.Car.Displaced) EnterPhysics(created);
                     else
                     {
@@ -422,13 +466,14 @@ namespace Commute.Gameplay
                 };
             }
             view.Car = car;
+            view.Curb = 0;
             view.IncidentStationaryTicks = 0;
             view.Target = view.PreviousTarget = position;
             view.Rotation = rotation;
             view.TargetTime = time;
             view.Maneuver = null;
             view.Velocity = view.Motion = view.AngularMotion = Vector3.zero;
-            view.Body.GetComponent<Renderer>().sharedMaterial =
+            if (car.Character == null && car.Kind == VehicleKind.Car) view.Body.GetComponent<Renderer>().sharedMaterial =
                 car.Id % 3 == 0 ? geometry.Concrete : car.Id % 2 == 0 ? geometry.Dark : geometry.Paint;
             var proxy = view.Body;
             proxy.isKinematic = true;
@@ -447,6 +492,7 @@ namespace Commute.Gameplay
         public void PhysicsStep()
         {
             time += Time.fixedDeltaTime;
+            DrivePursuit();
             foreach (var view in views.Values)
             {
                 if (view.Car.Displaced)
@@ -459,8 +505,8 @@ namespace Commute.Gameplay
                 var relative = player.Body.linearVelocity - view.Velocity;
                 bool impact = !observeOnly && Mathf.Abs(separation.y) < 1.3f && separation.sqrMagnitude < 120 &&
                     Vector3.Dot(separation, relative) < -1.2f && relative.sqrMagnitude > 6 &&
-                    (ForecastContact(separation + relative * .06f, player.Body.rotation, body.rotation) ||
-                     ForecastContact(separation + relative * .085f, player.Body.rotation, body.rotation));
+                    (ForecastContact(separation + relative * .06f, player.Body.rotation, body.rotation, view.Car) ||
+                     ForecastContact(separation + relative * .085f, player.Body.rotation, body.rotation, view.Car));
                 if (impact)
                 {
                     EnterPhysics(view);
@@ -479,16 +525,16 @@ namespace Commute.Gameplay
                 body.MoveRotation(rotation);
             }
         }
-        private bool PlayerOccupiesRecoverySpace(Vector3 separation, Quaternion heading)
+        private bool PlayerOccupiesRecoverySpace(Vector3 separation, Quaternion heading, Driver car)
         {
             if (Mathf.Abs(separation.y) > 1.3f || separation.sqrMagnitude > 64) return false;
             // Also protect the first metre of resumed driving against a
             // stationary player beside or directly ahead of the incident.
-            return ForecastContact(separation, player.Body.rotation, heading) ||
-                ForecastContact(separation - heading * Vector3.forward, player.Body.rotation, heading);
+            return ForecastContact(separation, player.Body.rotation, heading, car) ||
+                ForecastContact(separation - heading * Vector3.forward, player.Body.rotation, heading, car);
         }
 
-        private static bool ForecastContact(Vector3 delta, Quaternion playerHeading, Quaternion npcHeading)
+        private static bool ForecastContact(Vector3 delta, Quaternion playerHeading, Quaternion npcHeading, Driver car)
         {
             var playerForward = Vector3.ProjectOnPlane(playerHeading * Vector3.forward, Vector3.up).normalized;
             var npcForward = Vector3.ProjectOnPlane(npcHeading * Vector3.forward, Vector3.up).normalized;
@@ -501,8 +547,8 @@ namespace Commute.Gameplay
             {
                 float extent = Mathf.Abs(Vector3.Dot(axis, playerForward)) * 2.05f +
                     Mathf.Abs(Vector3.Dot(axis, playerRight)) * .94f +
-                    Mathf.Abs(Vector3.Dot(axis, npcForward)) * 2.24f +
-                    Mathf.Abs(Vector3.Dot(axis, npcRight)) * .96f;
+                    Mathf.Abs(Vector3.Dot(axis, npcForward)) * (car.Length * .5f + .04f) +
+                    Mathf.Abs(Vector3.Dot(axis, npcRight)) * (car.Width * .5f + .035f);
                 return Mathf.Abs(Vector3.Dot(axis, delta)) <= extent;
             }
         }
@@ -510,6 +556,7 @@ namespace Commute.Gameplay
         private void EnterPhysics(View view)
         {
             var body = view.Body;
+            view.Curb = 0;
             body.isKinematic = false;
             body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
             body.linearVelocity = Vector3.ClampMagnitude(view.Motion, view.Velocity.magnitude + 1);

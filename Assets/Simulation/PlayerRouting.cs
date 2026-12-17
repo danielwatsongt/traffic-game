@@ -300,8 +300,15 @@ namespace Commute.Simulation
                     ? ContinueLaneChange(progress.change) : Departures(id, station);
                 if (graph.Lanes[id].To == graph.Work)
                 {
-                    Relax(goal, options[0], -1);
-                    continue;
+                    // A final lane change may be needed to turn from Work into the lot street.
+                    foreach (var option in options)
+                    {
+                        if (graph.Workplace != null &&
+                            !graph.AllowsMovement(option.DepartureLane, graph.Workplace.Approach.Id)) continue;
+                        Relax(goal, option, -1);
+                        break;
+                    }
+                    if (previous[goal].leg != null) continue;
                 }
                 foreach (var leg in options)
                     foreach (int next in graph.LegalMovements[leg.DepartureLane])

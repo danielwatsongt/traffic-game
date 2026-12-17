@@ -38,9 +38,9 @@ namespace Commute.Gameplay
         public float GroundAt(float x, float z) => EarthHeight(x, z);
         public readonly Material Road, Stripe, Grass, Paint, Dark, Concrete;
         private readonly Material[] buildings;
-        private readonly Material green, red, signBlue, white, roof;
+        private readonly Material green, amber, red, signBlue, white, roof;
         private Material creek;
-        private Font signFont;
+        private readonly Dictionary<char, CharacterInfo> signGlyphs = new();
         private Material signInk;
         private Transform provingGround;
         private Vector3 provingSpawn;
@@ -58,6 +58,7 @@ namespace Commute.Gameplay
             Dark = Tint(template, new Color(.10f, .16f, .19f));
             Concrete = Tint(template, new Color(.55f, .57f, .54f));
             green = Tint(template, new Color(.15f, .91f, .25f));
+            amber = Tint(template, new Color(1f, .68f, .025f));
             red = Tint(template, new Color(.93f, .13f, .08f));
             signBlue = Tint(template, new Color(.07f, .32f, .45f));
             white = Tint(template, new Color(.92f, .94f, .91f));
@@ -100,6 +101,8 @@ namespace Commute.Gameplay
                     elevatedSurfaceJunctions.Add(node);
             }
             foreach (string stage in Ground()) yield return stage;
+            CrossingFrontage();
+            BuildWorkplace();
             var stageTimer = System.Diagnostics.Stopwatch.StartNew();
             if (city.IsFreewayRevolution)
             {
@@ -311,7 +314,8 @@ namespace Commute.Gameplay
                 var aspect = model.SignalFor(lane);
                 if (currentSignals[i] == aspect) continue;
                 currentSignals[i] = aspect;
-                light.sharedMaterial = aspect == SignalAspect.Green ? green : red;
+                light.sharedMaterial = aspect == SignalAspect.Green ? green :
+                    aspect == SignalAspect.Amber ? amber : red;
                 if (arrow != null) arrow.enabled = aspect == SignalAspect.LeftArrow;
             }
         }
@@ -809,12 +813,8 @@ namespace Commute.Gameplay
             int last = generatedCity && terminalDecks.Contains(street.To) ? 0 : trim;
             for (int i = first; i < deck.Length - 1 - last; i++)
             {
-                if (CrossingOpening(street, i)) continue;
-                if (city.StreetWorks?[street] == StreetTreatment.FarmFence &&
-                    FarmAccess(street, i)) continue;
-                if (city.IsFreewayRevolution && street.Class == RoadClass.Ramp &&
-                    deck[i].Y - city.GroundAt(deck[i].X, deck[i].Z) < 2.6f &&
-                    deck[i + 1].Y - city.GroundAt(deck[i + 1].X, deck[i + 1].Z) < 2.6f) continue;
+                if (side != 0 && !city.SideBarrier(street, i)) continue;
+                if (side == 0 && CrossingOpening(street, i)) continue;
                 bool parapet = city.StreetWorks != null &&
                     StreetWorks.Parapet(city.StreetWorks[street], deck[i]);
                 GuardrailSegment(Unity(City.DeckPoint(street, i, side + (inset?[i] ?? 0))),
@@ -1225,6 +1225,7 @@ namespace Commute.Gameplay
             Object.Destroy(Dark);
             Object.Destroy(Concrete);
             Object.Destroy(green);
+            Object.Destroy(amber);
             Object.Destroy(red);
         }
 
@@ -1346,6 +1347,7 @@ namespace Commute.Gameplay
         private readonly Dictionary<(int x, int z), List<(Vector3 center, float radius)>> parcels = new();
         private bool ReserveFrontage(Vector3 center, float radius)
         {
+            if (roads.Workplace?.Reserved(Numeric(center), radius) == true) return false;
             if (city.Rail != null && city.Rail.Intersects(Numeric(center), radius)) return false;
             foreach (var site in city.DevelopmentReserves)
             {
@@ -1566,20 +1568,31 @@ namespace Commute.Gameplay
 
         private void SignLettering(string label, Vector3 position, Quaternion rotation, float width)
         {
-            if (signFont == null)
+            if (signInk == null)
             {
-                signFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-                signFont.RequestCharactersInTexture("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 /-<>^←↑→",
-                    SignFontSize, FontStyle.Bold);
-                signInk = new Material(Resources.Load<Shader>("SignLettering"))
+                // Runtime text (including plates) can repack the shared dynamic
+                // font. Snapshot the pixels and their UVs together for static signs.
+                const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 /-<>^←↑→";
+                var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                font.RequestCharactersInTexture(alphabet, SignFontSize, FontStyle.Bold);
+                foreach (char ch in alphabet)
+                    if (font.GetCharacterInfo(ch, out var info, SignFontSize, FontStyle.Bold))
+                        signGlyphs.Add(ch, info);
+                signInk = new Material(Resources.Load<Shader>("SignLettering"));
+                if (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null &&
+                    font.material.mainTexture is Texture2D atlas)
                 {
-                    mainTexture = signFont.material.mainTexture
-                };
+                    var copy = new Texture2D(atlas.width, atlas.height, atlas.format, false)
+                        { name = "Road sign glyphs", filterMode = atlas.filterMode };
+                    textures.Add(copy);
+                    Graphics.CopyTexture(atlas, 0, 0, copy, 0, 0);
+                    signInk.mainTexture = copy;
+                }
             }
             var glyphs = new List<CharacterInfo>();
             foreach (char character in label)
             {
-                if (signFont.GetCharacterInfo(character, out var glyph, SignFontSize, FontStyle.Bold))
+                if (signGlyphs.TryGetValue(character, out var glyph))
                     glyphs.Add(glyph);
             }
             if (glyphs.Count == 0) return;

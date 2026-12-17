@@ -222,6 +222,29 @@ namespace Commute.Gameplay
                 CheckPath(roads.Lanes[id], 0, Mathf.Min(12, roads.Lanes[id].Length));
 
             if (rampSamples == 0 || freewaySamples == 0) Failure("missing southwest stack coverage");
+            // Exercise the real batched scene with a disposable clock before the commute starts.
+            var clock = new Traffic(roads, 197, 0);
+            var yellow = new HashSet<int>();
+            var cleared = new HashSet<int>();
+            for (int tick = 0; tick < 1800; ++tick)
+            {
+                clock.Step(System.Array.Empty<Obstacle>());
+                UpdateSignals(clock);
+                foreach (var (lane, lamp, arrow) in signs)
+                {
+                    var aspect = clock.SignalFor(lane);
+                    if (aspect == SignalAspect.Amber)
+                    {
+                        yellow.Add(lane.Id);
+                        if (lamp.sharedMaterial != amber || !lamp.enabled || arrow != null && arrow.enabled)
+                            Failure($"Lane {lane.Id} failed to display amber");
+                    }
+                    if (aspect == SignalAspect.Red && yellow.Contains(lane.Id) && lamp.sharedMaterial == red)
+                        cleared.Add(lane.Id);
+                }
+            }
+            if (signs.Count == 0 || cleared.Count != signs.Count) Failure("Incomplete amber to red transition");
+            Debug.Log($"COMMUTE signal audit heads={signs.Count} amber={yellow.Count} redAfterAmber={cleared.Count}");
             string totals = string.Join(" ", counts.Select(p => $"{p.Key}={p.Value}"));
             Debug.Log($"COMMUTE street audit {totals} laneSamples={sections} parapetJoints={sides} " +
                 $"stackFreeway={freewaySamples} stackRamp={rampSamples} d1Rail={samples + 1} " +

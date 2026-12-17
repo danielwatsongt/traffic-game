@@ -69,7 +69,10 @@ namespace Commute.Tests
             int count = d.Events.Count;
             d.Command("ClearSolo", b.Id);
             panel.RefreshToast(d);
-            Assert.That(d.Events.Count, Is.EqualTo(count + 3));
+            // One command and one outcome/cancellation pair for each active intervention.
+            Assert.That(d.Events.Count, Is.EqualTo(count + 5));
+            Assert.That(d.Events[count + 1].Kind, Is.EqualTo("Outcome"));
+            Assert.That(d.Events[count + 3].Kind, Is.EqualTo("Outcome"));
             Assert.That(panel.Toast.Kind, Is.EqualTo("Cancelled"));
             Assert.That(d.Active.Count, Is.Zero);
             d.Command("Enable", value: 0);

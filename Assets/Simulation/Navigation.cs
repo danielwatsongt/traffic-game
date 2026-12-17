@@ -190,7 +190,8 @@ namespace Commute.Simulation
                 plans[index] is { } path ? RouteGuidance.Describe(path).upcoming : null;
             if (!maneuver.HasValue) return "Finding a route";
             var next = maneuver.Value;
-            if (next.Kind == ManeuverKind.Arrival) return "Work ahead - slow into arrival area";
+            if (next.Kind == ManeuverKind.Arrival) return graph.Workplace == null
+                ? "Work ahead - slow into arrival area" : "Work ahead - follow signs for employee parking";
             string side = next.Arrow is ManeuverArrow.Left or ManeuverArrow.SlightLeft ? "left" : "right";
             string instruction = next.Kind switch
             {
@@ -290,6 +291,17 @@ namespace Commute.Simulation
                 suspendedRoute = null;
             }
 
+            // A missed *lane* is not necessarily a missed road. Keep the selected
+            // itinerary when another legal chain of through lanes reaches it.
+            if (!switched && ActiveRoute == null && previousRoute != null && !resuming &&
+                graph.Lanes[currentLane].Freeway && laneChange == null)
+            {
+                SetPlan(selected, FollowFreeway(previousRoute));
+                // Refresh the estimate for a different lane path without
+                // invalidating the selected road itinerary or its offers.
+                DisplayedEta = null;
+            }
+
             bool searched = switched || ActiveRoute == null && (previousRoute != null ||
                 !failedSearchTicks.TryGetValue(lane, out int failureTick) ||
                 traffic.Tick - failureTick >= RecoveryRetryTicks);
@@ -310,6 +322,21 @@ namespace Commute.Simulation
                     if (i != selected) SetPlan(i, Search((RoutePreference)i));
             }
             Publish();
+        }
+
+        // Retain the committed approach, including lane changes and any
+        // in-progress connector. Search from the exact next entry lane.
+        internal PlayerRoute FindLaterAlternative(int prefix)
+        {
+            var active = ActiveRoute;
+            if (active == null || prefix < 1 || prefix >= active.Legs.Count - 1) return null;
+            var suffix = routing.Search(ReportedTraffic, active.Legs[prefix].EntryLane, 0, -1, -1, null, null);
+            if (suffix == null) return null;
+            var legs = active.Legs.Take(prefix).Concat(suffix.Legs).ToArray();
+            var visited = new HashSet<int>();
+            foreach (var leg in legs)
+                if (!visited.Add(graph.Lanes[leg.EntryLane].From)) return null;
+            return new PlayerRoute(graph, Array.AsReadOnly(legs), active.StartAlong, active.FirstConnectorRemaining);
         }
 
         private PlayerRoute Search(RoutePreference? preference) =>
@@ -347,6 +374,55 @@ namespace Commute.Simulation
                 return route.FirstConnectorRemaining < 0 && route.StartAlong == currentAlong ? route :
                     new PlayerRoute(graph, route.Legs, currentAlong, -1);
             return Rebase(route, 0, leg);
+        }
+
+        private PlayerRoute FollowFreeway(PlayerRoute route)
+        {
+            var legs = route.Legs;
+            int skip = SameRoad(currentLane, legs[0].EntryLane) ? 0 : 1;
+            if (skip >= legs.Count || !SameRoad(currentLane, legs[skip].EntryLane)) return null;
+
+            // Keep the original suffix as soon as we rejoin its entry lane.
+            // Memoize failed branches so a long run of parallel lanes stays linear
+            // in the number of reachable lane/leg pairs.
+            var path = new PlayerRouteLeg[legs.Count - skip];
+            var failed = new HashSet<(int index, int lane)>();
+            int start = skip;
+            int entry = currentLane;
+            if (connectorTarget >= 0)
+            {
+                path[0] = new PlayerRouteLeg(entry, entry, PlayerRouteLeg.NoChanges);
+                entry = connectorTarget;
+                start++;
+            }
+            if (!Connect(start, entry)) return null;
+            return new PlayerRoute(graph, Array.AsReadOnly(path), currentAlong, connectorRemaining);
+
+            bool Connect(int index, int lane)
+            {
+                if (index >= legs.Count || !SameRoad(lane, legs[index].EntryLane)) return false;
+                if (index > skip && lane == legs[index].EntryLane)
+                {
+                    for (int i = index; i < legs.Count; i++) path[i - skip] = legs[i];
+                    return true;
+                }
+                if (failed.Contains((index, lane))) return false;
+                foreach (var option in routing.Departures(lane, index == skip ? currentAlong : 0))
+                {
+                    // Prefer continuing straight over inventing another lane change.
+                    path[index - skip] = option;
+                    if (option.DepartureLane == legs[index].DepartureLane)
+                    {
+                        for (int i = index + 1; i < legs.Count; i++) path[i - skip] = legs[i];
+                        return true;
+                    }
+                    if (index + 1 == legs.Count) continue;
+                    foreach (int next in graph.LegalMovements[option.DepartureLane])
+                        if (Connect(index + 1, next)) return true;
+                }
+                failed.Add((index, lane));
+                return false;
+            }
         }
 
         private PlayerRoute ResumeRoute(PlayerRoute route)

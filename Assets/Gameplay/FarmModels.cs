@@ -9,6 +9,7 @@ namespace Commute.Gameplay
 
         private void DisposeFarmModels()
         {
+            if (hoofMaterial != null) Object.Destroy(hoofMaterial);
             if (holstein != null) Object.Destroy(holstein);
             if (muzzle != null) Object.Destroy(muzzle);
             if (barnPaint != null) Object.Destroy(barnPaint);
@@ -54,11 +55,23 @@ namespace Commute.Gameplay
             bool grazing = variant % 3 != 0;
             float spot = ((variant & 3) - 1.5f) * .1f;
             Vector3 At(float x, float y, float z) => ground + facing * new Vector3(x, y, z);
-            void Part(Vector3 position, Vector3 size, Material paint) =>
-                FarmDetail(position, facing, size, paint);
+            // Keep all markings and limbs on the moving body, out of the
+            // static frontage batches, including after a collision.
+            var model = new GameObject("Pasture cow");
+            model.transform.SetParent(root, false);
+            model.transform.SetPositionAndRotation(ground, facing);
+            void Detail(Vector3 position, Quaternion rotation, Vector3 size, Material paint)
+            {
+                var obj = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                DisableVisualCollider(obj);
+                obj.transform.SetParent(model.transform, false);
+                obj.transform.SetPositionAndRotation(position, rotation);
+                obj.transform.localScale = size;
+                obj.GetComponent<Renderer>().sharedMaterial = paint;
+            }
+            void Part(Vector3 position, Vector3 size, Material paint) => Detail(position, facing, size, paint);
 
-            var torso = Box("Pasture cow", At(0, 1.02f, 0), new Vector3(.77f, .82f, 1.75f), white);
-            torso.transform.rotation = facing;
+            Part(At(0, 1.02f, 0), new Vector3(.77f, .82f, 1.75f), white);
             // A saddle and staggered flank patches break up the silhouette.
             Part(At(0, 1.24f, spot), new Vector3(.79f, .41f, .49f), black);
             Part(At(0, 1.1f, -.68f), new Vector3(.8f, .69f, .42f), black);
@@ -82,11 +95,11 @@ namespace Commute.Gameplay
 
             var head = At(0, grazing ? .46f : 1.34f, 1.13f);
             var neck = At(0, 1.13f, .68f);
-            FarmDetail((neck + head) / 2, Quaternion.LookRotation(head - neck),
+            Detail((neck + head) / 2, Quaternion.LookRotation(head - neck),
                 new Vector3(.45f, .43f, (head - neck).magnitude), black);
             var tilt = facing * Quaternion.Euler(grazing ? 50 : 13, spot * 90, 0);
             void Head(Vector3 p, Vector3 size, Material paint) =>
-                FarmDetail(head + tilt * p, tilt, size, paint);
+                Detail(head + tilt * p, tilt, size, paint);
             Head(Vector3.zero, new Vector3(.41f, .44f, .47f), black);
             Head(new Vector3(0, .04f, .24f), new Vector3(.12f, .35f, .025f), white);
             Head(new Vector3(0, -.1f, .285f), new Vector3(.4f, .21f, .18f), muzzle);
@@ -97,6 +110,7 @@ namespace Commute.Gameplay
                 Head(new Vector3(side * .22f, .05f, .11f), new Vector3(.018f, .05f, .046f), black);
                 Head(new Vector3(side * .12f, -.085f, .377f), new Vector3(.052f, .04f, .012f), black);
             }
+            pasture.Add((CowBody(model), ground, facing));
         }
 
         private void FarmBarn(Vector3 ground, Quaternion facing) => FarmBuilding(ground, facing, true);
