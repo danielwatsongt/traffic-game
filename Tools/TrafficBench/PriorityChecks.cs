@@ -40,6 +40,38 @@ internal static class PriorityChecks
         Console.WriteLine($"Checked {checkedMerges} unequal merge tapers with a waiting tractor.");
     }
 
+    private static void ShortCircleArc(RoadNetwork graph)
+    {
+        var arc = graph.Lanes.Single(l => l.Name == "Layover Circle" && l.Length < FreightRig.Length && l.Side == 0);
+        var approach = graph.Incoming[arc.From].Select(id => graph.Lanes[id])
+            .Single(l => l.Name == "Juniper Parkway" && graph.AllowsMovement(l.Id,arc.Id));
+        var beyond = graph.LegalMovements[arc.Id].Select(id => graph.Lanes[id]).First(l => l.Side == 0);
+        var sim = new Traffic(graph, 197, 0) { NaturalWalkers = false };
+        float station = approach.Length - Traffic.RegionalStopSetback - (FreightRig.Length - Traffic.CarLength) * .5f;
+        var center = approach.At(station, out var heading);
+        var rig = new Driver { Id = 1, Lane = approach.Id, Along = station, Desired = 1, Headway = 1.5f,
+            Next = arc.Id, Route = new[] { arc.Id, beyond.Id }, Destination = beyond.To, Kind = VehicleKind.Semi,
+            Rig = new FreightRig(approach.From,true,1,center,heading) };
+        sim.Drivers.Add(rig);
+        var blocked = graph.LegalMovements[arc.Id].Select(i => new Obstacle(i, 1, 6, 0)).ToArray();
+        for (int t = 0; t < 150; t++)
+        {
+            sim.Step(blocked);
+            if (rig.SurfaceCommitted || rig.InJunction || rig.Lane != approach.Id)
+                throw new InvalidOperationException("Entered a blocked short arc.");
+        }
+        for (int t = 0; t < 1000; t++)
+        {
+            sim.Step(Array.Empty<Obstacle>());
+            if (rig.Lane == beyond.Id)
+            {
+                Console.WriteLine($"Loaded tractor cleared the short airport arc {(t+1)*Traffic.Dt:F1}s after release.");
+                return;
+            }
+        }
+        throw new InvalidOperationException($"Stuck outside clear circle: {rig.Lane} -> {rig.Next} {rig.StopReason}");
+    }
+
     private static void ShortFreightBlock(RoadNetwork graph)
     {
         var sim = new Traffic(graph, 197, 0) { NaturalWalkers = false };
@@ -89,6 +121,7 @@ internal static class PriorityChecks
     public static void Run(RoadNetwork graph)
     {
         if (!graph.IsBreakwater) throw new InvalidOperationException("Use --breakwater.");
+        ShortCircleArc(graph);
         ShortFreightBlock(graph);
         UnequalTapers(graph);
         var side = graph.Lanes.Single(l => l.Name == "Store exit" && graph.Controls[l.To] == Control.Priority);

@@ -205,6 +205,34 @@ namespace Commute.Simulation
             // Allocate storage for moving traffic and vehicles already on their
             // way across. A moving leader at the lane mouth still follows traffic
             // ahead, and need not clear a fixed distance before the next admission.
+            // The first airport roundabout arc is shorter than a tractor and
+            // trailer. It is a through movement, never a place to store a rig.
+            // Require an empty arc and enough space beyond each legal spiral.
+            // Ordinary conflict, gap and tail checks still protect both ends.
+            if (car.Rig != null && exit.Class == RoadClass.Circulating && exit.Length < car.Length)
+            {
+                if (occupancy[receiving].Count != 0 || obstructions[receiving].Count != 0 ||
+                    Network.LegalMovements[receiving].Length == 0) return false;
+                foreach (var other in crossings[node])
+                    if (other.Next == receiving) return false;
+                foreach (var other in surfaceClaims[node])
+                    if (other != car && other.Next == receiving) return false;
+                foreach (int next in Network.LegalMovements[receiving])
+                {
+                    float space = TailClearance + car.Length * .5f + 2.8f;
+                    if (Network.Lanes[next].Length - StopSetback(Network.Lanes[next]) < space) return false;
+                    foreach (var obstacle in obstructions[next])
+                        if (obstacle.End > -3 && obstacle.Start < space) return false;
+                    var ahead = occupancy[next];
+                    if (ahead.Count != 0 && Station(ahead[0], next) - ahead[0].Length * .5f < space) return false;
+                    foreach (var other in crossings[exit.To])
+                        if (other.Next == next) return false;
+                    foreach (var other in surfaceClaims[exit.To])
+                        if (other != car && other.Next == next) return false;
+                }
+                return true;
+            }
+
             // On short industrial links, a stopped tractor can leave its
             // trailer in the previous box even though the cab fits. Two such
             // opposing entries then prevent either junction from clearing.
