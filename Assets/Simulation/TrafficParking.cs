@@ -102,6 +102,18 @@ namespace Commute.Simulation
             return true;
         }
 
+        // Admit only a gap that can still fit the final handoff. A fixed car-size
+        // gap allowed an exiting car to trap a stationary tractor behind it:
+        // the nose then waited for the car while the car waited for the nose.
+        internal static bool DepartureSpace(Driver car, Driver other, float delta)
+        {
+            float space = PairLength(car, other) + 2;
+            if (delta >= 0) return delta >= Math.Max(7, space);
+            // Include two seconds of approach and braking plus launch room
+            // while the car crosses from the driveway to the edge of the lane.
+            return -delta >= space + 3 + other.Speed * 2 + other.Speed * other.Speed / 7;
+        }
+
         // A rejected handoff leaves both the bay and its pending request intact.
         // The caller still owns the driveway sweep and pedestrian conflict checks.
         public bool TryDepartParking(Driver car, int laneId, float along, int destination, float speed = 0, Lane finalApproach = null)

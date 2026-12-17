@@ -39,6 +39,14 @@ internal static class ActiveMatrix
             lane.Class is RoadClass.Local or RoadClass.Collector && !graph.PlayerOnly(lane));
         var a = sim.CreateParkedDriver();
         var b = sim.CreateParkedDriver();
+        var rig = new Driver { Kind = VehicleKind.Semi,
+            Rig = new FreightRig(road.From, true, 1, road.At(10, out var direction), direction) };
+        if (Traffic.DepartureSpace(a, rig, -11.607f) || Traffic.DepartureSpace(a, rig, 11.607f) ||
+            !Traffic.DepartureSpace(a, rig, -17) || !Traffic.DepartureSpace(a, b, -11.607f))
+            throw new InvalidOperationException("Parking lead-in failed to account for articulated length.");
+        rig.Speed = 10;
+        if (Traffic.DepartureSpace(a, rig, -30))
+            throw new InvalidOperationException("Parking lead-in ignored approaching speed.");
         bool Depart(Driver car) => sim.TryDepartParking(car, road.Id, 25, road.To);
         if (sim.CountedRoadActive != 0 || sim.ParkedCount != 2 || !sim.RequestDeparture(a) ||
             sim.RequestDeparture(a) || !sim.RequestDeparture(b) || !Depart(a) || Depart(a) || Depart(b) ||

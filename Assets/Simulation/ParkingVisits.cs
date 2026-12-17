@@ -202,7 +202,7 @@ namespace Commute.Simulation
             foreach(var other in occupancy[id])
             {
                 float d=Station(other,id)-at;
-                if(d> -8-other.Speed*2-other.Speed*other.Speed/7 && d<7)return false;
+                if (!DepartureSpace(v.Car, other, d)) return false;
             }
             foreach(var obstacle in obstructions[id])
                 if(obstacle.End>at-9 && obstacle.Start<at+7)return false;
