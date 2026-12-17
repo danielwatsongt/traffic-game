@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Linq;
 using Commute.Simulation;
 using UnityEngine;
@@ -94,10 +94,23 @@ namespace Commute.Gameplay
                     ExpressBoard(lane, Mathf.Max(10, lane.Length - 215), "EXPRESS ENDS", "MERGE RIGHT  /  9 CROWN");
                     continue;
                 }
+                if (lane.Class == RoadClass.Ramp && roads.LegalMovements[lane.Id].Any(next =>
+                    roads.Lanes[next].Name?.StartsWith("Exit 9 Crown West", System.StringComparison.Ordinal) == true))
+                {
+                    ExpressBoard(lane, Mathf.Max(5, lane.Length * .2f), "←  CROWN EAST    /    WEST  →",
+                        "SIGNAL    /    ADDED LANE");
+                }
                 if (!lane.Freeway || roads.OutsideLane[lane.Id] != lane.Id) continue;
                 var exit = roads.LegalMovements[lane.Id].Select(id => roads.Lanes[id])
                     .FirstOrDefault(l => l.Class == RoadClass.Ramp);
                 if (exit == null) continue;
+                if (exit.Name == "Exit 9 Spine off" && roads.LegalMovements[exit.Id].Any(next =>
+                    roads.Lanes[next].Name?.StartsWith("Exit 9 Crown West", System.StringComparison.Ordinal) == true))
+                {
+                    ExpressBoard(lane, Mathf.Max(10, lane.Length - 225), "EXIT 9    CROWN  →",
+                        "EAST SIGNAL   /   WEST FREE FLOW");
+                    continue;
+                }
                 string name = string.IsNullOrWhiteSpace(exit.Name) ? "EXIT" : exit.Name.ToUpperInvariant();
                 ExpressBoard(lane, Mathf.Max(10, lane.Length - 120), name + "  →", null);
             }
