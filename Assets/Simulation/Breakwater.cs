@@ -8,6 +8,7 @@ namespace Commute.Simulation
     public sealed partial class RegionalTrips
     {
         public bool Breakwater { get; internal set; }
+        internal int[] EastSignals;
         public IReadOnlyDictionary<string, int> Places { get; internal set; }
     }
 

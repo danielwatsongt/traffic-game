@@ -173,6 +173,23 @@ namespace Commute.Simulation
             })).ToArray();
             obstructions = network.Lanes.Select(_ => new List<Obstacle>()).ToArray();
             crossings = network.Nodes.Select(_ => new List<Driver>()).ToArray();
+            signalOffsets = new int[network.Nodes.Length];
+            for (int i = 0; i < signalOffsets.Length; i++)
+                signalOffsets[i] = network.Trips is { } region && region.DiamondSignals.TryGetValue(i, out int coordinated)
+                    ? coordinated : i * 137;
+            if (network.Trips?.EastSignals is { } east)
+            {
+                // Offset cycle starts only. Keep the existing windows, safety
+                // intervals, adaptive splits and Director latches on the same clock.
+                int first = east[0];
+                foreach (int node in east)
+                {
+                    float distance = network.Nodes[first].Z - network.Nodes[node].Z;
+                    int travel = (int)MathF.Round(distance / (30 / 3.6f) / Dt);
+                    int cycle = SignalCycle(node);
+                    signalOffsets[node] = (signalOffsets[first] - travel % cycle + cycle) % cycle;
+                }
+            }
             signalShift = new int[network.Nodes.Length];
             pendingSignalShift = new int[network.Nodes.Length];
             protectedLeftPhase = new bool[network.Nodes.Length, 2];
@@ -1249,12 +1266,8 @@ namespace Commute.Simulation
         private int RavineGreen(Lane lane) => RavineSlot - RavineClear +
             (MajorSignalApproach(lane) ? signalShift[lane.To] : -signalShift[lane.To]);
 
-        private int SignalPhase(int node)
-        {
-            int offset = Network.Trips is { } region && region.DiamondSignals.TryGetValue(node, out int coordinated)
-                ? coordinated : node * 137;
-            return (Tick + offset) % SignalCycle(node);
-        }
+        private readonly int[] signalOffsets;
+        private int SignalPhase(int node) => (Tick + signalOffsets[node]) % SignalCycle(node);
 
         private bool MajorSignalApproach(Lane lane)
         {

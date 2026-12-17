@@ -404,7 +404,15 @@ internal static class ActiveMatrix
             {
                 sim.Step(Array.Empty<Obstacle>());
                 Add(sim.Active);
+                if ((i + 1) % 12000 == 0 || i + 1 == 2400 && drainSeconds > 120)
+                    Console.WriteLine($"  release +{(i + 1)/20}s {sim.CountedRoadActive} active, " +
+                        $"{sim.Drivers.Count(d => d.StoppedTicks > 2400)} stopped over 120s");
             }
+            if (drainSeconds > 120)
+                foreach (var d in sim.Drivers.OrderByDescending(d => d.StoppedTicks).Take(15))
+                    Console.WriteLine($"  remaining {d.Id} {d.Kind} {d.Lane}@{d.Along:F1} -> {d.Next} " +
+                        $"goal {d.Destination} scheduled {d.ScheduledTrip} route [{string.Join(",", d.Route.Skip(d.RouteIndex).Take(4))}] " +
+                        $"{d.StoppedTicks * Traffic.Dt:F1}s {d.StopReason} blocker {d.BlockingId}");
             Console.WriteLine($"  drain {drainSeconds}s {before}->{sim.CountedRoadActive} active, " +
                 $"{sim.Drivers.Count(d => d.StoppedTicks > 2400)} stopped over 120s");
         }

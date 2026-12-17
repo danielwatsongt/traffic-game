@@ -32,6 +32,8 @@ namespace Commute.Simulation
                 foreach(var street in city.Streets)
                     if(street.OneWay && street.Lanes==1 && street.Name is "Elm" or "Ash" or "Pike" ||
                        street.Name=="Market") street.CurbBays=true;
+                // Southbound on the East one-way, from Pine through Crown to Market.
+                city.Trips.EastSignals = new[] { ports[(5800,6900)], ports[(5800,6450)], ports[(5800,6200)] };
                 city.Work = Site("job/fin",5400,6450);
                 Site("job/civic",5200,6200); Site("job/arena",4400,6000);
                 Site("job/east",5800,6700); Site("visit/market",5000,6200);

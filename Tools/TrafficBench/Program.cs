@@ -49,6 +49,7 @@ if (args.Contains("--matrix-checks"))
     ActiveMatrix.Check(graph);
     return;
 }
+if (args.Contains("--east-review")) { FlowChecks.East(graph); return; }
 if (args.Contains("--flow-checks")) { FlowChecks.Run(graph); return; }
 if (args.Contains("--active-matrix"))
 {

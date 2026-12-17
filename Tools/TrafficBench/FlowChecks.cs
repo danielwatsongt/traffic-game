@@ -100,6 +100,75 @@ internal static class FlowChecks
         Queue(graph, 20);
     }
 
+    // Replay identical arrivals through the three East signals and competing streets.
+    public static void East(RoadNetwork graph)
+    {
+        var signals = graph.Trips.EastSignals;
+        foreach (int interval in new[] { 180, 90 })
+        foreach (bool offset in new[] { false, true })
+        {
+            graph.Trips.EastSignals = offset ? signals : null;
+            var sim = new Traffic(graph, 197, 0) { NaturalWalkers = false };
+            graph.Trips.EastSignals = signals;
+            var start = new Dictionary<Driver, int>();
+            var stopped = new HashSet<Driver>();
+            var done = new HashSet<Driver>();
+            int stops = 0, duration = 0, cross = 0, spill = 0, discharge = 0, sideCars = 0, id = 0;
+            const int cut = 24000;
+            for (int tick = 0; tick < cut + 12000; tick++)
+            {
+                void Feed(int period, int shift, params int[] route)
+                {
+                    if (tick >= cut || tick % period != shift) return;
+                    var lane = graph.Lanes[route[0]];
+                    if (sim.OnLane(lane.Id).Any(d => d.Along < 16)) throw new Exception("Blocked origin");
+                    var car = new Driver { Id = ++id, Lane = lane.Id, Along = 5, Desired = .94f + id % 7 * .02f,
+                        Headway = 1.3f, Speed = lane.Speed, Route = route[1..], Destination = graph.Lanes[route[^1]].To,
+                        ChangeTick = 100000 };
+                    sim.Drivers.Add(car);
+                    if (lane.Name == "East") start.Add(car, tick);
+                    else sideCars++;
+                }
+                Feed(interval * 2, 0, 199,172,145,114,59);
+                Feed(interval * 2, interval, 200,173,146,115,60);
+                Feed(500,40,175,171);
+                Feed(700,100,170,174);
+                Feed(360,60,108,116);
+                Feed(400,80,109,117);
+                Feed(300,10,110,118);
+                Feed(400,130,119,111);
+                Feed(360,30,120,112);
+                Feed(300,50,121,113);
+                Feed(630,70,57,61);
+                Feed(680,140,62,58);
+                sim.Step(Array.Empty<Obstacle>());
+                foreach (var d in sim.Drivers)
+                {
+                    if (!start.ContainsKey(d)) { if (d.Speed < .25f) cross++; continue; }
+                    if (d.Lane is 59 or 60)
+                    {
+                        if (done.Add(d))
+                        {
+                            duration += tick - start[d];
+                            if (tick < cut) discharge++;
+                        }
+                        continue;
+                    }
+                    if (d.Speed < .25f)
+                    {
+                        if (stopped.Add(d)) stops++;
+                        if (d.Along < 15) spill++;
+                    }
+                    else if (d.Speed > 2) stopped.Remove(d);
+                }
+            }
+            Console.WriteLine($"{interval} offset={offset} completed {done.Count}/{start.Count} stops {stops} " +
+                $"mean {duration * .05 / done.Count:F1}s cut {discharge} spill {spill * .05:F1}s " +
+                $"cross stop {cross * .05 / sideCars:F1}s N={sideCars}");
+            if (done.Count != start.Count || sim.Drivers.Count != 0) throw new Exception($"East failed to drain: {string.Join(";",sim.Drivers.Select(d => $"{d.Lane}->{d.Next} {d.StopReason}"))}");
+        }
+    }
+
     private static void Queue(RoadNetwork graph, int count)
     {
         var lane = graph.Lanes[210];
