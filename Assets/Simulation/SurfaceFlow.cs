@@ -43,6 +43,12 @@ namespace Commute.Simulation
                     Network.Lanes[car.Next].To != entry.From && Network.Lanes[other.Next].To != entry.From)
                     return false;
             }
+            // An already crossing car cannot block the whole phase after
+            // clearing the shared pavement. Require two extra metres beyond
+            // the sampled swept bodies. Keep shared exits and rigs exclusive.
+            if (Network.IsBreakwater && other.InJunction && car.Next != other.Next &&
+                car.Rig == null && other.Rig == null)
+                return other.ConnectorT <= Network.LastConflict(other.Lane, other.Next, car.Lane, car.Next) + 2;
             return Network.MovementsConflict(car.Lane, car.Next, other.Lane, other.Next);
         }
 

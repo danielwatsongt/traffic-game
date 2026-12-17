@@ -312,7 +312,7 @@ namespace Commute.Simulation
             {
                 if (car.Displaced || car.InJunction) continue;
                 if (car.PreviousLane >= 0 && Tick - car.ChangeTick >=
-                    (car.Rig != null ? FreightRig.MergeTicks + FreightRig.TailTicks : LaneChangeTicks))
+                    (car.Rig != null ? FreightRig.MergeTicks + FreightRig.TailTicks : LaneChangeTicks) && !TrailerStillAcross(car))
                     car.PreviousLane = -1;
                 car.ObservedAlong = car.Along;
                 car.ObservedPreviousAlong = car.PreviousAlong;
@@ -904,7 +904,8 @@ namespace Commute.Simulation
         private void TryLaneChange(Driver car, Lane lane, float desired, float current, int exitLane)
         {
             bool mandatory = exitLane >= 0;
-            if (car.Rig != null && car.Speed < 5) return;
+            if (car.Rig != null && (car.Speed < 5 || Network.IsBreakwater && !mandatory &&
+                (car.Speed < 8 || Tick - car.ChangeTick < 200))) return;
             float duration = (car.Rig == null ? LaneChangeTicks : FreightRig.MergeTicks + FreightRig.TailTicks) * Dt;
             float clearance = Math.Max(car.Speed, desired) * duration + 12;
             if (car.PreviousLane >= 0 || lane.Length - car.Along < clearance) return;
@@ -1139,7 +1140,8 @@ namespace Commute.Simulation
             foreach (int id in Network.LegalMovements[lane.Id])
             {
                 var next = Network.Lanes[id];
-                if (next.Road != road.Road || next.To != road.To) continue;
+                if (next.Road != road.Road || next.To != road.To ||
+                    car.Rig != null && !FreightTurnAllowed(lane, next)) continue;
                 float cost = Cost(next) + (next.Side == lane.Side ? 0 : 1);
                 if (!DownstreamClear(id)) cost += 10;
                 if (car.RouteIndex + 1 < car.Route.Length &&
@@ -1157,7 +1159,9 @@ namespace Commute.Simulation
             {
                 var departure = Network.Lanes[id];
                 if (departure.To == lane.From || Network.PlayerOnly(departure)) continue;
-                var continuation = TrafficRoute(departure.To, car.Destination, Cost, lane.To);
+                bool freight = Network.IsBreakwater && car.Rig != null;
+                if (freight && !FreightTurnAllowed(lane, departure)) continue;
+                var continuation = TrafficRoute(departure.To, car.Destination, freight ? FreightCost : Cost, lane.To);
                 // A missed turn at D4 leads to NorthFields. The only legal
                 // continuation there turns back toward the interchange.
                 if (continuation.Length == 0 && departure.To != car.Destination &&
@@ -1202,7 +1206,9 @@ namespace Commute.Simulation
             }
             var path = TrafficRoute(lane.To, car.Destination, candidate =>
             {
-                if (candidate.From != lane.To) return Cost(candidate);
+                bool freight = Network.IsBreakwater && car.Rig != null;
+                if (candidate.From != lane.To) return freight ? FreightCost(candidate) : Cost(candidate);
+                if (freight && !FreightTurnAllowed(lane, candidate)) return float.PositiveInfinity;
                 if (!Network.AllowsMovement(lane.Id, candidate.Id)) return float.PositiveInfinity;
                 return candidate.To == lane.From || !DownstreamClear(candidate.Id)
                     ? float.PositiveInfinity : Cost(candidate);

@@ -139,7 +139,7 @@ namespace Commute.Simulation
         private readonly float secondsPerMeter;
         private readonly Lane[] movements;
         private readonly int[] movementStart, departureIndex;
-        private readonly Dictionary<(int, int, int, int), bool> conflicts = new();
+        private readonly Dictionary<(int, int, int, int), float> conflicts = new();
         private readonly Dictionary<(int, int), (Vector3 point, Vector2 heading)[]> sweptPaths = new();
 
         private readonly bool[] freewayPorts;
@@ -392,14 +392,21 @@ namespace Commute.Simulation
         public bool MovementsConflict(int incoming, int outgoing, int otherIncoming, int otherOutgoing)
         {
             if (incoming == otherIncoming || outgoing == otherOutgoing) return true;
-            var key = incoming < otherIncoming ? (incoming, outgoing, otherIncoming, otherOutgoing) :
-                (otherIncoming, otherOutgoing, incoming, outgoing);
-            if (conflicts.TryGetValue(key, out bool cached)) return cached;
+            return !float.IsNegativeInfinity(LastConflict(incoming, outgoing, otherIncoming, otherOutgoing));
+        }
+
+        // Station of the last overlapping footprint on the first movement.
+        // Include the approach and departure extensions, just as for admission.
+        internal float LastConflict(int incoming, int outgoing, int otherIncoming, int otherOutgoing)
+        {
+            var key = (incoming, outgoing, otherIncoming, otherOutgoing);
+            if (conflicts.TryGetValue(key, out float cached)) return cached;
             var one = SweptPath(incoming, outgoing);
             var two = SweptPath(otherIncoming, otherOutgoing);
-            foreach (var a in one)
+            for (int i = one.Length - 1; i >= 0; i--)
             foreach (var b in two)
             {
+                var a = one[i];
                 var delta = a.point - b.point;
                 if (Math.Abs(delta.Y) > 1.25f || delta.LengthSquared() > 5.5f * 5.5f) continue;
                 var separation = new Vector2(delta.X, delta.Z);
@@ -414,12 +421,16 @@ namespace Commute.Simulation
                     Math.Abs(Vector2.Dot(separation, b.heading)) > length ||
                     Math.Abs(Vector2.Dot(separation, sideA)) > width ||
                     Math.Abs(Vector2.Dot(separation, sideB)) > width) continue;
-                conflicts[key] = true;
-                return true;
+                float extension = SweepExtension(incoming);
+                float lengthWithEnds = Movement(incoming, outgoing).Length + 2 * extension;
+                return conflicts[key] = i * lengthWithEnds / (one.Length - 1) - extension;
             }
-            conflicts[key] = false;
-            return false;
+            conflicts[(otherIncoming, otherOutgoing, incoming, outgoing)] = float.NegativeInfinity;
+            return conflicts[key] = float.NegativeInfinity;
         }
+
+        private float SweepExtension(int incoming) =>
+            Trips == null ? 5 : Controls[Lanes[incoming].To] == Control.Merge ? 14 : 11;
 
         private (Vector3 point, Vector2 heading)[] SweptPath(int incoming, int outgoing)
         {
@@ -427,7 +438,7 @@ namespace Commute.Simulation
             var entry = Lanes[incoming];
             var movement = Movement(incoming, outgoing);
             var exit = Lanes[outgoing];
-            float extension = Trips == null ? 5 : Controls[entry.To] == Control.Merge ? 14 : 11;
+            float extension = SweepExtension(incoming);
             int samples = (int)MathF.Ceiling(movement.Length + 2 * extension);
             var path = new (Vector3 point, Vector2 heading)[samples + 1];
             for (int i = 0; i <= samples; i++)
