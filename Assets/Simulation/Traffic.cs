@@ -1022,6 +1022,15 @@ namespace Commute.Simulation
             if (Network.IsFreewayPort(lane.To)) return FreewayNext(car, lane, candidate);
             if (Network.IsBreakwater && Network.Controls[lane.To] == Control.Roundabout)
                 return RoundaboutNext(car, lane, candidate);
+            // A long tractor turning into a multi-lane road needs a wider
+            // receiving arc to keep its trailer clear of the opposing queue.
+            // Retain protected approach assignments and through continuity.
+            if (car.Rig != null && candidate.Class == RoadClass.Arterial &&
+                Network.SignalThroughLane(lane,candidate) == null)
+            {
+                int outer = Network.OutsideLane[candidate.Id];
+                if (Network.AllowsMovement(lane.Id,outer)) return outer;
+            }
             if (Network.IsBreakwater && Network.Controls[lane.To] == Control.Priority &&
                 lane.Class != RoadClass.Arterial && candidate.Class == RoadClass.Arterial)
                 foreach (int id in Network.LegalMovements[lane.Id])

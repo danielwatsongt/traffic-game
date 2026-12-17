@@ -91,6 +91,8 @@ namespace Commute.Simulation
                 Route("Mercy",2,50,At(5200,5260),At(6500,5350,32),At(7450,5350));
                 Route("Yard",1,40,At(3870,3900,9),At(4120,3900,11),At(5070,3860),At(6150,3820,13),
                     At(7100,3820,12),At(7890,3820,12),At(7980,3820,12),At(8800,3820,20));
+                foreach (var street in city.Streets)
+                    if (street.Name == "Yard") street.Width = 4.6f;
                 Route("Dock Lane",1,40,exits[6],At(4120,3180,14),At(4120,3900));
                 Route("Produce",1,40,At(8100,3000),At(7980,3240,21),At(7980,3820));
                 Route("Cold Store",1,40,At(7450,3620),At(7890,3820));

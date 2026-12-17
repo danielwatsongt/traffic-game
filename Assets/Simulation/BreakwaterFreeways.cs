@@ -298,9 +298,98 @@ namespace Commute.Simulation
                     if (depart && way.Sign < 0 && number == 5) end = center + new Vector3(-48,0,115);
                     if (depart && way.Sign > 0 && number == 6) end = center + new Vector3(45,0,-113);
                     string label = $"Exit {number} {way.Name} {(depart ? "off" : "on")}";
-                    if (depart) Ramp(port, terminal, label, Curve(p, start, end, center), 54);
+                    if (depart)
+                    {
+                        int leg = Ramp(port, terminal, label, Curve(p, start, end, center), 54);
+                        if (number == 9 && way.Sign > 0) crownExit = leg;
+                    }
                     else Ramp(terminal, port, label, Curve(center, end, start, p), 62);
                 }
+            }
+
+            private Action connectCrown;
+            private int crownExit = -1, crownLanding = -1, eastLanding = -1;
+
+            private void CrownFlyover(int terminal)
+            {
+                if (crownExit < 0) return;
+                var freewayRamp = city.Streets[crownExit];
+                var streets = city.Streets;
+                int west = streets.FindIndex(s => s.Name == "Crown" && s.To == terminal &&
+                    city.Nodes[s.From].X < city.Nodes[terminal].X);
+                if (west < 0) return;
+                var through = streets[west];
+                int pike = through.From;
+                var entry = city.Nodes[freewayRamp.From];
+                var east = city.Nodes[terminal];
+                var end = city.Nodes[pike];
+                var forkPoint = new Vector3(598,87,1260);
+                int fork = Node(forkPoint);
+                freewayRamp.To = fork;
+                freewayRamp.Alignment = Curve(entry,entry+new Vector3(32,0,56),forkPoint-new Vector3(22,0,60),forkPoint);
+                int original = movements.FindIndex(m => m.From == freewayRamp.From && m.To == terminal);
+                if (original >= 0)
+                    movements[original] = new RegionalMovement(freewayRamp.Name,freewayRamp.From,fork);
+
+                // Eastbound and westbound use independent mouths. Retain the
+                // original six lane IDs so existing visit coordinates stay stable.
+                Vector3 station = new(174,76.4f,1456.4f);
+                int landing = Node(station);
+                Vector3 Push(Vector3 origin, float x, float z) => origin + new Vector3(x,0,z);
+                through.OneWay = true;
+                through.Shoulder = .85f;
+                through.Alignment = Curve(end,Push(end,100,-7.8f),Push(east,-100,-7.8f),east);
+                for (int i=0;i<through.Alignment.Length;i++)
+                    through.Alignment[i].Z=1443.6f;
+                // Ease into the through carriageway under the terminal signal.
+                var crown = new Street
+                {
+                    Name="Crown", From=landing, To=pike, Lanes=3, Width=3.5f, OneWay=true, Shoulder=.85f,
+                    Speed=through.Speed, Class=RoadClass.Arterial,
+                    Alignment=Curve(station,Push(station,-60,0),Push(end,65,6.4f),Push(end,0,6.4f))
+                };
+                streets.Insert(west+1,crown);
+
+                int eastRoad = streets.FindIndex(s => s.Name == "Crown" && s.From == terminal &&
+                    city.Nodes[s.To].X > east.X);
+                var towardsHigh = streets[eastRoad];
+                int high = towardsHigh.To;
+                var highEnd = city.Nodes[high];
+                var eastPoint = new Vector3(940,74.8f,1443.6f);
+                eastLanding = Node(eastPoint);
+                towardsHigh.OneWay = true;
+                towardsHigh.From = eastLanding;
+                towardsHigh.Shoulder = .85f;
+                towardsHigh.Alignment = Curve(eastPoint,Push(eastPoint,145,0),Push(highEnd,-165,-6.4f),Push(highEnd,0,-6.4f));
+                streets.Insert(eastRoad+1,new Street
+                {
+                    Name="Crown", From=high, To=terminal, Lanes=3, Width=3.5f, OneWay=true, Shoulder=.85f,
+                    Speed=through.Speed, Class=RoadClass.Arterial,
+                    Alignment=Curve(Push(highEnd,0,6.4f),Push(highEnd,-310,6.4f),Push(east,315,6.4f),Push(east,0,6.4f))
+                });
+
+                // Signals control only the lower movements. The elevated
+                // branch crosses the eastbound lanes and descends west of
+                // Spine into lane three. The two existing lanes keep their IDs.
+                connectCrown = () =>
+                {
+                    Ramp(fork,eastLanding,"Exit 9 Crown East",
+                        Curve(forkPoint,Push(forkPoint,146,74),Push(eastPoint,-117,-29),eastPoint),55);
+                    var summit = new Vector3(515,101,1710);
+                    var fall = new Vector3(275,84,1540);
+                    var line = Curve(forkPoint,Push(forkPoint,104,170),Push(summit,155,0),summit)
+                        .Concat(Curve(summit,Push(summit,-112,0),Push(fall,52,69),fall).Skip(1))
+                        .Concat(Curve(fall,Push(fall,-44,-64),Push(station,41,2),station).Skip(1)).ToArray();
+                    Ramp(fork,landing,"Exit 9 Crown West • added lane",line,60);
+                    var link = Curve(Push(east,0,4.65f),Push(east,-110,4.65f),Push(station,110,-1.75f),Push(station,0,-1.75f));
+                    int general = AddStreet(terminal,landing,"Crown",2,link,RoadClass.Arterial,through.Speed);
+                    city.Streets[general].Shoulder = .85f;
+                    int local = AddStreet(terminal,eastLanding,"Crown",2,
+                        Curve(Push(east,0,-4.65f),Push(east,147,-4.65f),Push(eastPoint,-147,1.75f),Push(eastPoint,0,1.75f)),
+                        RoadClass.Arterial,through.Speed);
+                    city.Streets[local].Shoulder = .85f;
+                    crownLanding = landing;
+                };
             }
 
             private void SystemCrossing(string key, (Way forward, Way reverse) a,
@@ -366,7 +455,7 @@ namespace Commute.Simulation
                     return;
                 }
                 float arm = span * (left ? .82f : key == "C" ? .22f : .42f);
-                float flare = left ? (key == "N" ? 108 : 110) : key == "C" ? 172 : key == "S" ? 34 : 20;
+                float flare = left ? (key == "N" ? 108 : 110) : key == "C" ? 172 : key == "S" || key == "B" ? 34 : 20;
                 var c1 = p + u * arm + Side(u) * flare;
                 var c2 = q - v * arm + Side(v) * flare;
                 float? height = null;
@@ -479,7 +568,12 @@ namespace Commute.Simulation
                         var source = roads[a]; var target = roads[b];
                         ulong mask = 0;
                         void Allow(int i, int j) => mask |= 1UL << (8 * i + j);
-                        if (a == expressRoad || b == expressRoad)
+                        if (node == crownLanding || node == eastLanding)
+                        {
+                            if (source.Class == RoadClass.Ramp) Allow(0,2);
+                            else { Allow(0,0); Allow(1,1); }
+                        }
+                        else if (a == expressRoad || b == expressRoad)
                             Allow(0,0);
                         else if (source.Freeway && target.Freeway &&
                                  (source.Name == "Narrows") != (target.Name == "Narrows"))
@@ -582,6 +676,7 @@ namespace Commute.Simulation
                 SystemCrossing("S", wash, spine,6500,4130);
                 SystemCrossing("B", ring, spine,6500,1850);
                 SystemCrossing("N", ring, spine,6500,8350);
+                if (terminals.TryGetValue(9,out int crownTerminal)) CrownFlyover(crownTerminal);
                 Gateway(coast,false); Gateway(spine,true); Gateway(spine,false); Gateway(wash,false);
 
                 // One uninterrupted carriageway. No node exists opposite B, 11 or S:
@@ -593,6 +688,7 @@ namespace Commute.Simulation
                 city.Streets[expressRoad].Shoulder = 1.45f;
                 trips.ExpressRoad = expressRoad;
                 foreach (var way in ways) Mainlines(way);
+                connectCrown?.Invoke();
                 Turns();
                 trips.Gateways = gates.ToArray();
                 trips.Movements = movements.ToArray();

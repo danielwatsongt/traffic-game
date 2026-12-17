@@ -63,6 +63,21 @@ internal static class ExpressChecks
         Locate(express,600);
         Require(gps.Destination==null && graph.Lanes[gps.ActiveRoute.Legs[^1].DepartureLane].To==graph.Work,
             "restore work");
+        var flyover = graph.Lanes.Single(l=>l.Name?.StartsWith("Exit 9 Crown West",StringComparison.Ordinal)==true);
+        int landing = graph.LegalMovements[flyover.Id].Single();
+        Require(graph.Lanes[landing].Name=="Crown" && graph.Lanes[landing].Side==2 &&
+            graph.FeederLanes[landing].SequenceEqual(new[]{flyover.Id}) &&
+            graph.IsFreewayPort(flyover.To) && graph.Controls[flyover.To]==Control.Merge,
+            "westbound exit needs its own arterial lane");
+        Require(graph.Outgoing[flyover.To].Length==3 && graph.Incoming[flyover.To].Length==3 &&
+            graph.Outgoing[flyover.To].All(id=>graph.FeederLanes[id].Length==1),
+            "forced merge at westbound lane addition");
+        Locate(flyover,100);
+        Require(gps.ActiveRoute.Legs[1].EntryLane==landing,"missed continuous arterial lane");
+        var eastbound = graph.Lanes.Single(l=>l.Name=="Exit 9 Crown East");
+        Locate(eastbound,20);
+        Require(gps.ActiveRoute.Legs.All(l=>l.EntryLane!=flyover.Id) && gps.ActiveRoute.Legs.Count>2,
+            "Crown East fork recovery");
         Console.WriteLine($"Verified routes from committed express to {facilities} parking entrances and {graph.Trips.Places.Count} places.");
 
         // Paired lane followers start at the same station and speed. The
