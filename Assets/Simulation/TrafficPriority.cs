@@ -71,7 +71,7 @@ namespace Commute.Simulation
             if (preferred >= 0) return preferred;
             if (fallback < 0) return -1;
             var onward = Network.Lanes[fallback];
-            var path = TrafficRoute(onward.To, car.Destination, Cost, approach.To);
+            var path = TrafficRoute(onward.To, car.Destination, car.Rig != null ? FreightCost : Cost, approach.To);
             if (path.Length == 0 && onward.To != car.Destination) return -1;
             return ReplanMissedExit(car, fallback, path, car.Destination);
         }

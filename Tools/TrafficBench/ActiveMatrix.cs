@@ -210,8 +210,8 @@ internal static class ActiveMatrix
     public static int Run(RoadNetwork graph, int seed, int seconds, int[] targets, bool replay, int drainSeconds,
         bool parking, int[] traceLanes, string export = null)
     {
-        if (seconds < 1 || seconds > 3600 || targets.Any(v => v < 1) || drainSeconds < 0 || drainSeconds > 3600)
-            throw new ArgumentOutOfRangeException("Use positive targets and 1..3600 measured seconds.");
+        if (seconds < 1 || seconds > 3600 || targets.Any(v => v < 1) || drainSeconds < 0 || drainSeconds > 10800)
+            throw new ArgumentOutOfRangeException("Use positive targets and 1..3600 measured seconds and 0..10800 drain seconds.");
         if (traceLanes.Any(id => (uint)id >= graph.Lanes.Length))
             throw new ArgumentOutOfRangeException(nameof(traceLanes), "Lane ID outside this graph.");
         if (graph.IsBreakwater) Console.WriteLine($"Breakwater package v{BreakwaterManifest.Version} {graph.Manifest.Fingerprint}");
@@ -409,9 +409,9 @@ internal static class ActiveMatrix
                         $"{sim.Drivers.Count(d => d.StoppedTicks > 2400)} stopped over 120s");
             }
             if (drainSeconds > 120)
-                foreach (var d in sim.Drivers.OrderByDescending(d => d.StoppedTicks).Take(15))
+                foreach (var d in sim.Drivers.OrderBy(d => d.StopReason == "Following gap").ThenByDescending(d => d.StoppedTicks).Take(25))
                     Console.WriteLine($"  remaining {d.Id} {d.Kind} {d.Lane}@{d.Along:F1} -> {d.Next} " +
-                        $"goal {d.Destination} scheduled {d.ScheduledTrip} route [{string.Join(",", d.Route.Skip(d.RouteIndex).Take(4))}] " +
+                        $"goal {d.Destination} scheduled {d.ScheduledTrip} prev {d.PreviousLane} change {d.ChangeTick} door {sim.Visits.FirstOrDefault(v=>v.Car==d)?.Goal?.Approach.Id} route [{string.Join(",", d.Route.Skip(d.RouteIndex).Take(4))}] " +
                         $"{d.StoppedTicks * Traffic.Dt:F1}s {d.StopReason} blocker {d.BlockingId}");
             Console.WriteLine($"  drain {drainSeconds}s {before}->{sim.CountedRoadActive} active, " +
                 $"{sim.Drivers.Count(d => d.StoppedTicks > 2400)} stopped over 120s");

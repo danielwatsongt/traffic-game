@@ -78,6 +78,13 @@ internal static class FlowChecks
         if (graph.MovementsConflict(424,426,427,425)) throw new Exception("Milk bend pinches opposing lanes");
         Console.WriteLine($"{graph.Continuous.Count(b => b)} continuous nodes");
         var sim = new Traffic(graph, 197, 0);
+        for (int tick = 0; tick < 960; tick++)
+        {
+            if (sim.Green(graph.Lanes[668]) != sim.Green(graph.Lanes[674]) ||
+                sim.Green(graph.Lanes[668]) && sim.Green(graph.Lanes[872]))
+                throw new Exception("Skew diamond splits West across phases");
+            sim.Step(Array.Empty<Obstacle>());
+        }
         var gps = new Navigation(graph);
         // A last-second lateral move can still continue on Crown without
         // returning to the exact departure lane chosen by the original search.
@@ -96,6 +103,33 @@ internal static class FlowChecks
         Match(226);
         if (gps.RouteRevision != revision || !roads.SequenceEqual(gps.ActiveRoute.Legs.Select(l => graph.Lanes[l.EntryLane].Road)))
             throw new Exception("Ordinary lane change lost the itinerary");
+        foreach (var (id, remaining, next) in new[] { (105,57f,100), (257,76f,406), (295,59f,257),
+            (755,65f,283), (285,65f,756), (367,65f,362) })
+        {
+            var t = new Traffic(graph,197,0) { NaturalWalkers=false };
+            var l = graph.Lanes[id];
+            var car = new Driver { Id=1, Lane=id, Along=l.Length-remaining, Desired=.94f, Headway=2,
+                Destination=graph.Lanes[next].To, Route=new[]{next}, Kind=VehicleKind.Semi };
+            var point=l.At(car.Along,out var h);
+            car.Rig=new FreightRig(l.From,true,1,point,h);
+            t.Drivers.Add(car);
+            for(int i=0;i<1500 && !car.InJunction;i++)t.Step(Array.Empty<Obstacle>());
+            if (!car.InJunction || !graph.AllowsMovement(car.Lane,car.Next) ||
+                graph.Lanes[car.Next].Road != graph.Lanes[next].Road)
+                throw new Exception($"Truck stranded at {id} for {next}: {car.StopReason}");
+        }
+        var merge = new Traffic(graph,311,0) { NaturalWalkers = false };
+        foreach (var (id, next) in new[] { (258,899), (259,901) })
+        {
+            var lane = graph.Lanes[id];
+            float station = lane.Length - 60;
+            var p = lane.At(station, out var heading);
+            merge.Drivers.Add(new Driver { Id=id, Lane=id, Along=station, Desired=.95f, Headway=2,
+                Destination=graph.Lanes[next].To, Route=new[]{next}, Kind=VehicleKind.Semi,
+                Rig=new FreightRig(lane.From,true,1,p,heading) });
+        }
+        for(int i=0;i<2400 && merge.Drivers.Any(d=>d.Lane is 258 or 259);i++) merge.Step(Array.Empty<Obstacle>());
+        if (merge.Drivers.Any(d=>d.Lane is 258 or 259)) throw new Exception("Opposing truck changes blocked");
         Queue(graph, 5);
         Queue(graph, 20);
     }

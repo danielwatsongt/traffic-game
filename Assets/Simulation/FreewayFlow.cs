@@ -61,7 +61,7 @@ namespace Commute.Simulation
             {
                 var departure = Network.Lanes[id];
                 if (Network.PlayerOnly(departure)) continue;
-                var continuation = TrafficRoute(departure.To, car.Destination, Cost, approach.To);
+                var continuation = TrafficRoute(departure.To, car.Destination, car.Rig != null ? FreightCost : Cost, approach.To);
                 if (continuation.Length == 0 && departure.To != car.Destination) continue;
                 return ReplanMissedExit(car, id, continuation, car.Destination);
             }
@@ -110,7 +110,7 @@ namespace Commute.Simulation
                 if (departure.Freeway || Network.PlayerOnly(departure)) continue;
                 foreach (var gate in Network.Trips.Gateways)
                 {
-                    var continuation = TrafficRoute(departure.To, gate.Outbound, Cost, approach.To);
+                    var continuation = TrafficRoute(departure.To, gate.Outbound, car.Rig != null ? FreightCost : Cost, approach.To);
                     if (continuation.Length != 0 || departure.To == gate.Outbound)
                         return ReplanMissedExit(car, id, continuation, gate.Outbound);
                 }

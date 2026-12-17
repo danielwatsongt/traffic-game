@@ -162,7 +162,11 @@ namespace Commute.Simulation
                 return (terminal || Incoming[node].All(id => Lanes[id].From == from.From)) &&
                     from.Side == 0 && to.Side == 0;
 
-            bool through = Continuous[node] || ForwardContinuation(from, to);
+            // An equal-width arterial that bends through a junction carries
+            // parallel turn lanes. The signal still treats these as turns.
+            bool pairedTurn = from.Class == RoadClass.Arterial && to.Class == RoadClass.Arterial &&
+                from.Name == to.Name && Lanes[OutsideLane[from.Id]].Side == Lanes[OutsideLane[to.Id]].Side;
+            bool through = Continuous[node] || pairedTurn || ForwardContinuation(from, to);
             if (through)
                 return to.Side == Math.Min(from.Side, Lanes[OutsideLane[to.Id]].Side);
 
@@ -337,8 +341,23 @@ namespace Commute.Simulation
                 var outline = edges?[lane.To];
                 var a = start + startHeading * handle;
                 var b = end - endHeading * handle;
-                while (!Continuous[lane.To] && outline != null && handle > .15f &&
-                    (!SurfaceHeight(a, nodes[lane.To], outline, out _) || !SurfaceHeight(b, nodes[lane.To], outline, out _)))
+                bool OnDeck()
+                {
+                    if (!Continuous[lane.To])
+                        return SurfaceHeight(a, nodes[lane.To], outline, out _) &&
+                            SurfaceHeight(b, nodes[lane.To], outline, out _);
+                    // Test the curve itself. Tight outer bends can leave the deck
+                    // even when the two lane mouths are correctly supported.
+                    for (int j = 1; j < 32; j++)
+                    {
+                        float t = j / 32f, u = 1 - t;
+                        var sample = start * (u * u * u) + a * (3 * u * u * t) +
+                            b * (3 * u * t * t) + end * (t * t * t);
+                        if (!SurfaceHeight(sample, nodes[lane.To], outline, out _)) return false;
+                    }
+                    return true;
+                }
+                while (outline != null && handle > .15f && !OnDeck())
                 {
                     handle *= .68f;
                     a = start + startHeading * handle;
@@ -634,7 +653,7 @@ namespace Commute.Simulation
             from.At(from.Length, out var a);
             to.At(0, out var b);
             float alignment = Vector3.Dot(a, b);
-            return alignment >= .90f || from.Name == to.Name && alignment > .45f;
+            return alignment >= .85f || from.Name == to.Name && alignment > .45f;
         }
 
         public bool SignalLeftTurn(Lane approach, Lane exit)
