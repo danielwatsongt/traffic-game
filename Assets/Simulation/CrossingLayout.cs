@@ -74,7 +74,7 @@ namespace Commute.Simulation
                     bool Clear(Vector3 p) => Rural(city, r, p) &&
                         Math.Abs(city.GroundAt(p.X, p.Z) - p.Y) < 3;
                     if (Rural(city, r, site.Center) && Clear(site.Point(-18)) && Clear(site.Point(18)) &&
-                        !graph.Rail.Intersects(site.Center, 30))
+                        graph.Rail?.Intersects(site.Center, 30) != true)
                     {
                         Sites.Add(site);
                         continue;

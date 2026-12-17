@@ -58,7 +58,10 @@ namespace Commute.Simulation
 
                 if (i + 1 == route.Legs.Count)
                 {
-                    Add(new RouteManeuver(ManeuverKind.Arrival, ManeuverArrow.Destination, "Work", distance, from.Id, -1));
+                    if (route.Destination?.Facility is { } facility)
+                        distance = Math.Max(0,distance - (from.Length - facility.EntryAlong));
+                    Add(new RouteManeuver(ManeuverKind.Arrival, ManeuverArrow.Destination,
+                        route.Destination?.Name ?? "Work", distance, from.Id, -1));
                     break;
                 }
 
@@ -100,6 +103,40 @@ namespace Commute.Simulation
             bool toHighway = to.Freeway || to.Distributor;
             ManeuverKind kind;
             ManeuverArrow arrow;
+            if (graph.IsBreakwater && graph.Trips.ExpressRoad >= 0)
+            {
+                if (to.Road == graph.Trips.ExpressRoad)
+                    return new RouteManeuver(ManeuverKind.Fork,ManeuverArrow.SlightLeft,
+                        "Express • skips B / 11 / S",distance,from.Id,to.Id,crossing);
+                if (from.Road == graph.Trips.ExpressRoad)
+                    return new RouteManeuver(ManeuverKind.Merge,ManeuverArrow.SlightRight,
+                        "Spine • next 9 Crown",distance,from.Id,to.Id,crossing);
+                if (from.Freeway && graph.FreewayDiverge[from.To])
+                    foreach (int candidate in graph.Outgoing[from.To])
+                        if (graph.Lanes[candidate].Road == graph.Trips.ExpressRoad)
+                            return new RouteManeuver(ManeuverKind.Fork,ManeuverArrow.Straight,
+                                "Spine • local exits",distance,from.Id,to.Id,crossing);
+            }
+            if (graph.IsBreakwater)
+            {
+                if (fromHighway && to.Class == RoadClass.Ramp && (!from.Distributor || !to.Distributor))
+                    return new RouteManeuver(ManeuverKind.Exit, BreakwaterGuides.ForkSide(graph, from, to),
+                        BreakwaterGuides.Destination(graph, from, to), distance, from.Id, to.Id, crossing);
+                if (from.Name == "Narrows" && to.Name != from.Name ||
+                    to.Name?.StartsWith("Exit 9 Crown", StringComparison.Ordinal) == true)
+                    return new RouteManeuver(ManeuverKind.Fork, BreakwaterGuides.ForkSide(graph, from, to),
+                        BreakwaterGuides.Destination(graph, from, to), distance, from.Id, to.Id, crossing);
+                if (control == Control.Signal || control == Control.Priority)
+                {
+                    var signed = BreakwaterGuides.Turn(graph, from, to);
+                    if (signed == ManeuverArrow.Straight && Label(from) == Label(to)) return null;
+                    var instruction = signed == ManeuverArrow.UTurn ? ManeuverKind.UTurn :
+                        to.Class == RoadClass.Ramp ? ManeuverKind.EnterRamp :
+                        signed == ManeuverArrow.Straight ? ManeuverKind.Continue : ManeuverKind.Turn;
+                    string name = to.Class == RoadClass.Ramp ? BreakwaterGuides.Destination(graph, from, to) : Label(to);
+                    return new RouteManeuver(instruction, signed, name, distance, from.Id, to.Id, crossing);
+                }
+            }
             if (IsUTurn(graph, from, to))
             {
                 kind = ManeuverKind.UTurn;

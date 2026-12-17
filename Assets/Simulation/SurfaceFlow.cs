@@ -29,6 +29,10 @@ namespace Commute.Simulation
 
         private bool SurfaceConflict(Driver car, Driver other)
         {
+            // The selected claimant rechecks admission against the same list.
+            // A turning rig excludes other drivers, never its own reservation.
+            if (car == other) return false;
+            if (RigTurning(car) || RigTurning(other)) return true;
             if (car.Lane == other.Lane)
             {
                 if (car.Next == other.Next) return false;
@@ -48,6 +52,7 @@ namespace Commute.Simulation
             if (CanTurnRightOnRed(car, lane)) return float.NegativeInfinity;
             int age = RequiresStop(lane) ? car.SurfaceStopTicks : car.WaitTicks;
             float rank = age - (lane.Length - car.Along - StopSetback(lane)) * 2;
+            if (Network.IsBreakwater && HasRightOfWay(lane)) return 1_000_000 + rank;
             if (HasRightOfWay(lane)) rank += 65;
             if (Network.Controls[lane.To] != Control.Signal || car.WaitTicks >= DrainWaitTicks)
                 return rank;
@@ -61,9 +66,12 @@ namespace Commute.Simulation
 
         private void SelectSurfaceClaims()
         {
+            // Eligibility does not change until ranking is complete. Compute
+            // movement costs once per candidate, not once per comparison.
+            foreach (var candidate in surfaceCandidates) candidate.ClaimRank = SurfaceRank(candidate);
             surfaceCandidates.Sort((a, b) =>
             {
-                int rank = SurfaceRank(b).CompareTo(SurfaceRank(a));
+                int rank = b.ClaimRank.CompareTo(a.ClaimRank);
                 return rank != 0 ? rank : a.Id.CompareTo(b.Id);
             });
             foreach (var car in surfaceCandidates)
@@ -102,6 +110,7 @@ namespace Commute.Simulation
 
         private string SurfaceEligibility(Driver car, Lane lane)
         {
+            if (Network.IsBreakwater && FreightTailInBox(lane.To)) return "Trailer clearing";
             if (!Network.AllowsMovement(lane.Id, car.Next)) return "Turn prohibited from this lane";
             if (BlockedJunctions.Contains(lane.To)) return "Junction blocked";
             if (CrossingBlocked(car, lane)) return "Occupied crossing";
@@ -163,6 +172,8 @@ namespace Commute.Simulation
         private bool YieldsToPriorityTraffic(Driver car, Lane lane)
         {
             var control = Network.Controls[lane.To];
+            if (Network.IsBreakwater && (control == Control.Priority || control == Control.Roundabout))
+                return WaitingForGap(car, lane);
             if ((control != Control.Priority && control != Control.Roundabout) ||
                 HasRightOfWay(lane) || car.WaitTicks >= DrainWaitTicks) return false;
             foreach (int id in Network.Incoming[lane.To])
@@ -194,10 +205,52 @@ namespace Commute.Simulation
             // Allocate storage for moving traffic and vehicles already on their
             // way across. A moving leader at the lane mouth still follows traffic
             // ahead, and need not clear a fixed distance before the next admission.
+            // The first airport roundabout arc is shorter than a tractor and
+            // trailer. It is a through movement, never a place to store a rig.
+            // Require an empty arc and enough space beyond each legal spiral.
+            // Ordinary conflict, gap and tail checks still protect both ends.
+            if (car.Rig != null && exit.Class == RoadClass.Circulating && exit.Length < car.Length)
+            {
+                if (occupancy[receiving].Count != 0 || obstructions[receiving].Count != 0 ||
+                    Network.LegalMovements[receiving].Length == 0) return false;
+                foreach (var other in crossings[node])
+                    if (other.Next == receiving) return false;
+                foreach (var other in surfaceClaims[node])
+                    if (other != car && other.Next == receiving) return false;
+                foreach (int next in Network.LegalMovements[receiving])
+                {
+                    float space = TailClearance + car.Length * .5f + 2.8f;
+                    if (Network.Lanes[next].Length - StopSetback(Network.Lanes[next]) < space) return false;
+                    foreach (var obstacle in obstructions[next])
+                        if (obstacle.End > -3 && obstacle.Start < space) return false;
+                    var ahead = occupancy[next];
+                    if (ahead.Count != 0 && Station(ahead[0], next) - ahead[0].Length * .5f < space) return false;
+                    foreach (var other in crossings[exit.To])
+                        if (other.Next == next) return false;
+                    foreach (var other in surfaceClaims[exit.To])
+                        if (other != car && other.Next == next) return false;
+                }
+                return true;
+            }
+
+            // On short industrial links, a stopped tractor can leave its
+            // trailer in the previous box even though the cab fits. Two such
+            // opposing entries then prevent either junction from clearing.
+            // Reserve the rear clearance plus the standstill following gap.
+            bool shortRig = car.Rig != null && exit.Length < 2 * (FreightRig.Length + TailClearance);
             float required = car.Length + 1.6f;
+            if (shortRig)
+                required = Math.Max(required, TailClearance + car.Length * .5f + 2.8f);
             foreach (var other in occupancy[receiving])
             {
                 float station = Station(other, receiving);
+                if (shortRig)
+                {
+                    // The moving queue can settle at the next stop line.
+                    // Count full bodies, including a leader just past that line.
+                    room = Math.Min(room, station - other.Length * .5f);
+                    break;
+                }
                 if (station >= room) break;
                 if (other.ObservedSpeed < 1)
                 {
@@ -241,6 +294,11 @@ namespace Commute.Simulation
             float desired = SurfaceConnectorSpeed(lane, Network.Lanes[car.Next]) * car.Desired;
             car.TargetSpeed = desired;
             float acceleration = Follow(car, desired, gap, speed);
+            if (car.Rig != null)
+            {
+                movement.At(car.ConnectorT,out var heading);
+                acceleration = car.Rig.Limit(car.Speed,acceleration,heading.Y);
+            }
             car.BrakeReason = acceleration < -.3f ?
                 (float.IsPositiveInfinity(gap) ? "Surface connector speed" : "Connector clearance") : "";
             float progress = Math.Max(0, car.Speed + acceleration * Dt) * Dt;

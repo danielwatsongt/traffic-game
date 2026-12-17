@@ -39,6 +39,7 @@ namespace Commute.Presentation
 
         private string LocalGuidance()
         {
+            if (gps?.Destination != null) return null;
             var lot = traffic.Lot;
             if (lot == null || run.Arrival >= 0) return null;
             if (lot.Exposed)

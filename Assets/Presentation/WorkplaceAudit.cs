@@ -38,6 +38,27 @@ namespace Commute.Presentation
                     return point;
                 }
                 for (int z = 0; z <= 26; z++) Check(0, z, forward, true);
+                if (graph.IsBreakwater)
+                {
+                    var drive = world.MarketApproach;
+                    if (drive.Count < 2) throw new InvalidOperationException("No Market entrance");
+                    for (int i = drive.Count - 1; i >= 0; i--)
+                    {
+                        var point = drive[i];
+                        var heading = Quaternion.LookRotation(i == 0 ? drive[0] - drive[1] : drive[i - 1] - drive[i]);
+                        if (!Physics.Raycast(point + Vector3.up, Vector3.down, out var floor, 1.35f,
+                                PlayerCar.GroundLayers) || floor.collider.gameObject.layer != 9 ||
+                            Mathf.Abs(floor.point.y - point.y) > .12f)
+                            throw new InvalidOperationException($"Market surface {point} object={floor.collider?.name} floor={floor.point}");
+                        foreach (var hit in Physics.OverlapBox(point + Vector3.up * .85f,
+                            new Vector3(1, .66f, 2.1f), heading, ~PlayerCar.GroundLayers, QueryTriggerInteraction.Ignore))
+                            if (hit.attachedRigidbody != player.Body)
+                                throw new InvalidOperationException($"Market blocked by {hit.name} at {point}");
+                        samples++;
+                    }
+                    for (int x = 0; x < 80; x++) Check(x, 11.5f, Quaternion.LookRotation(-CityGeometry.Unity(site.Forward)), true);
+                    Debug.Log($"BREAKWATER workplace access Finch=27 Market={drive.Count} court=80");
+                }
                 var along = Quaternion.LookRotation(CityGeometry.Unity(site.Forward));
                 for (int x = -17; x <= 76; x++) Check(x, Workplace.Aisle, along, true);
                 for (int i = 0; i < site.Capacity; i++)

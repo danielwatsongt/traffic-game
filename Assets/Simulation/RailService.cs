@@ -17,6 +17,7 @@ namespace Commute.Simulation
     {
         public readonly int Id;
         public readonly bool Light;
+        public int Line { get; internal set; }
         public bool Active { get; internal set; }
         public int Direction { get; internal set; }
         public float Center { get; internal set; }
@@ -45,6 +46,8 @@ namespace Commute.Simulation
         public bool Protected => Phase == RailGatePhase.Protected;
         public bool Occupied { get; internal set; }
         public int TrainId { get; internal set; } = -1;
+        public int Claims { get; internal set; }
+        public bool Protects(int id) => (Claims & (1 << id)) != 0;
         public float Arm { get; internal set; }
         public float RemainingSeconds { get; internal set; }
         public float SecondsToClose { get; internal set; } = float.PositiveInfinity;
@@ -81,6 +84,11 @@ namespace Commute.Simulation
         private float Seconds(int due) => Math.Max(0, due - Tick) * Dt;
         private static int Ticks(float seconds) => (int)MathF.Ceiling(seconds / Dt);
 
+        private float[] Stops(RailTrain t) => layout.Breakwater ? layout.LineStations(t.Line) : layout.Stations;
+        private int Terminal(RailTrain t) => layout.Breakwater ? Stops(t).Length - 1 : NorthEnd;
+        private bool Serves(RailTrain t, RailCrossing x) => t.Light == x.Light &&
+            (!layout.Breakwater || t.Line == x.Line || x.Id == "L1" && t.Light);
+
         public RailService(RailLayout layout, int seed, RailSettings settings = null)
         {
             this.layout = layout ?? throw new ArgumentNullException(nameof(layout));
@@ -94,12 +102,13 @@ namespace Commute.Simulation
             for (int i = 0; i <= 1; i++)
             {
                 var t = Trains[i];
+                t.Line = layout.Breakwater ? i + 1 : 1;
                 t.Active = true;
                 t.Direction = i == 0 ? 1 : -1;
                 t.Block = i;
-                t.Station = i == 0 ? 0 : NorthEnd;
+                t.Station = i == 0 ? 0 : Terminal(t);
                 t.Length = LightLength;
-                t.Position = t.Center = layout.Stations[t.Station];
+                t.Position = t.Center = Stops(t)[t.Station];
                 t.Cruise = 18;
             }
 
@@ -142,7 +151,7 @@ namespace Commute.Simulation
                 var crossing = layout.Crossings[i];
                 bool overlaps = false;
                 foreach (var t in Trains)
-                    if (t.Active && t.Light == crossing.Light &&
+                    if (t.Active && Serves(t, crossing) &&
                         Math.Abs(t.Center - crossing.Along) <= t.Length * .5f + crossing.HalfWidth)
                         overlaps = true;
                 Gates[i].Occupied = overlaps;
@@ -174,7 +183,11 @@ namespace Commute.Simulation
                 {
                     // Opposing authority is not transferable until the tail has
                     // left the far portal. Followers reserve a moving block.
-                    if (t.Direction != direction) return null;
+                    if (t.Direction != direction)
+                    {
+                        if (layout.Breakwater) continue;
+                        return null;
+                    }
                     float travel = direction > 0 ? t.Tail : layout.FreightLength - t.Tail;
                     if (travel < -OffMap + FollowingGap + 500) return null;
                 }
@@ -209,7 +222,16 @@ namespace Commute.Simulation
         {
             if (t.Station < 0 || Tick < t.ReadyTick) return;
             if (OrderFor(t) is { } order && Tick < order.Resume) return;
-            if (t.Station == 0 || t.Station == NorthEnd)
+            if (layout.Breakwater && t.Direction < 0 && t.Station > 0)
+            {
+                // Do not enter the shared trunk behind an opposing branch movement
+                // until the next station block (including terminal crossover) clears.
+                var peer = Trains[1 - t.Id];
+                if (t.Station == 4 && peer.Direction < 0 && peer.Center > Stops(t)[2] &&
+                    peer.Center < Stops(t)[3] + 150) return;
+                if (t.Station == 1 && peer.Center < Stops(t)[0] + 170) return;
+            }
+            if (t.Station == 0 || t.Station == Terminal(t))
             {
                 bool north = t.Station == 0;
                 if (!priority && Tick < (north ? northDue : southDue)) return;
@@ -218,7 +240,7 @@ namespace Commute.Simulation
                 if (north) northDue = next;
                 else southDue = next;
             }
-            else if (t.Station == PassingStation)
+            else if (!layout.Breakwater && t.Station == PassingStation)
             {
                 // Each direction has its own berth. Arrival has already
                 // released the inbound block, so neither train can hold a
@@ -242,11 +264,11 @@ namespace Commute.Simulation
 
         private void Arrive(RailTrain t)
         {
-            t.Position = t.Center = layout.Stations[t.Destination];
+            t.Position = t.Center = Stops(t)[t.Destination];
             t.Speed = 0;
             t.Station = t.Destination;
             t.ReadyTick = Tick + Ticks(Math.Clamp(Settings.LightDwell, 4, 45));
-            if (t.Station != PassingStation) return;
+            if (layout.Breakwater || t.Station != PassingStation) return;
             // The entire consist fits on the parallel portion before the
             // interlocking transfers the token for either single-track block.
             if (t.Block == 0) SouthBlock = -1;
@@ -274,12 +296,12 @@ namespace Commute.Simulation
             float due = float.PositiveInfinity;
             gate.OpenForecastSeconds = 0;
             float tailTime = 0;
-            int train = -1;
+            int train = -1, claims = 0;
             foreach (var t in Trains)
             {
-                if (!t.Active || t.Light != x.Light || t.Station >= 0) continue;
+                if (!t.Active || !Serves(t, x) || t.Station >= 0) continue;
                 // A dwelling train never reserves a gate beyond the station.
-                if (t.Light && (layout.Stations[t.Destination] - x.Along) * t.Direction < 0) continue;
+                if (t.Light && (Stops(t)[t.Destination] - x.Along) * t.Direction < 0) continue;
                 float clear = (x.Along - t.Tail) * t.Direction + x.HalfWidth;
                 if (clear < 0) continue;
                 float enter = (x.Along - t.Nose) * t.Direction - x.HalfWidth;
@@ -292,11 +314,14 @@ namespace Commute.Simulation
                     if (due <= 60)
                         gate.OpenForecastSeconds = ArrivalTime(t, clear) + TailBuffer + Raise;
                 }
-                if (eta > warning && gate.TrainId != t.Id) continue;
+                if (eta > warning && gate.TrainId != t.Id && !(layout.Breakwater &&
+                    (gate.Protects(t.Id) || gate.Closed && eta <= warning + TailBuffer + Raise))) continue;
+                claims |= 1 << t.Id;
                 train = t.Id;
                 tailTime = Math.Max(tailTime, ArrivalTime(t, clear));
             }
 
+            gate.Claims = claims;
             if (train >= 0)
             {
                 if (gate.Phase == RailGatePhase.Open || gate.Phase == RailGatePhase.Raising)
@@ -312,6 +337,7 @@ namespace Commute.Simulation
                     gate.Phase = gate.Arm >= 1 ? RailGatePhase.Protected : RailGatePhase.Lowering;
                 }
                 gate.RemainingSeconds = tailTime + TailBuffer + Raise;
+                if (layout.Breakwater) gate.OpenForecastSeconds = gate.RemainingSeconds;
             }
             else if (gate.Closed)
             {
@@ -330,7 +356,7 @@ namespace Commute.Simulation
         private void Move(RailTrain t)
         {
             float brake = t.Light ? LightBrake : FreightBrake;
-            float station = t.Light ? (layout.Stations[t.Destination] - t.Center) * t.Direction : float.PositiveInfinity;
+            float station = t.Light ? (Stops(t)[t.Destination] - t.Center) * t.Direction : float.PositiveInfinity;
             float stop = station;
             float limit = t.Cruise;
             var order = OrderFor(t);
@@ -339,7 +365,7 @@ namespace Commute.Simulation
             for (int i = 0; i < Gates.Length; i++)
             {
                 var x = layout.Crossings[i];
-                if (x.Light != t.Light || Gates[i].Protected) continue;
+                if (!Serves(t, x) || Gates[i].Protected) continue;
                 float beyond = (x.Along - t.Nose) * t.Direction - x.HalfWidth;
                 if (beyond < 0 || beyond > station) continue;
                 var g = Gates[i];
@@ -359,8 +385,16 @@ namespace Commute.Simulation
                     limit = Math.Min(30, MathF.Sqrt(t.Cruise * t.Cruise + 1.6f * approach));
                 if (departed > 0) limit = 30;
                 var other = Trains[t.Id == 2 ? 3 : 2];
-                if (other.Active && (other.Center - t.Center) * t.Direction > 0)
+                if (other.Active && other.Direction == t.Direction && (other.Center - t.Center) * t.Direction > 0)
                     stop = Math.Min(stop, Math.Max(0, (other.Tail - t.Nose) * t.Direction - FollowingGap));
+            }
+
+            if (layout.Breakwater && t.Light)
+            {
+                var other = Trains[1 - t.Id];
+                if (t.Direction == other.Direction && t.Center <= Stops(t)[3]+200 &&
+                    other.Center <= Stops(other)[3]+200 && (other.Center-t.Center)*t.Direction > 0)
+                    stop = Math.Min(stop, Math.Max(0, (other.Tail-t.Nose)*t.Direction-100));
             }
 
             // Trapezoidal integration. Solve for the largest next speed that

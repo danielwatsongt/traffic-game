@@ -26,12 +26,28 @@ namespace Commute.Gameplay
             red = Tint(world.Paint, new Color(1, .035f, .015f));
             orange = Tint(world.Paint, new Color(.97f, .36f, .075f));
             glass = Tint(world.Dark, new Color(.055f, .13f, .17f));
-            BuildLine(false);
-            BuildLine(true);
-            for (int i = 0; i < layout.Stations.Length; i++)
+            if (layout.Breakwater)
             {
-                Platform(i, 1);
-                if (i == 1) Platform(i, -1);
+                for (int line = 0; line < layout.Lines; line++)
+                {
+                    BuildLine(line != 0, line);
+                    var stops = layout.LineStations(line);
+                    for (int i = line == 2 ? 4 : 0; i < stops.Length; i++)
+                    {
+                        Platform(i, 1, line);
+                        Platform(i, -1, line);
+                    }
+                }
+            }
+            else
+            {
+                BuildLine(false);
+                BuildLine(true);
+                for (int i = 0; i < layout.Stations.Length; i++)
+                {
+                    Platform(i, 1);
+                    if (i == 1) Platform(i, -1);
+                }
             }
             for (int i = 0; i < layout.Crossings.Length; i++) BuildCrossing(graph, i);
         }
@@ -70,25 +86,33 @@ namespace Commute.Gameplay
             go.AddComponent<MeshCollider>().sharedMesh = mesh;
         }
 
-        private void BuildLine(bool electric)
+        private Vector3 OnLine(int line, float s, int track = 0) =>
+            CityGeometry.Unity(layout.LinePoint(line, s, track)) + Vector3.up * City.RoadHeight;
+
+        private void BuildLine(bool electric, int line = -1)
         {
+            bool cityLine = line >= 0;
+            Vector3 Sample(float s) => cityLine ? OnLine(line, s) : At(electric, s);
             var slab = new Batch();
             var panels = new Batch();
             var rails = new Batch();
             var ties = new Batch();
             var shoulders = new Batch();
             var soffit = new Batch();
-            var crossings = layout.Crossings.Where(g => g.Light == electric).ToArray();
+            var crossings = layout.Crossings.Where(g => cityLine ? g.Line == line : g.Light == electric).ToArray();
             float start = electric ? 0 : -1700;
-            float end = electric ? layout.LightLength : layout.FreightLength + 1700;
+            // The two urban routes share the same infrastructure up to Crown.
+            // Their fillets start 105 m before the downtown divergence control.
+            if (line == 2) start = Mathf.Max(0, layout.LineStations(2)[3] - 105);
+            float end = cityLine ? layout.LineLength(line) + (electric ? 0 : 1700) : electric ? layout.LightLength : layout.FreightLength + 1700;
             float nextPier = 0;
             var up = Vector3.up;
 
             (Vector3 p, Vector3 right, float width, float loop, float panel) Section(float s)
             {
-                var p = At(electric, s);
-                var right = Vector3.Cross(up, At(electric, s + 1) - At(electric, s - 1)).normalized;
-                float loop = electric ? layout.LoopOffset(s) : 0;
+                var p = Sample(s);
+                var right = Vector3.Cross(up, Sample(s + 1) - Sample(s - 1)).normalized;
+                float loop = cityLine ? Vector3.Distance(OnLine(line, s, 1), p) : electric ? layout.LoopOffset(s) : 0;
                 float gap = float.MaxValue;
                 foreach (var crossing in crossings)
                     gap = Mathf.Min(gap, Mathf.Abs(s - crossing.Along) - crossing.HalfWidth);
@@ -97,8 +121,8 @@ namespace Commute.Gameplay
                 return (p, right, (electric ? 2.1f : 2.45f) + loop, loop, gap);
             }
 
-            float spanStart = 2 * Mathf.Round(layout.DistanceAtZ(electric, electric ? 12 : 610) / 2);
-            float spanEnd = 2 * Mathf.Round(layout.DistanceAtZ(electric, electric ? 760 : 1410) / 2);
+            float spanStart = cityLine ? 0 : 2 * Mathf.Round(layout.DistanceAtZ(electric, electric ? 12 : 610) / 2);
+            float spanEnd = cityLine ? end : 2 * Mathf.Round(layout.DistanceAtZ(electric, electric ? 760 : 1410) / 2);
             var a = Section(start);
             for (float s = start; s < end; s += 2)
             {
@@ -106,8 +130,10 @@ namespace Commute.Gameplay
                 var b = Section(to);
                 var mid = (a.p + b.p) * .5f;
                 var dir = b.p - a.p;
-                bool bridge = s >= spanStart && s < spanEnd;
                 bool panel = Mathf.Min(a.panel, b.panel) < 1;
+                float surface = cityLine ? world.GroundAt(mid.x, mid.z) : 0;
+                bool bridge = cityLine ? !panel && mid.y - surface > 3 : s >= spanStart && s < spanEnd;
+                bool buried = cityLine && surface - mid.y > 5;
                 var left = a.p - a.right * a.width;
                 var right = a.p + a.right * a.width;
                 var nextLeft = b.p - b.right * b.width;
@@ -124,7 +150,12 @@ namespace Commute.Gameplay
                         // Leave the freeway and creek openings clear, including both carriageways.
                         bool clear = electric ? mid.z < 240 || mid.z > 329 :
                             (mid.z < 944 || mid.z > 1030) && (mid.z < 1115 || mid.z > 1220);
-                        float ground = world.GroundAt(mid.x, mid.z);
+                        if (cityLine)
+                        {
+                            clear = world.RailSupportClear(mid, surface);
+                            nextPier = s + 10;
+                        }
+                        float ground = cityLine ? surface : world.GroundAt(mid.x, mid.z);
                         float height = mid.y - ground;
                         if (clear && height > 1)
                         {
@@ -135,7 +166,7 @@ namespace Commute.Gameplay
                     }
                     // Overlap adjacent parapets at each joint. The clear width is less
                     // than the combined train and player widths, on both single tracks.
-                    if ((s - spanStart) % 8 == 0)
+                    if (!cityLine && (s - spanStart) % 8 == 0)
                     {
                         var finish = At(electric, Mathf.Min(s + 8, spanEnd));
                         var q = Quaternion.LookRotation(finish - a.p);
@@ -148,7 +179,7 @@ namespace Commute.Gameplay
                         }
                     }
                 }
-                else
+                else if (!buried && !(cityLine && panel))
                 {
                     // Taper the formation down to the excavated ground. Keep the road
                     // approaches unobstructed where they run across this embankment.
@@ -206,13 +237,42 @@ namespace Commute.Gameplay
             return go.transform;
         }
 
-        private void Platform(int station, int side)
+        private void Platform(int station, int side, int line = -1)
         {
-            float s = layout.Stations[station];
-            var platform = new GameObject(new[] { "South Gardens", "Midtown Market", "Bench Rise", "Work Square" }[station]).transform;
+            Vector3 Sample(float d) => line < 0 ? At(true, d, side) : OnLine(line, d, side);
+            float s = line < 0 ? layout.Stations[station] : layout.LineStations(line)[station];
+            string name = line < 0 ? new[] { "South Gardens", "Midtown Market", "Bench Rise", "Work Square" }[station] :
+                station < 4 ? new[] { "Airport", "Hotels", "Arena", "Crown" }[station] :
+                line == 1 ? new[] { "Oaks", "Bowl" }[station - 4] :
+                new[] { "East", "Milk median", "Summit" }[station - 4];
+            var platform = new GameObject(name).transform;
             platform.SetParent(root, false);
-            platform.SetPositionAndRotation(At(true, s, side), Quaternion.LookRotation(
-                At(true, s + 18, side) - At(true, s - 18, side)));
+            if (line >= 0)
+            {
+                // Follow the track through curves. A single long rectangle
+                // crosses the swept train envelope on the inside of a bend.
+                for (int i = -5; i <= 5; i++)
+                {
+                    var a = Sample(s + 4 * i - 2);
+                    var b = Sample(s + 4 * i + 2);
+                    var section = new GameObject("Platform section").transform;
+                    section.SetParent(platform, false);
+                    section.SetPositionAndRotation((a + b) * .5f, Quaternion.LookRotation(b - a));
+                    float length = Vector3.Distance(a, b) + .16f;
+                    Box("Station platform", new Vector3(3.66f * side, -.2f, 0),
+                        new Vector3(3.25f, 1.24f, length), world.Concrete, section);
+                    Box("Safety stripe", new Vector3(2.38f * side, .431f, 0),
+                        new Vector3(.16f, .02f, length), world.Stripe, section, false);
+                    if (Mathf.Abs(i) > 2) continue;
+                    if (i % 2 == 0)
+                        Box("Shelter post", new Vector3(4.55f * side, 1.94f, 0),
+                            new Vector3(.17f, 3.1f, .17f), world.Dark, section);
+                    Box("Shelter canopy", new Vector3(4.01f * side, 3.5f, 0),
+                        new Vector3(3.1f, .24f, length), line == 1 ? world.Paint : glass, section);
+                }
+                return;
+            }
+            platform.SetPositionAndRotation(Sample(s), Quaternion.LookRotation(Sample(s + 18) - Sample(s - 18)));
             Box("Station platform", new Vector3(3.42f * side, -.2f, 0), new Vector3(3.25f, 1.24f, 44), world.Concrete, platform);
             Box("Safety stripe", new Vector3(2.1f * side, .431f, 0), new Vector3(.16f, .02f, 44), world.Stripe, platform, false);
             for (int i = -1; i <= 1; i++)

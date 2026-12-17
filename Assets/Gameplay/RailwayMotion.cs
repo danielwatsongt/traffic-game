@@ -165,8 +165,9 @@ namespace Commute.Gameplay
                     int facing = train.Light ? 1 : train.Direction;
                     float center = train.Center + train.Direction * train.Speed * residual +
                         facing * (train.Length * .5f - (j + .5f) * length);
-                    var start = At(train.Light, center - length / 2, train.Direction);
-                    var end = At(train.Light, center + length / 2, train.Direction);
+                    int line = layout.Breakwater ? train.Line : train.Light ? 1 : 0;
+                    var start = OnLine(line, center - length / 2, train.Direction);
+                    var end = OnLine(line, center + length / 2, train.Direction);
                     var position = (start + end) * .5f;
                     var rotation = Quaternion.LookRotation((end - start) * facing);
                     if (created || reset || !body.gameObject.activeSelf)

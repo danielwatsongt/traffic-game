@@ -12,7 +12,7 @@ namespace Commute.Gameplay
             string key = car.Character?.Id ?? (car.Kind switch
             {
                 VehicleKind.Bike => "@bike", VehicleKind.Police => "@police",
-                VehicleKind.Truck => "@truck", _ => "@car"
+                VehicleKind.Truck => "@truck", VehicleKind.Semi => "@semi", _ => "@car"
             });
             if (!pools.TryGetValue(key, out var pool)) pools.Add(key, pool = new Stack<View>());
             return pool;
@@ -110,6 +110,17 @@ namespace Commute.Gameplay
 
         private void DressVehicle(GameObject vehicle, Driver car)
         {
+            if (car.Kind == VehicleKind.Semi)
+            {
+                DressSemi(vehicle);
+                return;
+            }
+            if (traffic.Network.IsBreakwater && car.Kind==VehicleKind.Car &&
+                car.Character?.Style!=DrivingStyle.Indecisive)
+            {
+                Part("Left flasher", -.38f,.27f,-.505f,.17f,.15f,.016f,Paint(0xff9914));
+                Part("Right flasher", .38f,.27f,-.505f,.17f,.15f,.016f,Paint(0xff9914));
+            }
             if (car.Character == null && car.Kind == VehicleKind.Car)
             {
                 geometry.AddVehicleTrim(vehicle, false);

@@ -172,6 +172,7 @@ namespace Commute.Simulation
 
         public void MarkArrived()
         {
+            routing.Destination = null;
             RouteRevision++;
             arrived = true;
             ClearRecovery();
@@ -190,6 +191,8 @@ namespace Commute.Simulation
                 plans[index] is { } path ? RouteGuidance.Describe(path).upcoming : null;
             if (!maneuver.HasValue) return "Finding a route";
             var next = maneuver.Value;
+            if (next.Kind == ManeuverKind.Arrival && Destination != null)
+                return Destination.Name + (Destination.Facility == null ? " ahead" : " entrance ahead");
             if (next.Kind == ManeuverKind.Arrival) return graph.Workplace == null
                 ? "Work ahead - slow into arrival area" : "Work ahead - follow signs for employee parking";
             string side = next.Arrow is ManeuverArrow.Left or ManeuverArrow.SlightLeft ? "left" : "right";
@@ -336,7 +339,7 @@ namespace Commute.Simulation
             var visited = new HashSet<int>();
             foreach (var leg in legs)
                 if (!visited.Add(graph.Lanes[leg.EntryLane].From)) return null;
-            return new PlayerRoute(graph, Array.AsReadOnly(legs), active.StartAlong, active.FirstConnectorRemaining);
+            return new PlayerRoute(graph, Array.AsReadOnly(legs), active.StartAlong, active.FirstConnectorRemaining, Destination);
         }
 
         private PlayerRoute Search(RoutePreference? preference) =>
@@ -345,13 +348,15 @@ namespace Commute.Simulation
         // Rebase a candidate to the latest updated pose without selecting it.
         public PlayerRoute RevalidateRoute(PlayerRoute route)
         {
-            if (route == null || route.Network != graph || currentLane < 0 || arrived) return null;
+            if (route == null || route.Network != graph || route.Destination != Destination ||
+                currentLane < 0 || arrived) return null;
+            if (PassedDoor(route)) return null;
             var first = route.Legs[0];
             if (laneChange is { } progress)
             {
                 if (first.LaneChanges.Count == 0 || !first.LaneChanges[0].Equals(progress.change)) return null;
                 return route.StartAlong == progress.along ? route :
-                    new PlayerRoute(graph, route.Legs, progress.along, -1);
+                    new PlayerRoute(graph, route.Legs, progress.along, -1, Destination);
             }
             int next = route.Legs.Count > 1 ? route.Legs[1].EntryLane : -1;
             if (connectorTarget >= 0)
@@ -372,12 +377,13 @@ namespace Commute.Simulation
             if (leg == null) return null;
             if (leg == first)
                 return route.FirstConnectorRemaining < 0 && route.StartAlong == currentAlong ? route :
-                    new PlayerRoute(graph, route.Legs, currentAlong, -1);
+                    new PlayerRoute(graph, route.Legs, currentAlong, -1, Destination);
             return Rebase(route, 0, leg);
         }
 
         private PlayerRoute FollowFreeway(PlayerRoute route)
         {
+            if (PassedDoor(route)) return null;
             var legs = route.Legs;
             int skip = SameRoad(currentLane, legs[0].EntryLane) ? 0 : 1;
             if (skip >= legs.Count || !SameRoad(currentLane, legs[skip].EntryLane)) return null;
@@ -396,7 +402,7 @@ namespace Commute.Simulation
                 start++;
             }
             if (!Connect(start, entry)) return null;
-            return new PlayerRoute(graph, Array.AsReadOnly(path), currentAlong, connectorRemaining);
+            return new PlayerRoute(graph, Array.AsReadOnly(path), currentAlong, connectorRemaining, Destination);
 
             bool Connect(int index, int lane)
             {
@@ -542,7 +548,7 @@ namespace Commute.Simulation
             var legs = new PlayerRouteLeg[route.Legs.Count - skip];
             legs[0] = first;
             for (int i = 1; i < legs.Length; i++) legs[i] = route.Legs[i + skip];
-            return new PlayerRoute(graph, Array.AsReadOnly(legs), currentAlong, connectorRemaining);
+            return new PlayerRoute(graph, Array.AsReadOnly(legs), currentAlong, connectorRemaining, Destination);
         }
 
         private void SetPlan(int index, PlayerRoute route)

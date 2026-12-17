@@ -58,13 +58,16 @@ namespace Commute.Simulation
         public float StartAlong { get; }
         // Nonnegative when the first leg's lane and approach delay have already been passed.
         public float FirstConnectorRemaining { get; }
+        public RouteDestination Destination { get; }
 
-        internal PlayerRoute(RoadNetwork network, IReadOnlyList<PlayerRouteLeg> legs, float along, float connectorRemaining)
+        internal PlayerRoute(RoadNetwork network, IReadOnlyList<PlayerRouteLeg> legs, float along,
+            float connectorRemaining, RouteDestination destination = null)
         {
             Network = network;
             Legs = legs;
             StartAlong = along;
             FirstConnectorRemaining = connectorRemaining;
+            Destination = destination;
         }
     }
 
@@ -72,6 +75,7 @@ namespace Commute.Simulation
     // followed by a single legal connector. NPCs continue to use RoadNetwork.Route.
     internal sealed class PlayerRouting
     {
+        internal RouteDestination Destination { get; set; }
         private const float ChangeSeconds = 1.8f;
         private const float JunctionClearance = 12;
         private const float QueueHeadwaySeconds = 2;
@@ -196,7 +200,8 @@ namespace Commute.Simulation
             return distance / speed;
         }
 
-        private float LegSeconds(TrafficSample sample, PlayerRouteLeg leg, float along, int next, float elapsed)
+        private float LegSeconds(TrafficSample sample, PlayerRouteLeg leg, float along, int next, float elapsed,
+            RouteDestination destination)
         {
             float seconds = 0;
             foreach (var change in leg.LaneChanges)
@@ -209,7 +214,9 @@ namespace Commute.Simulation
                 along = change.TargetAlong;
             }
             int departure = leg.DepartureLane;
-            seconds += LaneSeconds(sample, departure, graph.Lanes[departure].Length - along, next >= 0, along, elapsed + seconds);
+            float end = next < 0 && destination?.Facility != null
+                ? destination.Facility.EntryAlong : graph.Lanes[departure].Length;
+            seconds += LaneSeconds(sample, departure, Math.Max(0,end - along), next >= 0, along, elapsed + seconds);
             if (next >= 0) seconds += ConnectorSeconds(departure, next, graph.Movement(departure, next).Length);
             return seconds;
         }
@@ -224,7 +231,7 @@ namespace Commute.Simulation
                 if (i == 0 && route.FirstConnectorRemaining >= 0)
                     seconds += ConnectorSeconds(leg.DepartureLane, next, route.FirstConnectorRemaining);
                 else
-                    seconds += LegSeconds(sample, leg, i == 0 ? route.StartAlong : 0, next, seconds);
+                    seconds += LegSeconds(sample, leg, i == 0 ? route.StartAlong : 0, next, seconds, route.Destination);
             }
             return seconds;
         }
@@ -291,19 +298,21 @@ namespace Commute.Simulation
                         legs.Add(previous[state].leg);
                     if (connectorTarget >= 0) legs.Add(new PlayerRouteLeg(lane, lane, PlayerRouteLeg.NoChanges));
                     legs.Reverse();
-                    return new PlayerRoute(graph, legs.AsReadOnly(), connectorTarget >= 0 ? along : start, connectorRemaining);
+                    return new PlayerRoute(graph, legs.AsReadOnly(), connectorTarget >= 0 ? along : start,
+                        connectorRemaining, Destination);
                 }
                 bool first = current.state == root;
                 int id = first ? entry : current.state;
                 float station = first ? start : 0;
                 var options = first && laneChange is { } progress
                     ? ContinueLaneChange(progress.change) : Departures(id, station);
-                if (graph.Lanes[id].To == graph.Work)
+                if (graph.Lanes[id].To == (Destination?.Node ?? graph.Work))
                 {
                     // A final lane change may be needed to turn from Work into the lot street.
                     foreach (var option in options)
                     {
-                        if (graph.Workplace != null &&
+                        if (Destination != null && !Destination.CanReachDoor(option,station)) continue;
+                        if (Destination == null && graph.Workplace != null &&
                             !graph.AllowsMovement(option.DepartureLane, graph.Workplace.Approach.Id)) continue;
                         Relax(goal, option, -1);
                         break;
@@ -319,7 +328,7 @@ namespace Commute.Simulation
                     int reversals = current.returns;
                     if (next >= 0 && turnsBack.Contains((leg.DepartureLane, next))) reversals++;
                     if (reversals > returns[state]) return;
-                    float travel = LegSeconds(sample, leg, station, next, arrival[current.state]);
+                    float travel = LegSeconds(sample, leg, station, next, arrival[current.state], Destination);
                     float cost = current.cost + travel * Weight(graph.Lanes[id], preference);
                     if (reversals == returns[state] && cost >= distance[state]) return;
                     // A series of turns around the block can serve as an

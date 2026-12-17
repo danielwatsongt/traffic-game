@@ -47,6 +47,7 @@ namespace Commute.Gameplay
         public const float VehicleMass = 1320;
         public const int SidewalkLayer = 11;
         public const int GroundLayers = (1 << 8) | (1 << 9) | (1 << 10) | (1 << SidewalkLayer);
+        private readonly float[] sandContact = new float[4];
         private readonly float[] sidewalkContact = new float[4];
         private readonly WheelCollider[] wheels = new WheelCollider[4];
         private readonly float[] looseContact = new float[4], grassContact = new float[4];
@@ -198,6 +199,9 @@ namespace Commute.Gameplay
                     grassContact[i] = Mathf.MoveTowards(grassContact[i], layer == 8 ? 1 : 0, blend);
                     looseContact[i] = Mathf.MoveTowards(looseContact[i], layer == 10 ? 1 : 0, blend);
                     sidewalkContact[i] = Mathf.MoveTowards(sidewalkContact[i], layer == SidewalkLayer ? 1 : 0, blend);
+                    float resistance = layer == 10 && hit.collider.TryGetComponent<BeachSand>(out _)
+                        ? Mathf.Lerp(1, .65f, Mathf.Clamp01(hit.point.y)) : 0;
+                    sandContact[i] = Mathf.MoveTowards(sandContact[i], resistance, blend);
                     if (layer == 8) TiresOnGrass++;
                 }
                 float grass = grassContact[i], loose = Mathf.Min(looseContact[i], 1 - grass);
@@ -207,6 +211,9 @@ namespace Commute.Gameplay
                     Settings.LooseSpeed * loose + Settings.SidewalkSpeed * sidewalk;
                 float torque = asphalt + Settings.GrassTorque * grass + Settings.LooseTorque * loose +
                     Settings.SidewalkTorque * sidewalk;
+                float sand = sandContact[i] * loose;
+                torque *= 1 - .42f * sand;
+                speedLimit *= 1 - .58f * sand;
                 float offRoad = grass + loose + sidewalk;
                 float overspeed = Mathf.Clamp01((Speed - speedLimit) / 4) * offRoad;
                 wheel.motorTorque = (front ? .74f : .37f) * direction * Settings.Torque * throttle *
@@ -214,6 +221,7 @@ namespace Commute.Gameplay
                 wheel.brakeTorque = Settings.Brake * (brake + (throttle < .01f && Speed < .45f ? .12f : 0)
                     + (!front && handbrake ? 1.4f : 0) + overspeed * .11f);
                 float surface = asphalt + Settings.GrassGrip * grass + Settings.LooseGrip * loose + Settings.SidewalkGrip * sidewalk;
+                surface *= 1 - .3f * sand;
                 var longitudinal = wheel.forwardFriction;
                 longitudinal.stiffness = Settings.Grip * surface;
                 wheel.forwardFriction = longitudinal;
@@ -276,6 +284,7 @@ namespace Commute.Gameplay
             direction = 1;
             handbrake = false;
             Array.Clear(looseContact, 0, looseContact.Length);
+            Array.Clear(sandContact, 0, sandContact.Length);
             Array.Clear(grassContact, 0, grassContact.Length);
             Array.Clear(sidewalkContact, 0, sidewalkContact.Length);
             TiresOnGrass = 0;

@@ -39,6 +39,7 @@ namespace Commute.Presentation
         [SerializeField, Min(0)] private float offerCooldown = 30;
         [SerializeField, Min(0)] private float offerExpiry = 12;
         [SerializeField, Min(0)] private float offerLeadTime = 5;
+        private int nextWaterCheck;
         private string recentRecovery;
         private float recoveryNotice;
         private static readonly string[] RouteLabels = { "Arterial", "Freeway", "Backroads" };
@@ -62,6 +63,20 @@ namespace Commute.Presentation
         private string seedEntry;
         private static int nextSeed;
         private static int nextDemand;
+        private static bool breakwater;
+
+        // Old automation retains its original fixture. Fresh Windows launches use the
+        // greenfield world. -breakwater is explicit for both editor and player probes.
+        internal static bool UseBreakwater(string[] args, bool standalone)
+        {
+            if (args.Any(a => a is "-commute-sprint-0" or "-commute-sprint-1" or "-commute-sprint-2" or "-commute-legacy"))
+                return false;
+            if (args.Contains("-breakwater")) return true;
+            return standalone && !args.Any(a => a is "-commute-audit" or "-commute-drive" or
+                "-commute-repro-at" or "-commute-movement" or "-commute-smoke" or "-commute-reverse" or
+                "-commute-lot-drive" or "-commute-lot-check" or "-commute-rail-check" or
+                "-commute-parking-audit" or "-commute-incident-audit" or "-commute-street-audit");
+        }
         private static bool provingGround;
         private static Vector3 destination;
         private int seed, demand;
@@ -73,7 +88,8 @@ namespace Commute.Presentation
         private int lastAuditEvent;
         private Vector3 auditCameraPosition, auditCameraTarget;
         private string auditCaptures;
-        private double auditStart;
+        private double auditStart, auditReady;
+        private int auditMinActive=int.MaxValue, auditBelowTarget;
         private readonly float[] auditFrameTimes = new float[2048];
         private int requestedRate;
         private double pumpClock, stepDebt;
@@ -104,9 +120,10 @@ namespace Commute.Presentation
         {
             nextSeed = 197;
             bool fixture = Environment.GetCommandLineArgs().Any(arg => arg == "-commute-sprint-0" || arg == "-commute-sprint-1");
-            lightDemand = fixture ? 100 : 1000;
-            nextDemand = normalDemand = fixture ? 300 : 3000;
-            heavyDemand = fixture ? 700 : 5000;
+            breakwater = UseBreakwater(Environment.GetCommandLineArgs(), !Application.isEditor);
+            lightDemand = fixture ? 100 : breakwater ? 3000 : 1000;
+            nextDemand = normalDemand = fixture ? 300 : breakwater ? 5000 : 3000;
+            heavyDemand = fixture ? 700 : breakwater ? 10000 : 5000;
             corridorDemand = .78f;
             smokePhase = 0;
             provingGround = Environment.GetCommandLineArgs().Contains("-commute-smoke");
@@ -153,12 +170,13 @@ namespace Commute.Presentation
                 auditTicks = Mathf.Clamp(seconds, 5, 3600) * 20 + 600;
             bool audit = auditTicks > 0;
             demand = int.TryParse(Argument("-commute-density"), out int requested)
-                ? Mathf.Clamp(requested, 0, 5000) : nextDemand;
-            if (args.Contains("-commute-rail-check") || args.Contains("-commute-lot-check")) demand = 0;
+                ? Mathf.Clamp(requested, 0, 10000) : nextDemand;
+            bool coastCheck = breakwater && args.Contains("-commute-coast-check");
+            if (coastCheck || args.Contains("-commute-rail-check") || args.Contains("-commute-lot-check")) demand = 0;
             testing = provingGround;
             seedEntry = seed.ToString();
             bool legacy = args.Contains("-commute-sprint-0");
-            bool interactive = !validateDrive && !audit && !reproduction && !testing &&
+            bool interactive = !coastCheck && !validateDrive && !audit && !reproduction && !testing &&
                 !args.Contains("-commute-smoke") && !args.Contains("-commute-rail-check") &&
                 !args.Contains("-commute-lot-check");
             // Clear every frame from the first yield. Until Start, never render
@@ -171,7 +189,7 @@ namespace Commute.Presentation
             view.farClipPlane = 1700;
             if (interactive)
             {
-                Setup = new CommuteSetup();
+                Setup = new CommuteSetup { Breakwater = breakwater };
                 if (int.TryParse(Argument("-commute-intensity"), out int initial))
                     Setup.Preview.Command("Intensity", value: initial);
                 OpenSetup();
@@ -206,7 +224,8 @@ namespace Commute.Presentation
                     (city.Home, city.Work) = (city.Work, city.Home);
                 graph = city.Bake();
             }
-            City Generate() => sprintOne ? City.BuildingTheCity(worldSeed, blocks, frontage) :
+            City Generate() => breakwater ? City.Breakwater(worldSeed, frontage) :
+                sprintOne ? City.BuildingTheCity(worldSeed, blocks, frontage) :
                 City.FreewayRevolution(worldSeed, frontage);
             if (!pathRequested && !args.Contains("-commute-reverse"))
             {
@@ -214,6 +233,17 @@ namespace Commute.Presentation
                 graph.Workplace = Workplace.Find(city, graph, capacity);
                 if (int.TryParse(Argument("-commute-occupied"), out int occupied)) parkingOccupancy = occupied;
                 doublePark = args.Contains("-commute-double-park");
+            }
+            if (city.IsBreakwater)
+            {
+                visitPlaces = graph.Trips.Places.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                    .Select(pair => (pair.Key, pair.Value)).ToArray();
+                var express = graph.Lanes.FirstOrDefault(l => l.Name?.StartsWith("Spine Express", StringComparison.Ordinal) == true);
+                if (express != null)
+                    visitPlaces = visitPlaces.Append(("Spine Express entry", express.From))
+                        .Append(("Spine Express end", express.To)).ToArray();
+                var narrows = graph.Lanes.FirstOrDefault(l => l.Name == "Narrows");
+                if (narrows != null) visitPlaces = visitPlaces.Append(("Narrows", narrows.From)).ToArray();
             }
             debugWorldSeed = legacy ? "fixed Sprint 0" : worldSeed.ToString();
             debugJunctions = Enumerable.Range(0, graph.Nodes.Length).Where(graph.IsJunction).ToArray();
@@ -230,7 +260,8 @@ namespace Commute.Presentation
             var (reachable, returning) = graph.CommuteConnectivity();
             float surfaceKm = Centerline(false), freewayKm = Centerline(true);
             int districts = legacy ? 0 : city.Nodes.Select(node => city.LandUse(node.X, node.Z)).Distinct().Count();
-            worldSummary = legacy ? "Sprint 0 world" : city.IsFreewayRevolution ? $"Sprint 2 world | seed {worldSeed} | 6 \u00d7 6 km | {districts} land uses" : $"World seed {worldSeed} | {blocks} blocks per axis | {districts} districts";
+            worldSummary = city.IsBreakwater ? $"Breakwater | {graph.Manifest.Fingerprint} | seed {worldSeed} | 12 x 10 km | {districts} land uses" :
+                legacy ? "Sprint 0 world" : city.IsFreewayRevolution ? $"Sprint 2 world | seed {worldSeed} | 6 \u00d7 6 km | {districts} land uses" : $"World seed {worldSeed} | {blocks} blocks per axis | {districts} districts";
             connectivitySummary = $"From home {reachable}/{graph.Nodes.Length} | Return {returning}/{graph.Nodes.Length}";
             worldSummary += $"\n{surfaceKm:F1} km surface | {freewayKm:F1} km freeway | {graph.JunctionCount} junctions";
 
@@ -251,6 +282,8 @@ namespace Commute.Presentation
             if (graph.Rail != null) railway = new Railway(transform, world, graph);
             navigationMap = new NavigationMap(city, graph);
             deadline = city.IsFreewayRevolution ? RegionalCommuteDeadline : CommuteRun.Deadline;
+            if (city.IsBreakwater && int.TryParse(Argument("-commute-deadline"), out int budgetSeconds))
+                deadline = Mathf.Clamp(budgetSeconds, 1, 86400);
 
             var first = graph.Lanes[movement?[0] ?? graph.Route(graph.Home, graph.Work, lane => lane.Length / lane.Speed)[0]];
             if (lotDrive && graph.Workplace is { } site)
@@ -311,6 +344,11 @@ namespace Commute.Presentation
                 auditStart = RealSeconds();
             }
             FinishCommuteSetup(validateDrive || audit);
+            if (audit)
+            {
+                auditReady = RealSeconds();
+                Debug.Log($"AUDIT warmupTicks={traffic.Tick} preparationSeconds={auditReady-auditStart:F3} target={traffic.Target}");
+            }
             if (args.Contains("-commute-lot-check"))
             {
                 WorkplaceAudit();
@@ -364,7 +402,8 @@ namespace Commute.Presentation
                 Application.Quit(0);
                 yield break;
             }
-            if (args.Contains("-commute-rail-check")) StartCoroutine(RailAudit());
+            if (coastCheck) StartCoroutine(CoastAudit());
+            else if (args.Contains("-commute-rail-check")) StartCoroutine(RailAudit());
             Debug.Log($"COMMUTE startup ready in {generation.ElapsedMilliseconds} ms");
             if (Environment.GetCommandLineArgs().Contains("-commute-smoke"))
                 StartCoroutine(StandaloneSmoke());
@@ -376,6 +415,16 @@ namespace Commute.Presentation
             if (!testing && graph.Trips != null)
             {
                 traffic.ConfigureFleet(seed);
+                if (graph.IsBreakwater && demand > 0)
+                {
+                    bool surge=System.Array.IndexOf(Environment.GetCommandLineArgs(),"-commute-garage-wave")>=0;
+                    traffic.ScheduleParking(seed,surge,
+                        int.TryParse(Argument("-commute-window"),out int window) ? window : surge ? 300 : 1800,
+                        int.TryParse(Argument("-commute-dwell"),out int dwell) ? dwell : 900,
+                        int.TryParse(Argument("-commute-households"),out int households) ? households : 100,
+                        Argument("-commute-parking-focus"),
+                        int.TryParse(Argument("-commute-parking-share"),out int share) ? share : 100);
+                }
                 ApplyFleetSchedule(traffic.Fleet);
             }
             if (auditTicks == 0)
@@ -400,6 +449,7 @@ namespace Commute.Presentation
             if (!configuring && int.TryParse(Argument("-commute-intensity"), out int intensity))
                 director.Command("Intensity", value: intensity);
             run = new CommuteRun();
+            nextWaterCheck = 0;
             inspectedNpc = -1;
             junctionCursor = -1;
             junctionJumpBlocked = false;
@@ -425,6 +475,7 @@ namespace Commute.Presentation
             if (auditTicks > 0)
                 auditRoute = graph.Route(graph.Home, graph.Work, lane => lane.Length / lane.Speed);
             traffic.InitialFill = false;
+            traffic.ProfileSteps = auditTicks > 0;
             if (auditTicks == 0 && !player.PlacementClear(player.Body.position, player.Body.rotation) && !PlaceOnRoad())
                 throw new InvalidOperationException("No clear supported position for the commuter");
             PositionCamera(true);
@@ -460,7 +511,7 @@ namespace Commute.Presentation
             }
             smokePhase++;
             int smokeDemand = int.TryParse(Argument("-commute-smoke-density"), out int requested)
-                ? Mathf.Clamp(requested, 0, 5000) : 300;
+                ? Mathf.Clamp(requested, 0, 10000) : 300;
             Restart(false, smokeDemand);
         }
 
@@ -474,6 +525,14 @@ namespace Commute.Presentation
             driveValidation?.Step(gps, value => mapLarge = value, Recover, dt);
             player.PhysicsStep();
             bridge.PhysicsStep();
+            if (breakwater && !testing && auditTicks == 0 && !paused && traffic.Tick >= nextWaterCheck)
+            {
+                if (Submerged(player.Body.position))
+                {
+                    nextWaterCheck = traffic.Tick + 20;
+                    Recover();
+                }
+            }
             if (paused && !step && tickTime < Traffic.Dt) RefreshNavigation(sampleTraffic: false);
             if (!paused) tickTime += dt * timeScale;
             while (step || tickTime >= Traffic.Dt)
@@ -526,7 +585,9 @@ namespace Commute.Presentation
                         routeOffers.Update((traffic.Tick - simulationStartTick) * (double)Traffic.Dt, observedSpeed);
                 }
             }
-            world.MoveWalkers(traffic.Tick - 1 + Mathf.Clamp01(tickTime / Traffic.Dt));
+            float pedestrianTick = traffic.Tick - 1 + Mathf.Clamp01(tickTime / Traffic.Dt);
+            world.MoveWalkers(pedestrianTick);
+            if (breakwater) world.MovePromenade(player.Body.position, pedestrianTick);
             railway?.PhysicsStep(traffic, player, tickTime, auditTicks > 0 || testing);
         }
 
@@ -534,6 +595,9 @@ namespace Commute.Presentation
         {
             bridge.AuditTrajectories();
             int tick = traffic.Tick;
+            int roadActive = traffic.CountedRoadActive;
+            auditMinActive=Math.Min(auditMinActive,roadActive);
+            if(roadActive<traffic.Target)auditBelowTarget++;
             if (!string.IsNullOrEmpty(auditCaptures) && tick is 700 or 710 or 720 or 730 or 740)
             {
                 Directory.CreateDirectory(auditCaptures);
@@ -543,23 +607,39 @@ namespace Commute.Presentation
             nextAuditReport += 12000;
             var frameTimes = auditFrameTimes.Take(Math.Min(auditFrames, auditFrameTimes.Length)).ToArray();
             Array.Sort(frameTimes);
-            float p95 = frameTimes.Length == 0 ? 0 : frameTimes[(int)(frameTimes.Length * .95f)];
+            float Percentile(float fraction) => frameTimes.Length == 0 ? 0 :
+                frameTimes[(int)(frameTimes.Length * fraction)];
+            float p95 = Percentile(.95f);
+            if (graph.IsBreakwater)
+            {
+                const float mib = 1048576f;
+                using var process = System.Diagnostics.Process.GetCurrentProcess();
+                Debug.Log($"BREAKWATER profile samples={frameTimes.Length} frames={auditFrames} " +
+                    $"p50ms={Percentile(.50f):F2} p95ms={p95:F2} p99ms={Percentile(.99f):F2} " +
+                    $"workingMiB={process.WorkingSet64/mib:F1} peakWorkingMiB={process.PeakWorkingSet64/mib:F1} " +
+                    $"unityMiB={UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong()/mib:F1} " +
+                    $"graphicsAllocatedMiB={UnityEngine.Profiling.Profiler.GetAllocatedMemoryForGraphicsDriver()/mib:F1}");
+            }
             int freeway = traffic.Drivers.Count(car => graph.Lanes[car.Lane].Freeway);
             int stopped = traffic.Drivers.Count(car => car.StoppedTicks > 20);
             var queues = traffic.Drivers.Where(car => car.StoppedTicks > 20).GroupBy(car => car.StopReason)
                 .Select(group => $"{group.Key}={group.Count()}");
             long managed = GC.GetTotalMemory(false) / 1048576;
-            Debug.Log($"AUDIT directorStarts={director.Starts} seconds={(tick - 600) * Traffic.Dt:F1} active={traffic.Active} visible={bridge.Visible} " +
+            Debug.Log($"AUDIT directorStarts={director.Starts} seconds={(tick - 600) * Traffic.Dt:F1} active={traffic.Active} visible={bridge.Visible} detailed={bridge.DetailedViews} roadActive={traffic.CountedRoadActive} parked={traffic.ParkedCount} pending={traffic.PendingDepartures} " +
                 $"freeway={freeway} surface={traffic.Active - freeway} stopped={stopped} " +
                 $"maxStop={traffic.Drivers.Select(car => car.StoppedTicks).DefaultIfEmpty().Max() * Traffic.Dt:F1} " +
-                $"journeys={traffic.CompletedJourneys} unsupported={bridge.Unsupported} " +
+                $"parkingExits={traffic.FacilityExits} parkedAgain={traffic.FacilityArrivals} home={traffic.ReturnedHome} retries={traffic.RetryParks} journeys={traffic.CompletedJourneys} unsupported={bridge.Unsupported} " +
                 $"elevationErrors={bridge.ElevatedErrors} maxElevation={bridge.MaximumElevationError:F3} " +
                 $"proxyErrors={bridge.ProxyErrors} visibleRemovals={bridge.VisibleRemovals} maxProxyError={bridge.MaximumProxyError:F3} " +
                 $"incidents={traffic.Incidents} airborne={bridge.AirborneIncidents} offRoad={bridge.OffRoadIncidents} " +
-                $"frameP95ms={p95:F2} managedMiB={managed} wallSeconds={RealSeconds() - auditStart:F1} " +
+                $"meanStepMs={bridge.StepMilliseconds / Math.Max(1, bridge.TimedTicks):F3} " +
+                $"stepStagesMs=[{traffic.StepProfile}] " +
+                $"ambientActive={traffic.CountedAmbientActive} scheduledActive={traffic.CountedScheduledActive} " +
+                $"meanViewsMs={bridge.ViewMilliseconds / Math.Max(1, bridge.TimedTicks):F3} " +
+                $"frameP95ms={p95:F2} managedMiB={managed} wallSeconds={RealSeconds() - auditStart:F1} runSeconds={RealSeconds() - auditReady:F3} minActive={auditMinActive} belowTargetTicks={auditBelowTarget} " +
                 $"queues=[{string.Join(", ", queues)}] extended={traffic.ExtendedTrips} repairs={traffic.RouteRepairs} {bridge.LifecycleSummary}");
             if (tick >= auditTicks)
-                Application.Quit(bridge.Unsupported == 0 && bridge.ElevatedErrors == 0 && bridge.ProxyErrors == 0 &&
+                Application.Quit((!graph.IsBreakwater || auditBelowTarget==0) && bridge.Unsupported == 0 && bridge.ElevatedErrors == 0 && bridge.ProxyErrors == 0 &&
                     bridge.VisibleRemovals == 0 && (!director.Enabled || director.Intensity == 0 ||
                         director.Starts > 0 || tick < 1800) ? 0 : 4);
         }
@@ -683,6 +763,7 @@ namespace Commute.Presentation
         private void LateUpdate()
         {
             if (!ready || configuring || gamePaused) return;
+            if (breakwater) world.UpdateSurf(Time.time);
             if (auditTicks > 0) view.transform.SetPositionAndRotation(auditCameraPosition,
                 Quaternion.LookRotation(auditCameraTarget - auditCameraPosition));
             else PositionCamera(false);
@@ -727,10 +808,13 @@ namespace Commute.Presentation
         {
             var origin = player.Body.position;
             if (testing) return player.TryRecover(testStart - Vector3.up * .65f, Vector3.right);
-            return TryArea(origin, 85, player.transform.forward) ||
+            // The nearest dry road can be a cliff above the tide or several
+            // hundred metres beyond the sand. Keep manual recovery local.
+            bool water = breakwater && Submerged(origin);
+            return TryArea(origin, water ? 1200 : 85, player.transform.forward, water) ||
                 TryArea(commuteStart, 60, commuteRotation * Vector3.forward);
 
-            bool TryArea(Vector3 center, float radius, Vector3 preferred)
+            bool TryArea(Vector3 center, float radius, Vector3 preferred, bool bank = false)
             {
                 var local = new HashSet<int>();
                 graph.Nearby(CityGeometry.Numeric(center), radius, local);
@@ -738,15 +822,18 @@ namespace Commute.Presentation
                 foreach (int id in local)
                 {
                     var lane = graph.Lanes[id];
+                    if (bank && (lane.Freeway || lane.Class is RoadClass.Ramp or RoadClass.Circulating)) continue;
                     float nearest = lane.Project(CityGeometry.Numeric(center), out _);
                     foreach (float shift in new[] { 0f, 5f, -5f, 11f, -11f, 20f, -20f, 34f, -34f })
                     {
                         float station = Mathf.Clamp(nearest + shift, 3.8f, Mathf.Max(3.8f, lane.Length - 5));
                         Vector3 point = CityGeometry.Unity(lane.At(station, out var bearing)) + Vector3.up * City.RoadHeight;
                         var delta = point - center;
-                        if (delta.sqrMagnitude > radius * radius || Mathf.Abs(delta.y) > 5) continue;
+                        if (delta.sqrMagnitude > radius * radius || Mathf.Abs(delta.y) > (bank ? 175 : 5)) continue;
+                        if (bank && (point.y < 1 || BreakwaterLand.IsSea(point.x, point.z) ||
+                            point.x >= -3150 && Mathf.Abs(point.z - BreakwaterLand.RiverZ(point.x)) < 60)) continue;
                         Vector3 heading = CityGeometry.Unity(bearing);
-                        float score = delta.magnitude + Mathf.Abs(delta.y) * 9 +
+                        float score = delta.magnitude + Mathf.Abs(delta.y) * (bank ? 1 : 9) +
                             (1 - Vector3.Dot(heading, preferred)) * 4;
                         candidates.Add((point, heading, score));
                     }
@@ -775,7 +862,7 @@ namespace Commute.Presentation
                 RefreshNavigationAfterPlacement();
                 PositionCamera(true);
             }
-            recentRecovery = success ? $"Recovered ? +{recoveryPenalty:0} s" : "Recovery unavailable - no clear road";
+            recentRecovery = success ? $"Recovered  +{recoveryPenalty:0} s" : "Recovery unavailable - no clear road";
             recoveryNotice = Time.unscaledTime + 4;
             return success;
         }
@@ -1023,6 +1110,8 @@ namespace Commute.Presentation
             GUILayout.Label(connectivitySummary);
             GUILayout.Space(6);
             GUILayout.Label("TRAFFIC DIAGNOSTICS   tick " + traffic.Tick + "   NPCs " + traffic.Active);
+            if (graph.IsBreakwater)
+                GUILayout.Label($"Active road {traffic.CountedRoadActive}   Parked {traffic.ParkedCount}   Pending {traffic.PendingDepartures}");
             GUILayout.Label("Player lane " + bridge.PlayerLane + "   Director events " + director.Events.Count);
             var nearby = traffic.Drivers.FirstOrDefault(car => car.Lane == bridge.PlayerLane);
             if (nearby != null)
@@ -1058,11 +1147,11 @@ namespace Commute.Presentation
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Empty")) Restart(false, 0);
             if (GUILayout.Button($"Light {lightDemand}")) Restart(false, lightDemand);
-            if (GUILayout.Button($"Medium {normalDemand}")) Restart(false, normalDemand);
+            if (GUILayout.Button($"Normal {normalDemand}")) Restart(false, normalDemand);
             if (GUILayout.Button($"Heavy {heavyDemand}")) Restart(false, heavyDemand);
             GUILayout.EndHorizontal();
-            normalDemand = Mathf.RoundToInt(Slider("Medium target (restart)", normalDemand, 80, 5000));
-            heavyDemand = Mathf.RoundToInt(Slider("Heavy target (restart)", heavyDemand, 350, 5000));
+            normalDemand = Mathf.RoundToInt(Slider("Normal target (restart)", normalDemand, 80, 10000));
+            heavyDemand = Mathf.RoundToInt(Slider("Heavy target (restart)", heavyDemand, 350, 10000));
             corridorDemand = Slider("Corridor concentration", corridorDemand, .1f, 1);
             traffic.CorridorDemand = corridorDemand;
             recoveryPenalty = Slider("Recovery penalty (seconds)", recoveryPenalty, 0, 60);

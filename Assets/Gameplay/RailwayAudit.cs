@@ -24,8 +24,11 @@ namespace Commute.Gameplay
                 this.scene = scene;
                 this.graph = graph;
                 this.fail = fail;
-                CheckEdges(true, 12, 760);
-                CheckEdges(false, 610, 1410);
+                if (!graph.IsBreakwater)
+                {
+                    CheckEdges(true, 12, 760);
+                    CheckEdges(false, 610, 1410);
+                }
             }
 
             private void CheckEdges(bool light, float south, float north)
@@ -77,6 +80,7 @@ namespace Commute.Gameplay
                     for (int g = 0; g < service.Gates.Length; g++)
                     {
                         var x = graph.Rail.Crossings[g];
+                        if (graph.IsBreakwater && train.Line != x.Line && !(x.Id == "L1" && train.Light)) continue;
                         if (train.Light != x.Light || checkedGates.Contains(g) ||
                             Mathf.Abs(train.Center - x.Along) > .5f) continue;
                         checkedGates.Add(g);
@@ -102,6 +106,14 @@ namespace Commute.Gameplay
                                 QueryTriggerInteraction.Ignore) || arm.collider.name != "Gate beam")
                                 fail($"{x.Id} missing closed arm lane {binding.Lane}");
                             var conflict = CityGeometry.Unity(lane.At((binding.Start + binding.End) / 2, out _));
+                            if (graph.IsBreakwater)
+                            {
+                                // Crossing bindings span both tracks. Cast at the
+                                // active rail, not into the gap between them.
+                                var rail = graph.Rail;
+                                float s = rail.Project(train.Line, CityGeometry.Numeric(conflict));
+                                conflict = CityGeometry.Unity(rail.LinePoint(train.Line, s, train.Direction));
+                            }
                             if (!Physics.Raycast(conflict + Vector3.up * 5, Vector3.down, out var hull, 5, 1,
                                 QueryTriggerInteraction.Ignore) || !scene.consists[i].Contains(hull.rigidbody))
                                 fail($"{x.Id} missing train hull lane {binding.Lane}");
@@ -113,7 +125,9 @@ namespace Commute.Gameplay
             public void Finish()
             {
                 Debug.Log($"RAIL clearance stops={stops} edges={edgeRays} reversals={reversed.Count} bodies={reversedBodies}");
-                if (!Complete || stops != 28 || reversedBodies < 8)
+                int expected = 0;
+                foreach (var crossing in graph.Rail.Crossings) expected += crossing.Lanes.Length;
+                if (!Complete || stops != expected || reversedBodies < 8)
                     fail("incomplete gate or tram reversal coverage");
             }
         }

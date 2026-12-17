@@ -83,10 +83,11 @@ namespace Commute.Presentation
     internal sealed class CommuteSetup
     {
         internal readonly GodDirector Preview = new DirectorSuite(0).Director;
+        internal bool Breakwater;
         internal int Route;
         internal string Seed, Population;
         internal double PrepareAfter;
-        internal bool Valid => int.TryParse(Seed, out _) && int.TryParse(Population, out int n) && n >= 0 && n <= 5000;
+        internal bool Valid => int.TryParse(Seed, out _) && int.TryParse(Population, out int n) && n >= 0 && n <= 10000;
         internal bool Matches(int seed, int count) => int.TryParse(Seed, out int s) && s == seed &&
             int.TryParse(Population, out int n) && n == count;
 
@@ -117,7 +118,7 @@ namespace Commute.Presentation
         private static readonly Color Mint = new Color32(110, 236, 198, 255);
         private static readonly Color Green = new Color32(90, 226, 139, 255);
         private static readonly Color Amber = new Color32(255, 196, 104, 255);
-        private static readonly int[] Populations = { 300, 1000, 3000, 5000 };
+        private static readonly int[] Populations = { 1000, 3000, 5000, 10000 };
         private bool showPowers;
         private Vector2 scroll;
         private GUIStyle title, section, label, small, hint, accent, alert, button, chosen, start, field;
@@ -173,7 +174,7 @@ namespace Commute.Presentation
                 Quaternion.identity, new Vector3(scale, scale, 1));
             try
             {
-                GUI.Label(new Rect(0, 0, w, 22), "COMMUTE SETUP", accent);
+                GUI.Label(new Rect(0, 0, w, 22), Breakwater ? "BREAKWATER     /     COMMUTE SETUP" : "COMMUTE SETUP", accent);
                 GUI.Label(new Rect(-2, 25, w, 48), "Be There in Five", title);
                 if (Press(new Rect(w - 100, 33, 100, 35), "Quit")) Application.Quit();
 
@@ -188,7 +189,7 @@ namespace Commute.Presentation
                 bool valid = Valid;
                 bool canStart = ready && valid && !showPowers;
                 Fill(new Rect(0, 551, 10, 10), ready && valid ? Green : Muted);
-                GUI.Label(new Rect(21, 541, 646, 28), !valid ? "Enter a valid seed and 0 to 5,000 vehicles" :
+                GUI.Label(new Rect(21, 541, 646, 28), !valid ? "Enter a valid seed and 0 to 10,000 vehicles" :
                     ready ? "Ready to drive" : stage, valid ? label : alert);
                 GUI.Label(new Rect(21, 570, 646, 24),
                     $"{routes[Route]}    /    {Population} vehicles    /    Seed {Seed}    /    " +
@@ -216,14 +217,15 @@ namespace Commute.Presentation
                 if (Press(new Rect(24 + 137 * i, 201, 130, 40), routes[i], Route == i)) Route = i;
 
             GUI.Label(new Rect(24, 261, 230, 24), "Traffic population", label);
-            var population = GUI.TextField(new Rect(330, 256, 98, 32), Population, 4, field);
+            var population = GUI.TextField(new Rect(330, 256, 98, 32), Population, 5, field);
             for (int i = 0; i < Populations.Length; i++)
                 if (Press(new Rect(24 + 103 * i, 298, 95, 38), $"{Populations[i]:N0}", Population == Populations[i].ToString()))
                 {
                     GUI.FocusControl(null);
                     population = Populations[i].ToString();
                 }
-            GUI.Label(new Rect(24, 340, 400, 25), "3,000 normal     /     5,000 heavy", hint);
+            GUI.Label(new Rect(24, 340, 400, 25), Breakwater ?
+                "3,000 light     /     5,000 normal     /     10,000 heavy" : "3,000 normal     /     5,000 heavy", hint);
             GUI.Label(new Rect(24, 388, 219, 37), "Traffic seed", label);
             var seed = GUI.TextField(new Rect(246, 388, 182, 37), Seed, 11, field);
             GUI.Label(new Rect(24, 430, 405, 30), "Keep the seed and population fixed to compare runs.", hint);

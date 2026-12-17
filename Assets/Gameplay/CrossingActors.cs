@@ -182,7 +182,72 @@ namespace Commute.Gameplay
                     actors.Add(view);
                 }
             }
+            ResetPromenade();
             MoveWalkers(traffic.Tick, true);
+        }
+
+        private readonly List<WalkerView> beachWalkers = new();
+        public int LocalBoardwalkWalkers { get; private set; }
+
+        private void ResetPromenade()
+        {
+            beachWalkers.Clear();
+            LocalBoardwalkWalkers = 0;
+            if (!city.IsBreakwater) return;
+            // Reuse the same pedestrian bodies as the signalized crossings.
+            var template = actors.Find(v => v.Walk.People);
+            if (template == null) return;
+            for (int i = 0; i < 26; i++)
+            {
+                var body = Object.Instantiate(template.Body, crossingRoot);
+                body.name = "Strand walker";
+                body.gameObject.SetActive(false);
+                beachWalkers.Add(new WalkerView
+                {
+                    Body = body,
+                    Legs = new[] { body.transform.GetChild(template.Legs[0].GetSiblingIndex()),
+                        body.transform.GetChild(template.Legs[1].GetSiblingIndex()) }
+                });
+            }
+        }
+
+        // Position depends on simulation time, even when the actor was outside
+        // the active area. Never advance this footpath on the render clock.
+        public void MovePromenade(Vector3 observer, float tick)
+        {
+            if (LocalBoardwalkWalkers == 0 && (observer.x > -4440 || observer.z > -2500 || observer.z < -4100)) return;
+            LocalBoardwalkWalkers = 0;
+            for (int i = 0; i < beachWalkers.Count; i++)
+            {
+                var actor = beachWalkers[i];
+                const float length = 30 * 34;
+                float metres = Mathf.Repeat((i + .3f) * (2 * length / beachWalkers.Count) +
+                    tick * Traffic.Dt * (1.13f + i % 4 * .12f), 2 * length);
+                int direction = metres < length ? 1 : -1;
+                float section = Mathf.PingPong(metres, length) / 34;
+                int index = Mathf.Min(29, Mathf.FloorToInt(section));
+                var a = promenade[index];
+                var b = promenade[index + 1];
+                var point = Vector3.Lerp(a, b, section - index) + Vector3.right * (direction * 1.1f);
+                var body = actor.Body;
+                if ((point - observer).sqrMagnitude > 205 * 205)
+                {
+                    if (body.gameObject.activeSelf) body.gameObject.SetActive(false);
+                    continue;
+                }
+                LocalBoardwalkWalkers++;
+                var facing = Quaternion.LookRotation((b - a) * direction);
+                if (!body.gameObject.activeSelf)
+                {
+                    body.transform.SetPositionAndRotation(point, facing);
+                    body.gameObject.SetActive(true);
+                }
+                body.MovePosition(point);
+                body.MoveRotation(Quaternion.RotateTowards(body.rotation, facing, 7));
+                float swing = Mathf.Sin(metres * 4) * 21;
+                actor.Legs[0].localRotation = Quaternion.Euler(swing, 0, 0);
+                actor.Legs[1].localRotation = Quaternion.Euler(-swing, 0, 0);
+            }
         }
 
         public void MoveWalkers(float tick, bool reset = false)

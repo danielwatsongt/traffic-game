@@ -32,6 +32,8 @@ namespace Commute.Simulation
 
         internal void ClearSeamCuts() => seamCuts.Clear();
 
+        internal bool Breakwater;
+
         public RegionalTerrain(int seed)
         {
             phase = (seed % 997) * .071f;
@@ -105,6 +107,7 @@ namespace Commute.Simulation
 
         public float NaturalHeight(float x, float z)
         {
+            if (Breakwater) return BreakwaterLand.Height(x, z);
             var point = new Vector2(x, z);
             float height = 29 + 4 * MathF.Sin(x / 650) * MathF.Cos(z / 850);
             height = Landform(point, height, -2020, 2070, 1320, 1120, RidgeSummit, .13f);

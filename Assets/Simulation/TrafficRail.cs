@@ -15,7 +15,8 @@ namespace Commute.Simulation
             public float RunningSpeed, QueueTail = float.PositiveInfinity;
             public float Clear => Binding.End + CarLength * .5f + 1;
             public string Reason => Closed ? "Rail crossing" : "Rail exit blocked";
-            public bool MustStop(Driver car) => Hold && Committed != car && car.Along <= Binding.Stop;
+            public float StopFor(Driver car) => Binding.Stop - (car.Rig == null ? 0 : (car.Length - CarLength) * .5f);
+            public bool MustStop(Driver car) => Hold && Committed != car && car.Along <= StopFor(car);
         }
 
         private RailApproach[] railApproach;
@@ -66,7 +67,7 @@ namespace Commute.Simulation
                 int lane = approach.Binding.Lane;
                 var committed = approach.Committed;
                 if (committed != null && (committed.Displaced || committed.Lane != lane ||
-                    committed.InJunction || committed.Along > approach.Binding.Stop ||
+                    committed.InJunction || committed.Along > approach.StopFor(committed) ||
                     committed.Speed < .25f))
                     approach.Committed = null;
 
@@ -74,7 +75,9 @@ namespace Commute.Simulation
                 // under player control cannot request a train or reserve the line.
                 int head = Ahead(lane, approach.Binding.Stop);
                 var cars = occupancy[lane];
-                if (approach.Committed != null ||
+                bool cabOverLine = head > 0 && cars[head-1].Rig != null &&
+                    Station(cars[head-1],lane) > approach.StopFor(cars[head-1]);
+                if (cabOverLine || approach.Committed != null ||
                     head < cars.Count && Station(cars[head], lane) <= approach.Clear + Math.Max(0, (cars[head].Length - CarLength) * .5f))
                     railOccupied[approach.Gate] = true;
             }
@@ -115,7 +118,7 @@ namespace Commute.Simulation
                 // At the onset of warning, let the leading car clear if it can
                 // no longer brake normally. The service holds the arm for it.
                 var lead = cars[head];
-                float left = approach.Binding.Stop - Station(lead, lane);
+                float left = approach.StopFor(lead) - Station(lead, lane);
                 if (warning && space && lead.Lane == lane && lead.Speed > 1 &&
                     left < lead.Speed * lead.Speed / 8)
                     approach.Committed = lead;

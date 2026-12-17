@@ -10,6 +10,7 @@ namespace Commute.Gameplay
         private float EarthHeight(float x, float z)
         {
             float height = city.GroundAt(x, z);
+            if (city.IsBreakwater) height = CivicGrade(x, z, AirfieldGrade(x, z, BeachLevel(x, z, height)));
             if (city.StreetWorks != null && city.StreetWorks.NearDrainage(x, z, 0))
                 height += city.StreetWorks.DrainageHeight(x, z);
             if (city.Rail != null && city.Rail.TryGround(x, z, out float ceiling))
@@ -31,7 +32,7 @@ namespace Commute.Gameplay
             bool Fine(float x, float z) =>
                 roads.Workplace?.Reserved(new N3(x, 0, z), spacing) == true ||
                 city.StreetWorks != null && city.StreetWorks.NearDrainage(x, z, spacing) ||
-                city.Rail != null && city.Rail.Intersects(new N3(x, 0, z), spacing);
+                city.Rail != null && !city.IsBreakwater && city.Rail.Intersects(new N3(x, 0, z), spacing);
 
             List<Vector3> patch = null;
             int steps = (int)(spacing / 2);

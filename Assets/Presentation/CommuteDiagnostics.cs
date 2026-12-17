@@ -14,6 +14,8 @@ namespace Commute.Presentation
         private int simulationStartTick, inspectedNpc = -1;
         private string debugWorldSeed;
         private int[] debugJunctions;
+        private (string name, int node)[] visitPlaces;
+        private int visitIndex;
         private int junctionCursor = -1;
         private bool junctionJumpBlocked;
         private static readonly float[] JunctionApproachDistances = { 32, 44, 22, 56, 14, 70, 86, 105, 130 };
@@ -100,7 +102,11 @@ namespace Commute.Presentation
             if (testing || count == 0) return;
             int current = junctionCursor >= 0 ? junctionCursor : NearestDebugJunction();
             junctionCursor = (current + direction + count) % count;
-            int node = debugJunctions[junctionCursor];
+            VisitNode(debugJunctions[junctionCursor]);
+        }
+
+        private void VisitNode(int node)
+        {
             junctionJumpBlocked = !TryJunctionApproach(graph.Incoming[node], incoming: true) &&
                 !TryJunctionApproach(graph.Outgoing[node], incoming: false);
             if (junctionJumpBlocked) return;
@@ -139,10 +145,13 @@ namespace Commute.Presentation
             GUILayout.BeginArea(new Rect(bounds.x + 10, bounds.y + 6, bounds.width - 20, bounds.height - 12));
             diagnosticsScroll = GUILayout.BeginScrollView(diagnosticsScroll);
             GUILayout.Label(diagnosticsHeld ? "SIMULATION HELD   F5 resume" : "DEBUG OVERLAY   F5 hold simulation");
+            DrawDestinationPicker();
             GUILayout.Label(FormattableString.Invariant($"X {p.x:F3}   Y {p.y:F3}   Z {p.z:F3}   Heading {player.Body.rotation.eulerAngles.y:F2}°"));
             GUILayout.Label(FormattableString.Invariant(
                 $"World seed {debugWorldSeed}   Traffic seed {seed}   Sim {(traffic.Tick - simulationStartTick) * (double)Traffic.Dt:F2}s"));
             GUILayout.Label($"Density {traffic.Target} target / {traffic.Active} active   Tick {traffic.Tick}");
+            if (graph.IsBreakwater)
+                GUILayout.Label($"Active road {traffic.CountedRoadActive}   Parked {traffic.ParkedCount}   Pending {traffic.PendingDepartures}");
             GUILayout.Label($"Road {Id(road)}   Lane {Id(lane)}   Nearest junction {Id(junction)}");
             GUILayout.Label($"Offer provenance   {routeOffers.Provenance}");
             GUILayout.Space(6);
@@ -169,6 +178,21 @@ namespace Commute.Presentation
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("Previous junction")) JumpToJunction(-1);
                 if (GUILayout.Button("Next junction")) JumpToJunction(1);
+                GUILayout.EndHorizontal();
+            }
+            if (!testing && visitPlaces is { Length: > 0 })
+            {
+                GUILayout.Label($"Visit {visitPlaces[visitIndex].name}  •  junction {visitPlaces[visitIndex].node}");
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Previous site"))
+                    visitIndex = (visitIndex + visitPlaces.Length - 1) % visitPlaces.Length;
+                if (GUILayout.Button("Next site")) visitIndex = (visitIndex + 1) % visitPlaces.Length;
+                if (GUILayout.Button("Go"))
+                {
+                    int at = visitPlaces[visitIndex].node;
+                    junctionCursor = Array.IndexOf(debugJunctions, at);
+                    VisitNode(at);
+                }
                 GUILayout.EndHorizontal();
             }
             GUILayout.EndScrollView();

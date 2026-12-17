@@ -40,7 +40,7 @@ namespace Commute.Gameplay
             if (random.Next(4) == 0 || Vector3.Distance(curb, end) < 6.1f) return;
             var heading = (end - curb).normalized;
             var position = end - heading * 3.4f;
-            if (!ClearOfRoads(roads, position, 2.5f, 2)) return;
+            if (!ClearOfRoads(roads, position, 2.5f, 2) || BreakwaterParkingReserved(position, 2.5f)) return;
             ParkVehicle("Driveway car", position, random.Next(2) == 0 ? heading : -heading, random);
         }
 
@@ -95,19 +95,57 @@ namespace Commute.Gameplay
                 var rotation = Quaternion.LookRotation(front);
                 var center = Unity(City.DeckPoint(street, i, side * (street.HalfPavement + 9.25f)));
                 float height = 13 + (street.From + i + side) % 12;
-                if (!ClearOfRoads(roads, center, 8.2f, height) || !ReserveFrontage(center, 9.5f)) continue;
+                float width = 15.5f;
+                if (city.IsBreakwater)
+                {
+                    // Shared lot boundaries keep whole blocks contiguous. A
+                    // reserved court or alley still removes an entire frontage.
+                    Vector3 Boundary(int j) => Unity(City.DeckPoint(street, j, side * (street.HalfPavement + 9.25f))) +
+                        rotation * Vector3.right * (1.25f * ((street.To + j / 4) % 3 - 1));
+                    var a = Boundary(i - 2);
+                    var b = Boundary(i + 2);
+                    center = (a + b) * .5f;
+                    width = Vector3.Distance(a, b) - .05f;
+                    height += 3 * ((street.From + i) % 5);
+                }
+                if (!ClearOfRoads(roads, center, 8.2f, height) ||
+                    !ReserveFrontage(center, city.IsBreakwater ? width * .49f : 9.5f)) continue;
                 var facade = Box("Streetfront shops", center + Vector3.up * ((height - 2) * .5f),
-                    new Vector3(15.5f, height + 2, 14), buildings[(i / 4 + street.To) % 4]);
+                    new Vector3(width, height + 2, 14), buildings[(i / 4 + street.To) % 4]);
                 facade.transform.rotation = rotation;
                 var storefront = center + front * 7.04f;
                 var glazing = Box("Display windows", storefront + Vector3.up * 1.75f,
-                    new Vector3(13.8f, 2.45f, .12f), Dark);
+                    new Vector3(width - 1.7f, 2.45f, .12f), Dark);
                 glazing.transform.rotation = rotation;
                 Object.Destroy(glazing.GetComponent<Collider>());
                 var door = Box("Shop entrance", storefront + front * .08f + Vector3.up * 1.4f,
                     new Vector3(2, 2.6f, .12f), Concrete);
                 door.transform.rotation = rotation;
                 Object.Destroy(door.GetComponent<Collider>());
+                if (city.IsBreakwater)
+                {
+                    // Furniture stays against the facade, leaving a clear
+                    // walking strip and keeping both sides of each court open.
+                    var near = storefront + front * .42f + rotation * Vector3.right * 4.4f;
+                    var feature = (street.From + i / 4 + side + 1) % 9;
+                    void Fixture(string name, float y, float w, float h, float depth, Material material) =>
+                        Box(name, near + Vector3.up * y, new Vector3(w, h, depth), material).transform.rotation = rotation;
+                    switch (feature)
+                    {
+                        case 0: Fixture("Parking meter", .83f, .18f, 1.67f, .16f, Dark); break;
+                        case 1: Fixture("Waste bin", .55f, .55f, 1.1f, .54f, Dark); break;
+                        case 2: Fixture("Bench", .38f, 1.96f, .76f, .62f, roof); break;
+                        case 3: Fixture("Utility cabinet", .80f, 1.15f, 1.6f, .6f, Concrete); break;
+                        case 4: Tree(near, 4.7f); break;
+                        case 5: Fixture("Streetlight", 2.8f, .16f, 5.6f, .16f, Dark);
+                            Fixture("Lamp", 5.55f, .5f, .52f, .52f, white); break;
+                        case 6: Fixture("Cafe counter", .53f, 3.3f, 1.06f, .8f, roof);
+                            Fixture("Cafe awning", 3.25f, 5, .17f, 1.42f, Paint); break;
+                        default: Fixture("Planter", .50f, 3.15f, 1, .64f, Concrete);
+                            Fixture("Hedge", 1.13f, 3.11f, .35f, .59f, Grass); break;
+                    }
+                    continue;
+                }
                 var wall = (street.From + i / 4) % 3 == 0;
                 var at = storefront + front * 1.02f + rotation * Vector3.right * 4.4f;
                 var planter = Box(wall ? "Patio wall" : "Planter", at + Vector3.up * .54f,

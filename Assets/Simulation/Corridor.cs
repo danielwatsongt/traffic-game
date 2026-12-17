@@ -12,6 +12,21 @@ namespace Commute.Simulation
             return fraction > .76f && fraction < .81f;
         }
 
+        public bool TunnelRange(Street street, out int first, out int last)
+        {
+            first = last = -1;
+            if (!IsBreakwater || street.Pavement == null) return false;
+            // Shared authoring ports from the saddle terrace and cliff face.
+            var a = Nodes[street.From];
+            var b = Nodes[street.To];
+            bool saddle = street.Name == "Saddle" && a.Z == 3230 && b.Z == 4540;
+            bool vista = street.Name == "Vista" && a.Z == 2540 && b.Z == 3600;
+            if (!saddle && !vista) return false;
+            first = saddle ? 10 : 20;
+            last = saddle ? street.Pavement.Length - 11 : Math.Min(street.Pavement.Length - 10, first + 122);
+            return last > first;
+        }
+
         // One source for generated side rails and the physical targeting survey.
         public bool SideBarrier(Street street, int segment)
         {
@@ -48,7 +63,8 @@ namespace Commute.Simulation
             int i = Array.BinarySearch(lane.Distances, at);
             int segment = Math.Clamp(i < 0 ? ~i - 1 : i, 0, road.Pavement.Length - 2);
             if (lane.From != road.From) segment = road.Pavement.Length - 2 - segment;
-            Guarded = city.SideBarrier(road, segment);
+            Guarded = city.SideBarrier(road, segment) ||
+                city.TunnelRange(road, out int first, out int last) && segment >= first && segment < last;
             Shoulder = road.HasParking ? 2.75f : road.Shoulder;
             Opposing = !road.OneWay && !road.Shared && road.Class != RoadClass.Freeway;
             Lanes = road.Lanes;

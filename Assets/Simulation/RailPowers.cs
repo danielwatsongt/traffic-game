@@ -86,10 +86,10 @@ namespace Commute.Simulation
                 return FreightPlan(kind, gate, band);
             foreach (var train in Trains)
             {
-                if (train.Light != x.Light || !train.Active) continue;
-                int dir = train.Station == 0 ? 1 : train.Station == NorthEnd ? -1 : train.Direction;
+                if (!Serves(train, x) || !train.Active) continue;
+                int dir = train.Station == 0 ? 1 : train.Station == Terminal(train) ? -1 : train.Direction;
                 int destination = train.Station < 0 ? train.Destination : train.Station + dir;
-                if (train.Light && (layout.Stations[destination] - x.Along) * dir < 0) continue;
+                if (train.Light && (Stops(train)[destination] - x.Along) * dir < 0) continue;
                 float enter = (x.Along - train.Center) * dir - train.Length / 2 - x.HalfWidth;
                 float clear = enter + train.Length + 2 * x.HalfWidth;
                 if (clear < 0) continue;
@@ -98,7 +98,7 @@ namespace Commute.Simulation
                 if (kind is RailAction.Dwell or RailAction.Timing)
                 {
                     if (train.Station < 0) continue;
-                    bool terminal = train.Station == 0 || train.Station == NorthEnd;
+                    bool terminal = train.Station == 0 || train.Station == Terminal(train);
                     int due = Math.Max(train.ReadyTick, terminal ? dir > 0 ? northDue : southDue : Tick);
                     if (kind == RailAction.Timing)
                     {
@@ -107,7 +107,7 @@ namespace Commute.Simulation
                     else
                     {
                         if (due - Tick > Ticks(15)) continue;
-                        if (train.Station == PassingStation && (dir > 0 ? NorthBlock : SouthBlock) != -1)
+                        if (!layout.Breakwater && train.Station == PassingStation && (dir > 0 ? NorthBlock : SouthBlock) != -1)
                             continue;
                         order.Resume = due + MaxAddedHold;
                     }
@@ -169,13 +169,21 @@ namespace Commute.Simulation
                 float latest = 75;
                 if (lead.Active)
                 {
-                    float remaining = (x.Along - lead.Tail) * dir + x.HalfWidth;
+                    float remaining = (x.Along - lead.Tail) * lead.Direction + x.HalfWidth;
                     if (kind == RailAction.Double && remaining <= 0) continue;
                     float clears = ArrivalTime(lead, remaining);
-                    arrival = Math.Max(arrival, clears + FollowingGap / lead.Cruise);
+                    if (dir == lead.Direction)
+                        arrival = Math.Max(arrival, clears + FollowingGap / lead.Cruise);
+                    else if (kind == RailAction.Double)
+                    {
+                        float nose = (x.Along - lead.Nose) * lead.Direction - x.HalfWidth;
+                        float enters = ArrivalTime(lead, Math.Max(0, nose));
+                        if (arrival > clears + 10 || arrival + 75 < enters) continue;
+                        latest = Math.Min(latest, clears + 10 - arrival);
+                    }
                     if (kind == RailAction.Double)
                     {
-                        latest = 75 + clears - arrival;
+                        latest = Math.Min(latest, 75 + clears - arrival);
                         if (latest < 0) continue;
                     }
                 }
@@ -209,7 +217,7 @@ namespace Commute.Simulation
             {
                 Timeout = order.Wait + Ticks(12),
                 TargetLane = site.Lane, TargetAlong = site.Stop,
-                Effective = () => gate.Closed && gate.TrainId == train.Id
+                Effective = () => gate.Closed && (layout.Breakwater ? gate.Protects(train.Id) : gate.TrainId == train.Id)
             };
 
             bool encountered = false, stopped = false;
@@ -270,7 +278,7 @@ namespace Commute.Simulation
                     stopped = true;
                     effect.Detail = $"{description}, stalled across {x.Id}, restart in {Seconds(order.Resume):F1}s";
                 }
-                if (!encountered && gate.Closed && gate.TrainId == train.Id)
+                if (!encountered && gate.Closed && (layout.Breakwater ? gate.Protects(train.Id) : gate.TrainId == train.Id))
                 {
                     encountered = true;
                     effect.Detail = $"{description}, {x.Id} warning, expected open in {gate.RemainingSeconds:F1}s";

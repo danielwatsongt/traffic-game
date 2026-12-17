@@ -7,6 +7,10 @@ namespace Commute.Simulation
     {
         private int FreewayNext(Driver car, Lane approach, Lane planned)
         {
+            // A household with a reserved bay can be forced past the last exit.
+            // Only the recovery below inserts the boundary return in its route.
+            if (car.ScheduledTrip && Network.PlayerOnly(planned) && drivingVisits.ContainsKey(car))
+                return Network.AllowsMovement(approach.Id, planned.Id) ? planned.Id : -1;
             if (Network.IsRampTurnLane(planned) && car.RouteIndex + 1 < car.Route.Length)
             {
                 int turnLane = RampLaneForTrip(car, planned, Network.Lanes[car.Route[car.RouteIndex + 1]]).Id;
@@ -62,8 +66,30 @@ namespace Commute.Simulation
                 return ReplanMissedExit(car, id, continuation, car.Destination);
             }
 
-            // After the final off-ramp, a through driver can only leave via a gateway.
-            // The signed return ramps are reserved for the player.
+            // No ordinary route survived the missed turn. A household cannot
+            // retire beyond the boundary while holding a real reservation.
+            // Route over the physical turnaround, giving the long approach
+            // time to make the required lane changes before its final diverge.
+            if (car.ScheduledTrip && drivingVisits.TryGetValue(car, out var visit) && visit.Goal != null)
+            {
+                var door = visit.Goal.Approach;
+                foreach (int id in legal)
+                {
+                    var departure = Network.Lanes[id];
+                    if (Network.PlayerOnly(departure)) continue;
+                    RouteQueries++;
+                    var path = routing.Find(departure.To, door.From, lane =>
+                        lane.To == door.From && !Network.AllowsMovement(lane.Id, door.Id)
+                            ? float.PositiveInfinity : Cost(lane), approach.To, includePlayerReturns: true);
+                    if (path.Length == 0) continue;
+                    Array.Resize(ref path, path.Length + 1);
+                    path[^1] = door.Id;
+                    return ReplanMissedExit(car, id, path, door.To);
+                }
+                return -1;
+            }
+
+            // Ordinary outbound traffic still retires beyond the boundary.
             foreach (int id in legal)
             {
                 var departure = Network.Lanes[id];
@@ -117,6 +143,41 @@ namespace Commute.Simulation
         {
             float distance = lane.Length - car.Along;
             var road = lane;
+            if (Network.Trips.FreewayTurns != null)
+            {
+                // Preserve the requested destination through signed lane fans.
+                // The express approach needs the median lane, not the outside.
+                for (int i = car.RouteIndex; i < car.Route.Length && distance < 720; i++)
+                {
+                    var next = Network.Lanes[car.Route[i]];
+                    if (next.From != road.To || !Network.IsFreewayPort(road.To)) break;
+                    // The off-map turnaround is hidden from ordinary routing and
+                    // therefore is not always tagged as a signed diverge.
+                    if (Network.FreewayDiverge[road.To] || car.ScheduledTrip && Network.PlayerOnly(next))
+                    {
+                        int bestSide = -1, bestDelta = int.MaxValue;
+                        foreach (int id in Network.Incoming[road.To])
+                        {
+                            var feeder = Network.Lanes[id];
+                            if (feeder.Road != road.Road) continue;
+                            foreach (int legal in Network.LegalMovements[id])
+                            {
+                                if (Network.Lanes[legal].Road != next.Road) continue;
+                                int delta = Math.Abs(feeder.Side - lane.Side);
+                                if (delta < bestDelta) { bestDelta = delta; bestSide = feeder.Side; }
+                            }
+                        }
+                        if (bestSide >= 0)
+                        {
+                            int outside = Network.OutsideLane[lane.Id];
+                            return outside - Math.Max(0, Network.Lanes[outside].Side - bestSide);
+                        }
+                    }
+                    distance += next.Length;
+                    road = next;
+                }
+                return -1;
+            }
             for (int i = car.RouteIndex; i < car.Route.Length && distance < 430; i++)
             {
                 var next = Network.Lanes[car.Route[i]];
@@ -175,6 +236,19 @@ namespace Commute.Simulation
 
         private float FreewayExitApproach(Driver car, Lane lane, float acceleration, float remaining)
         {
+            // A returning household must keep its booked destination. Preserve
+            // room for a legal gap before the final lane change is out of reach.
+            if (remaining < 300 && car.ScheduledTrip && car.RouteIndex < car.Route.Length &&
+                Network.PlayerOnly(Network.Lanes[car.Route[car.RouteIndex]]) &&
+                !Network.AllowsMovement(lane.Id, car.Route[car.RouteIndex]) && drivingVisits.ContainsKey(car))
+            {
+                float targetSpeed = MathF.Sqrt(5 * Math.Max(0, remaining - 110));
+                if (targetSpeed < car.Speed)
+                {
+                    car.BrakeReason = "Waiting for boundary return lane";
+                    return Math.Min(acceleration, Math.Max(-5, (targetSpeed - car.Speed) / Dt));
+                }
+            }
             if (!Network.IsExitOnlyLane(lane)) return acceleration;
             if (Network.LegalMovements[lane.Id].Length == 0) return acceleration;
             int next = Network.LegalMovements[lane.Id][0];
@@ -202,15 +276,31 @@ namespace Commute.Simulation
         private Driver CompetingFeeder(Driver car, Lane approach, float distance)
         {
             if (!IsZipperMerge(approach.To, car.Next)) return null;
-            float eta = distance / Math.Max(5, car.Speed);
-            if (eta > 3.5f) return null;
+            float entryEta = distance / Math.Max(5, car.Speed);
+            if (entryEta > 3.5f && (!Network.IsBreakwater || car.ObservedSpeed >= 5)) return null;
             foreach (int id in Network.FeederLanes[car.Next])
             {
                 if (id == approach.Id || occupancy[id].Count == 0) continue;
                 var other = occupancy[id][occupancy[id].Count - 1];
                 if (other.Lane != id || other.Next != car.Next || other.InJunction) continue;
                 float remaining = Network.Lanes[id].Length - Station(other, id);
+                float eta = entryEta;
                 float otherEta = remaining / Math.Max(5, other.ObservedSpeed);
+                if (Network.IsBreakwater && car.ObservedSpeed < 5 && other.ObservedSpeed < 5 &&
+                    Network.FeederLanes[car.Next].Length == 2)
+                {
+                    // A queue on a longer taper can hold a short-side truck
+                    // well behind its entrance. Compare the two fronts relative
+                    // to their shared receiving lane so both get a zipper turn.
+                    float offset = Network.Movement(approach.Id, car.Next).Length -
+                        Network.Movement(id, car.Next).Length;
+                    if (Math.Abs(offset) > CarLength)
+                    {
+                        eta = Math.Max(0, distance + Math.Min(0, offset)) / 5;
+                        otherEta = Math.Max(0, remaining - Math.Max(0, offset)) / 5;
+                    }
+                }
+                if (eta > 3.5f) continue;
                 if (otherEta > 3.5f || otherEta > eta + 1.65f) continue;
                 if (eta > otherEta + 1.65f || lastMergeFeeder[car.Next] == approach.Id ||
                     lastMergeFeeder[car.Next] < 0 &&
@@ -341,6 +431,11 @@ namespace Commute.Simulation
             car.TargetSpeed = desired;
             bool tightMerge = lead.Vehicle && IsZipperMerge(lane.To, car.Next);
             float acceleration = Follow(car, desired, lead.Gap, lead.Speed, MergeFollowingBlend(car, lane), tightMerge);
+            if (car.Rig != null)
+            {
+                movement.At(car.ConnectorT,out var heading);
+                acceleration = car.Rig.Limit(car.Speed,acceleration,heading.Y);
+            }
             car.BrakeReason = acceleration < -.3f ? (float.IsPositiveInfinity(lead.Gap) ? "Ramp curve speed" : lead.Reason) : "";
             car.Speed = Math.Max(0, car.Speed + acceleration * Dt);
             if (car == respondingOfficer) car.Speed = Math.Min(car.Speed, ResponseSpeed);
