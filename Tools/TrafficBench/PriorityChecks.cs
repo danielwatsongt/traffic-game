@@ -130,20 +130,19 @@ internal static class PriorityChecks
         ShortFreightBlock(graph);
         UnequalTapers(graph);
         var side = graph.Lanes.Single(l => l.Name == "Store exit" && graph.Controls[l.To] == Control.Priority);
-        var major = graph.Incoming[side.To].Select(id => graph.Lanes[id]).Where(l => l.Class == RoadClass.Arterial).ToArray();
         var exits = graph.LegalMovements[side.Id].Select(id => graph.Lanes[id])
             .Where(l => l.Class == RoadClass.Arterial).ToArray();
         var left = exits.First(l => graph.SignalLeftTurn(side, l));
         var right = exits.First(l => !graph.SignalLeftTurn(side, l) && graph.OutsideLane[l.Id] == l.Id);
-        foreach (var turn in new[] { left, right })
-        {
-            int open = RunFlow(turn, 0);
-            int busy = RunFlow(turn, 6);
-            if (busy <= open || busy != RunFlow(turn, 6))
-                throw new InvalidOperationException($"Side-street wait or replay failure for {turn.Id}.");
-            int truck = RunFlow(turn, 0, true);
-            Console.WriteLine($"Store {side.Id}->{turn.Id} entry ticks from stop: free {open}, through platoon {busy}, loaded {truck}.");
-        }
+        CheckTurns(side, new[] { left, right });
+        var yard = graph.Lanes.Single(l => l.Name == "Yard" &&
+            graph.Outgoing[l.To].Any(id => graph.Lanes[id].Name == "Shore"));
+        var turns = graph.LegalMovements[yard.Id].Select(id => graph.Lanes[id]).ToArray();
+        if (turns.Length != 2 || turns.Any(l => l.Name != "Shore") ||
+            graph.Incoming[yard.To].Count(id => graph.Lanes[id].Name == "Shore" &&
+                graph.ApproachHasPriority(graph.Lanes[id])) != 4)
+            throw new InvalidOperationException("Expected both turns from Yard and four priority lanes on Shore.");
+        CheckTurns(yard, turns);
         var delayed = new Traffic(graph, 197, 0) { NaturalWalkers = false };
         var driver = new Driver { Id = 59, Lane = side.Id, Along = side.Length - Traffic.RegionalStopSetback,
             WaitTicks = 1100, SurfaceStopTicks = 1100, StopReason = "Approach priority",
@@ -199,8 +198,22 @@ internal static class PriorityChecks
         }
         Console.WriteLine($"Checked {circles.Length} circulating lanes and {entries} yielding approaches.");
 
-        int RunFlow(Lane exit, int count, bool loaded = false)
+        void CheckTurns(Lane entry, Lane[] departures)
         {
+            foreach (var turn in departures)
+            {
+                int open = RunFlow(entry, turn, 0);
+                int busy = RunFlow(entry, turn, 6);
+                if (busy <= open || busy != RunFlow(entry, turn, 6))
+                    throw new InvalidOperationException($"Side-street wait or replay failure for {turn.Id}.");
+                int truck = RunFlow(entry, turn, 0, true);
+                Console.WriteLine($"{entry.Name} {entry.Id}->{turn.Id} entry ticks from stop: free {open}, through platoon {busy}, loaded {truck}.");
+            }
+        }
+
+        int RunFlow(Lane side, Lane exit, int count, bool loaded = false)
+        {
+            var major = graph.Incoming[side.To].Select(id => graph.Lanes[id]).Where(l => l.Class == RoadClass.Arterial).ToArray();
             var sim = new Traffic(graph, 197, 0) { NaturalWalkers = false };
             if (!sim.RequiresStop(side) || major.Any(sim.RequiresStop))
                 throw new InvalidOperationException("Priority stop assignment mismatch.");

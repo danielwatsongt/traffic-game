@@ -1,0 +1,70 @@
+# Sprint 3.99 QA
+
+## 2026-12-17 | Branch setup
+
+Created the traffic-game worktree on `sprint-3.99-qa` and verified that HEAD matches freshly fetched `origin/main` at `9163250` (PR #137). The checkout was clean before this report. No issue assigned, commits made, tests run, benchmarks collected or builds produced. Human playtesting is pending. Next step is to reproduce the first reported problem.
+
+Session `01a28678-a2db-7f61-be22-558bee914539` | GPT-6 | codex-cli 0.178.0
+Reasoning effort, elapsed time, token counts and account limits unavailable at setup.
+
+## 2026-12-17 | Spawn to Airport QA
+
+On `sprint-3.99-qa` from `9163250`, no issue assigned or commits made. Reproduced with Breakwater world and traffic seed 197. QA01 and QA02 are separate Windows builds under `Builds`, each with `BeThereInFive.exe`. QA02 narrows the westbound Exit 7 off-ramp shoulders from 1.6 to 1.1 m. No changes to the through lane count.
+
+- Water Tower and citywide residential parking. The initial audit found 17 conflicting assignments among 157 driveway sites. Removed households allocated to 10 apartment courts and seven civic sites. This changes the deterministic household schedule. Each remaining driveway ends at its own garage and begins beyond the road and curb parking strip.
+- Juniper south slip now meets graded grass on both sides. The join follows both simulated paths to their common exit. Elevated junctions retain road mouth corners so the guardrail can close the gap between branches.
+- Destination dots on both maps with arrows only off screen. The F4 inspector uses the available height and shows the NPC before the GPS controls. The player and nearby traffic cars have paired red brake lamps.
+- QA01 passed the street audit and smoke captures at spawn and Exit 8. The Juniper merge was visually checked in check2. All 15 focused Play Mode tests passed covering navigation HUD and player brake lights. QA02 TrafficBench world, freeway (27,977 clearance samples) and curb checks passed on .NET 8. In-game validation and human review continue.
+
+QA02 passed 154 Edit Mode tests. The Windows audit measured 124 clearances on the narrowed Airport exit, 10,966 elevated junction rail samples, 1,906 express rail samples and 194,707 lane and connector support probes with zero failures. Captures confirmed the Exit 8 barrier, grass on both sides of Juniper, lit brake lamps on queued traffic and a clear centered path on Exit 7. Replaying the old shoulder position at Exit 7 starts the car on the new rail.
+
+QA03 replaces the tree at Layover Circle only. Its 50 m basin, three tiers, 48 flowing jets and striped gold cone were checked in a capture from the reported coordinates. Street audit passed.
+
+### Surface intersections
+
+QA04 was an internal trial. Shrinking Crown/Radio conflicted with the Blue Line and a signal pole. QA05 and QA06 preserve that station envelope and adjust the other 15 oversized junctions. Angle conflicts are handled by moving individual road mouths and easing back onto their alignments. Complex signals get dashed guides between parallel through movements on the same boulevard. No changes to reservation policy.
+
+TrafficBench compared the pre-intersection QA03 simulation (f2fac40fb2590760) with the QA05 and QA06 simulation (56500364c201ee4a). Both used Breakwater seed 197, 5,000 ambient vehicles, regular parking schedule, mixed fleet, Director off, 600 warm-up ticks and 600 measured seconds at 20 Hz. The table counts vehicles entering connectors. Stopped time sums vehicle-seconds below 0.25 m/s on incoming lanes including the associated connector. Areas are projected square metres rounded per junction. Arrows show before and after.
+
+| Node | Paved area (m²) | Entries | Stopped vehicle-seconds |
+| --- | ---: | ---: | ---: |
+| 73 | 9,443 → 1,730 | 320 → 407 | 30,282 → 11,910 |
+| 5 | 8,812 → 1,588 | 116 → 188 | 17,979 → 3,467 |
+| 45 | 8,777 → 1,589 | 390 → 361 | 1,135 → 37 |
+| 8 | 6,995 → 1,532 | 260 → 271 | 33,658 → 24,340 |
+| 205 | 6,423 → 1,275 | 119 → 178 | 25,953 → 11,249 |
+| 3 | 6,200 → 1,482 | 331 → 338 | 13,556 → 8,031 |
+| 2 | 3,834 → 1,599 | 254 → 295 | 8,575 → 5,541 |
+| 4 | 3,770 → 1,487 | 196 → 220 | 17,248 → 5,219 |
+| 82 | 3,637 → 1,671 | 144 → 137 | 6,170 → 1,825 |
+| 93 | 3,293 → 1,235 | 77 → 67 | 143 → 7 |
+| 10 | 2,799 → 1,545 | 219 → 243 | 28,575 → 21,628 |
+| 0 | 2,559 → 1,250 | 149 → 167 | 35,010 → 24,514 |
+| 92 | 2,180 → 1,579 | 96 → 94 | 1,137 → 1,067 |
+| 74 | 1,899 → 1,388 | 204 → 242 | 29,736 → 37,256 |
+| 1 | 1,353 → 1,004 | 235 → 255 | 5,910 → 3,655 |
+
+Across both runs, connector counts include the entire 600 seconds. The 15 junctions shrank from approximately 71,974 to 21,954 m². Combined entries rose from 3,110 to 3,463 and stopped time fell from 255,068 to 159,748 vehicle-seconds. Citywide completed journeys rose from 3,711 to 3,976. Four sites had fewer entries. Node 74 recorded more total stopped time. Arrivals changed from 4,035 to 4,162, so this run includes the effects of rerouting. It cannot isolate reservation capacity.
+
+QA05 passed TrafficBench world, rail, freeway, curb, guides, priority, matrix and 60 s mixed freight checks. All 246 signal/yield footprints passed the new area check. The largest outside the station is 1,730 m². Local evidence is in Logs/baseFlow, Logs/finalFlow and Logs/final-*.log.
+
+
+### Signal support follow-up
+
+QA05 passed all 154 Edit Mode tests, but the standalone collision sweep found one pole in the Shore approach at junction 5. QA06 searches back along the verge as well as out from the lane, with an overhead return arm where necessary. The simulation is unchanged. QA03 through QA06 have separate build folders. Avoid QA04 and QA05 for driving.
+
+QA06 is the current player at `Builds/QA06/BeThereInFive.exe`. All 15 focused Play Mode tests passed. Logs/audit8.log reports 191,042 road support checks with zero obstructions and zero unsupported samples, 10,964 elevated junction samples without gaps, 124 Airport clearance checks, 140 driveway houses, 5,415 parking bays and zero audit failures. Logs/shore.png shows the updated Juniper Parkway approach. Human driving and review of the F4 layout are pending. No open approvals, commits, pushes or PR. Next step is further owner QA, with particular attention to the queue at junction 74.
+
+Session metadata from the local Codex runtime through 2026-12-18T00:30:10.077Z (UTC), 1394.0 s elapsed since 2026-12-18T00:06:56.126Z. Cumulative for this thread including branch setup, excluding final reporting. Input 22,808,326 tokens including 22,601,182 cached. Output 40,582 tokens including 4,195 reasoning. Total 22,848,908 tokens. Account weekly usage 61.0% to 62.0%, reset 2026-12-22T18:34:45 UTC. Five-hour snapshot and persistent mode unavailable. Model gpt-6.3-astra, high effort, CLI 0.178.0. No observed model or effort change.
+
+## 2026-12-17 | Shore, Yard and Wash
+
+QA07 put a stop sign and bar on Yard. Both Shore lanes in both directions keep priority. The test queues six vehicles per through lane and repeats both Yard turns with empty and occupied approaches and loaded rigs. QA07 passed all 191,015 support checks. Captures in Logs/shore-through.png and Logs/yard-stop.png.
+
+QA08 is the checkpoint before issue #138. The multilane rule covers actual intersections with at least two lanes in one direction, excluding simple bends and preserving existing controls. West at Yard gained signals. Smaller corners follow road widths and the perimeter needed for competing arms. The original short Yard freight block remains unchanged after the tighter variant admitted a second tractor without room for its trailer.
+
+On the previous geometry, 20 minutes at 5,000 ambient, Breakwater 197, seed 197 and standard parking with Director off gave Exit 10 stopped vehicle-seconds of 51,188 at 48 s, 46,392 at 64 s and 51,556 at 72 s. Kept 64 s, adding eight seconds for each side. The final geometry and timing together reduced West at Wash from 1,400 to 608 square metres and West at Yard from 1,391 to 555. Compared with QA07 at the same demand, entries rose from 441 to 515 at Wash and 399 to 434 at Yard. Total stopped vehicle-seconds dropped from 51,215 to 33,608 and 15,453 to 14,532 respectively. Counts include changed routes. The longest stop at Yard rose from 41.45 to 43.4 s. Logs/yardBefore and Logs/survey64 hold the comparison.
+
+The QA08 player passed 188,334 support checks with no obstructions. All 328 signal heads matched the simulated permissions. Current checkpoint is on sprint-3.99-qa from 9163250, no PR or push requested. The playable copy is Builds/QA08/BeThereInFive.exe. Next is the separately tracked drawbridge and ferry in #138.
+
+The 5,000-vehicle freight sweep on QA08 found contacts at Produce and Ranch. Restoring those turning envelopes surfaced one more contact at Airport. The committed checkpoint also retains the 22 m Terminal setback. The staged-source .NET 8 build passed the 60 s freight sweep with 292 turns, zero illegal movements and zero sampled contacts (Logs/qa-freight-freight.log). The QA08 comparison above predates these clearance changes.

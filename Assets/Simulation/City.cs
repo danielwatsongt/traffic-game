@@ -113,7 +113,13 @@ namespace Commute.Simulation
                 var mouths = approaches[node];
                 trims[node] = mouths.Count == 0 ? 0 : mouths.Max(item => item.road.HalfPavement + 3);
                 if (IsBreakwater && mouths.Any(m => m.road.Name is "Ranch" or "Milk" or "Yard" or "Airport" or "High" or "West" or "Produce"))
-                    trims[node] = Math.Max(trims[node], 21);
+                {
+                    // At the Shore T, Yard only needs room for turns onto
+                    // the arterial. Keep the longer apron at freight crossings.
+                    bool sideStop = Controls[node] == Control.Priority && mouths.Count == 3 &&
+                        mouths.Any(m => m.road.Name == "Yard");
+                    trims[node] = Math.Max(trims[node], sideStop ? 15 : 21);
+                }
                 for (int i = 0; i < mouths.Count; i++)
                 for (int j = i + 1; j < mouths.Count; j++)
                 {
@@ -154,6 +160,35 @@ namespace Commute.Simulation
                 float length = road.Alignment.Zip(road.Alignment.Skip(1), Vector3.Distance).Sum();
                 trims[road.From] = Math.Min(trims[road.From], length * .43f);
                 trims[road.To] = Math.Min(trims[road.To], length * .43f);
+            }
+            var mouthShifts = new Dictionary<(Street street, int node), Vector3>();
+            if (IsBreakwater)
+            {
+                for (int node = 0; node < Nodes.Count; node++)
+                {
+                    var arms = approaches[node];
+                    if (Controls[node] is not (Control.Signal or Control.Yield or Control.Priority) ||
+                        arms.Count < 3 || arms.Any(m => m.road.Alignment == null)) continue;
+                    // The Blue Line station at Crown and Radio occupies the
+                    // space between the existing stop lines. Keep its rail envelope.
+                    if (approaches[node].Any(m => m.road.Name == "Radio") &&
+                        approaches[node].Any(m => m.road.Name == "Crown")) continue;
+                    // Allow a short corner beyond the widest road, with enough
+                    // perimeter to fit all mouths at multi-arm ramp terminals.
+                    float width = arms.Max(m => m.road.HalfPavement) + 3;
+                    float perimeter = arms.Sum(m => 2 * m.road.HalfPavement + 3);
+                    float limit = Math.Max(width, perimeter / (2 * MathF.PI) + 1);
+                    // Swept trailers need the original corner clearances on
+                    // Produce and Ranch, and at both ends of the short Yard block.
+                    if (arms.Any(m => m.road.Name is "Produce" or "Ranch")) continue;
+                    if (arms.Any(m => m.road.Name == "Yard" &&
+                        Vector3.Distance(Nodes[m.road.From], Nodes[m.road.To]) < 100))
+                        continue;
+                    if (arms.Any(m => m.road.Name == "Terminal")) limit = Math.Max(limit, 22);
+                    if (trims[node] <= limit) continue;
+                    trims[node] = limit;
+                    CompactJunction(node, limit, arms.Select(m => m.road), mouthShifts);
+                }
             }
             var edges = Nodes.Select(_ => new List<Vector3>()).ToArray();
             var grades = Nodes.Select(node => new Vector3(
@@ -212,6 +247,10 @@ namespace Commute.Simulation
                         Vector3.DistanceSquared(center[i], lastPoint) > .0001f)
                         deck.Add(center[i]);
                 deck.Add(lastPoint);
+                if (mouthShifts.TryGetValue((road, road.From), out var fromShift)) ShiftApproach(deck, fromShift, false);
+                if (mouthShifts.TryGetValue((road, road.To), out var toShift)) ShiftApproach(deck, toShift, true);
+                firstPoint = deck[0];
+                lastPoint = deck[^1];
                 road.Pavement = deck.ToArray();
                 road.CrossGrade = new float[deck.Count];
                 bool reviseCut = false;
@@ -370,6 +409,63 @@ namespace Commute.Simulation
         {
             float value = Math.Clamp(1 - distance / 35, 0, 1);
             return value * value * (3 - 2 * value);
+        }
+
+        // On an acute approach, move the two conflicting mouths apart locally.
+        // Extending every stop line to clear that pair leaves a plaza in the middle.
+        private void CompactJunction(int node, float trim, IEnumerable<Street> streets,
+            Dictionary<(Street, int), Vector3> shifts)
+        {
+            var mouths = streets.Select(road =>
+            {
+                bool reverse = road.To == node;
+                var point = Trim(road.Alignment, trim, reverse, out int next);
+                var delta = road.Alignment[next] - point;
+                if (delta.LengthSquared() < .0001f) delta = road.Alignment[next + (reverse ? -1 : 1)] - point;
+                var right = Vector3.Normalize(new Vector3(delta.Z, 0, -delta.X));
+                var p = point - Nodes[node];
+                return (road, point, right, angle: MathF.Atan2(p.X, p.Z));
+            }).OrderBy(m => m.angle).ToArray();
+            var offsets = new float[mouths.Length];
+            for (int pass = 0; pass < 12; pass++)
+            {
+                bool moved = false;
+                for (int i = 0; i < mouths.Length; i++)
+                {
+                    int j = (i + 1) % mouths.Length;
+                    var a = mouths[i];
+                    var b = mouths[j];
+                    if (Vector3.Dot(a.right, b.right) < 0) continue;
+                    // The two halves of Crown already have a surveyed median.
+                    if (a.road.Divided && b.road.Divided && a.road.Name == b.road.Name) continue;
+                    var edgeA = a.point + a.right * (offsets[i] + a.road.HalfPavement);
+                    var edgeB = b.point + b.right * (offsets[j] - b.road.HalfPavement);
+                    var across = Vector3.Normalize(a.right + b.right);
+                    float gap = Vector3.Dot(edgeB - edgeA, across);
+                    if (gap >= 2.99f) continue;
+                    float adjust = (3 - gap) / Vector3.Dot(a.right + b.right, across);
+                    offsets[i] -= adjust;
+                    offsets[j] += adjust;
+                    moved = true;
+                }
+                if (!moved) break;
+            }
+            for (int i = 0; i < mouths.Length; i++)
+                if (offsets[i] != 0) shifts[(mouths[i].road, node)] = mouths[i].right * offsets[i];
+        }
+
+        private static void ShiftApproach(List<Vector3> deck, Vector3 shift, bool reverse)
+        {
+            int end = reverse ? deck.Count - 1 : 0;
+            var origin = deck[end];
+            float length = Math.Min(95, Vector3.Distance(origin, deck[reverse ? 0 : ^1]) * .45f);
+            for (int j = 0; j < deck.Count; j++)
+            {
+                int index = reverse ? end - j : j;
+                float t = Vector3.Distance(origin, deck[index]) / length;
+                if (t >= 1) break;
+                deck[index] += shift * (1 - t * t * (3 - 2 * t));
+            }
         }
 
         private static Vector3[] ConvexOutline(List<Vector3> points, Vector3 origin)

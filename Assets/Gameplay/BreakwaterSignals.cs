@@ -95,15 +95,31 @@ namespace Commute.Gameplay
                 int count = roads.Incoming[lane.To].Count(id => roads.Lanes[id].Road == lane.Road);
                 var top = position + right * (lane.Width * .5f + 1.8f) + up * .87f;
                 float arm = lane.Width * (count - .5f) + 2.5f;
-                // Skewed ramp terminals can put the ordinary near-side pole
-                // inside another approach. Extend the mast toward the far verge.
-                for (int probe = 0; probe < 30; probe++)
+                // A lateral search alone can end in a neighbouring lane at
+                // skewed interchanges. Also step back along the approach and
+                // cantilever forward to keep the lamps over their stop lines.
+                const float poleHeight = height + .87f;
+                Vector3 pole = top;
+                bool found = false;
+                for (int step = 0; step <= 30 && !found; step++)
+                for (int back = 0; back <= Mathf.Min(step, 12); back++)
                 {
-                    if (ClearOfRoads(roads, top - up * (height + .87f), .33f, height + .87f)) break;
-                    arm += .8f;
-                    top += right * .8f;
+                    float extension = (step - back) * .8f;
+                    var candidate = top + right * extension - forward * back;
+                    if (!ClearOfRoads(roads, candidate - up * poleHeight, .33f, poleHeight)) continue;
+                    pole = candidate;
+                    arm += extension;
+                    top += right * extension;
+                    found = true;
+                    if (back > 0)
+                    {
+                        var boom = Box("Mast return", (pole + top) * .5f, new Vector3(.18f, .18f, back), Dark);
+                        boom.transform.rotation = rotation;
+                    }
+                    break;
                 }
-                Box("Signal pole", top - up * (height + .87f) * .5f, new Vector3(.2f, height + .87f, .2f), Dark);
+                if (!found) Debug.LogWarning($"No clear signal support for lane {lane.Id}");
+                Box("Signal pole", pole - up * poleHeight * .5f, new Vector3(.2f, poleHeight, .2f), Dark);
                 var beam = Box("Mast arm", top - right * (arm * .5f), new Vector3(arm, .18f, .18f), Dark);
                 beam.transform.rotation = rotation;
                 var cross = roads.Outgoing[lane.To].Select(id => roads.Lanes[id])

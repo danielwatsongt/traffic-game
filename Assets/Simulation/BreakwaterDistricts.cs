@@ -92,7 +92,8 @@ namespace Commute.Simulation
                 Link("West",At(5070,4600),At(5200,5260,35),2,50,RoadClass.Arterial,bridge:true);
                 Route("West",2,50,At(5200,5260),At(5400,5800));
                 Route("Mercy",2,50,At(5200,5260),At(6500,5350,32),At(7450,5350));
-                Route("Yard",1,40,At(3870,3900,9),At(4120,3900,11),At(5070,3860),At(6150,3820,13),
+                // Shore continues around the bend. Only the Yard approach stops.
+                Route("Yard",1,40,At(3870,3900,9,Control.Priority),At(4120,3900,11),At(5070,3860),At(6150,3820,13),
                     At(7100,3820,12),At(7890,3820,12),At(7980,3820,12),At(8800,3820,20));
                 foreach (var street in city.Streets)
                     if (street.Name == "Yard") street.Width = 4.6f;

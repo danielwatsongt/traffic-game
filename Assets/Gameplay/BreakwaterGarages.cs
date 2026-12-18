@@ -40,18 +40,56 @@ namespace Commute.Gameplay
                     var offset = new System.Numerics.Vector3(i * TerrainStep, 0, j * TerrainStep) - site.Origin;
                     float x = System.Numerics.Vector3.Dot(offset, site.Forward);
                     float z = System.Numerics.Vector3.Dot(offset, site.Into);
-                    float dz = large ? Mathf.Max(0, z - (site.Floors > 1 ? 109 : 90)) : Mathf.Max(0, z - 16);
-                    float dx = large ? Mathf.Max(0, Mathf.Abs(x - 34) - 46) : Mathf.Max(0, Mathf.Abs(x) - 2.5f);
+                    float dz = large ? Mathf.Max(0, z - (site.Floors > 1 ? 109 : 90)) : Mathf.Max(0, z - 30);
+                    float dx = large ? Mathf.Max(0, Mathf.Abs(x - 34) - 46) : Mathf.Max(0, Mathf.Abs(x - 2.65f) - 5);
                     float distance = Mathf.Max(Mathf.Max(dx, dz), -z);
                     if (distance > (large ? 44 : 15)) continue;
                     float weight = large ? Mathf.SmoothStep(1, 0, (distance - 17) / 27) :
-                        Mathf.SmoothStep(1, 0, (distance - 4) / 11);
+                        Mathf.SmoothStep(1, 0, (distance - 10) / 5);
                     float level = site.World(x, z).Y - (large ? .32f : .18f);
                     if (!parkingGrades.TryGetValue((i, j), out var old) || weight > old.weight ||
                         weight == old.weight && level < old.height)
                         parkingGrades[(i, j)] = (level, weight);
                 }
             }
+        }
+
+        private int drivewayHomes;
+
+        private void DrivewayHome(ParkingFacility site, City.Street street)
+        {
+            // Place the garage on the simulated bay axis before random frontage.
+            var house = Unity(site.HouseCenter);
+            const float radius = ParkingFacility.HouseRadius;
+            if (!ClearOfRoads(roads, house, radius, 7) || !ReserveFrontage(house, radius))
+            {
+                Debug.LogWarning($"No house parcel for {site.Name} at {house}");
+            }
+            else
+            {
+                int id = site.Approach.Id;
+                Building(house, -Unity(site.Into), 4 + .3f * (id % 3), false,
+                    buildings[id % buildings.Length], false, hasDriveway: true);
+                drivewayHomes++;
+            }
+
+            // The site origin is in the driving lane. Meet the far edge of
+            // the sidewalk beyond any extra curb parking strip.
+            int mid = street.Pavement.Length / 2;
+            float rim = street.HalfPavement + (HasBay(street) ? BayWidth(street, mid) : 0);
+            float start = rim + 2.4f - street.Width * .5f;
+            float tilt = street.CrossGrade[mid] * (street.From == site.Approach.From ? 1 : -1);
+            Vector3 Lip(float x)
+            {
+                var point = Unity(site.World(x, start));
+                point.y = site.World(x, 0).Y + tilt * start + .02f;
+                return point;
+            }
+            const float half = 1.575f;
+            var pad = new[] { Lip(-half), Lip(half), Unity(site.World(-half, 12)), Unity(site.World(half, 12)),
+                house - Unity(site.Into) * 5 - Unity(site.Forward) * (2.65f + half),
+                house - Unity(site.Into) * 5 - Unity(site.Forward) * (2.65f - half) };
+            Surface("Home driveway", pad, new List<int> { 0,1,2,1,3,2, 2,3,4,3,5,4 }, Concrete, true);
         }
 
         private void BuildBreakwaterParking()
@@ -86,11 +124,16 @@ namespace Commute.Gameplay
                         Mark(bay + forward * 2.7f + Vector3.up * .018f, across, 3, white);
                     continue;
                 }
+                if (site.Kind == FacilityKind.Driveway)
+                {
+                    DropCurb(site.EntryAlong, 13);
+                    DrivewayHome(site, street);
+                    continue;
+                }
                 bool garage = site.Kind == FacilityKind.Garage;
-                bool large = garage || site.Kind == FacilityKind.Lot;
-                float width = large ? 10 : 5;
+                const float width = 10;
                 DropCurb(site.EntryAlong, width + 5);
-                if (large) DropCurb(site.ExitAlong, width + 5);
+                DropCurb(site.ExitAlong, width + 5);
                 Vector3 P(float x, float z, int floor = 0) => Unity(site.World(x, z, floor));
 
                 void Slab(float x0, float x1, float z0, float z1, int floor, bool uphill = false, bool shell = false)
@@ -98,7 +141,7 @@ namespace Commute.Gameplay
                     int high = floor + (uphill ? 1 : 0);
                     var corners = new[] { P(x0, z0, floor), P(x1, z0, high), P(x0, z1, floor), P(x1, z1, high) };
                     var triangles = new List<int> { 0, 1, 2, 1, 3, 2 };
-                    Surface("Garage pavement", corners, triangles, large ? Road : Concrete, true);
+                    Surface("Garage pavement", corners, triangles, Road, true);
                     if (shell)
                     {
                         // The top surface and driving collider coincide. The soffit
@@ -112,10 +155,9 @@ namespace Commute.Gameplay
                 void Apron(float x)
                 {
                     for (int i = 0; i < 2; i++)
-                        Slab(x - width / 2, x + width / 2, i == 0 ? 1.55f : 5, i == 0 ? 5 : large ? 21 : 16, 0);
+                        Slab(x - width / 2, x + width / 2, i == 0 ? 1.55f : 5, i == 0 ? 5 : 21, 0);
                 }
                 Apron(0);
-                if (!large) continue;
                 Apron(68);
 
                 Vector3 into = Unity(site.Into), along = Unity(site.Forward);

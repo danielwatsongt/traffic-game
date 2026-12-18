@@ -82,7 +82,9 @@ namespace Commute.Gameplay
             }
             MakeMesh("Landscaped roundabout", vertices, turf, Grass, true).layer = 8;
             MakeMesh("Island curb", vertices, kerb, Concrete, true);
-            Tree(vertices[0], 8);
+            // Layover Circle, survey point (4080, 2520).
+            if (InGrounds(center, 0, 4080, 2520, 1, 1)) LayoverFountain(center);
+            else Tree(vertices[0], 8);
             for (int i = 0; i < 4; ++i)
             {
                 var outward = Quaternion.Euler(0, 90 * i, 0) * Vector3.forward;

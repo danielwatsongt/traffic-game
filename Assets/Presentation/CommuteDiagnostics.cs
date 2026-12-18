@@ -145,7 +145,6 @@ namespace Commute.Presentation
             GUILayout.BeginArea(new Rect(bounds.x + 10, bounds.y + 6, bounds.width - 20, bounds.height - 12));
             diagnosticsScroll = GUILayout.BeginScrollView(diagnosticsScroll);
             GUILayout.Label(diagnosticsHeld ? "SIMULATION HELD   F5 resume" : "DEBUG OVERLAY   F5 hold simulation");
-            DrawDestinationPicker();
             GUILayout.Label(FormattableString.Invariant($"X {p.x:F3}   Y {p.y:F3}   Z {p.z:F3}   Heading {player.Body.rotation.eulerAngles.y:F2}°"));
             GUILayout.Label(FormattableString.Invariant(
                 $"World seed {debugWorldSeed}   Traffic seed {seed}   Sim {(traffic.Tick - simulationStartTick) * (double)Traffic.Dt:F2}s"));
@@ -169,6 +168,8 @@ namespace Commute.Presentation
                 GUILayout.Label(FormattableString.Invariant($"Stop {reason}   Stationary {stationaryTicks * Traffic.Dt:F2}s"));
             }
             GUILayout.Label("F6 pin NPC under cursor / return to nearest");
+            GUILayout.Space(6);
+            DrawDestinationPicker();
 
             if (!testing && nearest >= 0)
             {

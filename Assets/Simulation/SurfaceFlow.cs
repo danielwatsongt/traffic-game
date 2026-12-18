@@ -66,7 +66,7 @@ namespace Commute.Simulation
             var exit = Network.Lanes[car.Next];
             // On a circular green, permissive left turns yield to through traffic.
             bool preferLeft = Network.Trips == null &&
-                SignalPhase(lane.To) - (MajorSignalApproach(lane) ? 0 : 491 + signalShift[lane.To]) < 50;
+                SignalPhase(lane.To) - SignalWindow(lane, signalShift[lane.To]).start < 50;
             return rank + (Network.SignalLeftTurn(lane, exit) == preferLeft ? 150 : 0);
         }
 

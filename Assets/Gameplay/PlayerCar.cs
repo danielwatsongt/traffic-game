@@ -54,6 +54,8 @@ namespace Commute.Gameplay
         private readonly Transform[] meshes = new Transform[4];
         private float steer, throttle, brake, direction = 1;
         private bool handbrake;
+        private BrakeLamps brakeLamps;
+        private Renderer brakePair;
         private AudioSource engine, tire, horn, heldHorn;
         private string TuningPath => Path.Combine(Application.persistentDataPath, "vehicle-tuning.json");
 
@@ -80,6 +82,8 @@ namespace Commute.Gameplay
             chassis.center = new Vector3(0, .48f, 0);
             chassis.size = new Vector3(1.78f, .54f, 4.0f);
             Visual("Body", new Vector3(0, .44f, 0), chassis.size, paint);
+            brakeLamps = new BrakeLamps(paint);
+            brakePair = brakeLamps.Attach(transform, new Vector3(0, .48f, -2.012f), chassis.size.x);
             Visual("Cabin", new Vector3(0, .90f, -.22f), new Vector3(1.52f, .55f, 2.05f), dark);
 
             for (int i = 0; i < 4; i++)
@@ -184,6 +188,7 @@ namespace Commute.Gameplay
 
         public void PhysicsStep()
         {
+            brakeLamps.Set(brakePair, brake > .01f || handbrake);
             Body.linearDamping = .075f;
             float angle = Mathf.Lerp(Settings.Steering, Settings.FastSteering, Mathf.Clamp01(Speed / 28));
             TiresOnGrass = 0;
@@ -283,6 +288,7 @@ namespace Commute.Gameplay
             steer = throttle = brake = 0;
             direction = 1;
             handbrake = false;
+            brakeLamps.Set(brakePair, false);
             Array.Clear(looseContact, 0, looseContact.Length);
             Array.Clear(sandContact, 0, sandContact.Length);
             Array.Clear(grassContact, 0, grassContact.Length);
@@ -343,6 +349,7 @@ namespace Commute.Gameplay
 
         private void OnDestroy()
         {
+            brakeLamps?.Dispose();
             if (engine != null) Destroy(engine.clip);
             if (tire != null) Destroy(tire.clip);
             if (horn != null) Destroy(horn.clip);

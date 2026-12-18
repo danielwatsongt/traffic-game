@@ -343,6 +343,38 @@ namespace Commute.Tests
         }
 
         [Test]
+        public void DestinationIsRoundOnBothMapsAndPointsOutwardBeyondTheGpsEdge()
+        {
+            var city = City.FirstCommute();
+            var graph = city.Bake();
+            var gps = new Navigation(graph, new BridgePenalty());
+            var map = new NavigationMap(city, graph);
+            try
+            {
+                var frame = new Color32[512 * 512];
+                int[] Marker(bool fullCity, float east)
+                {
+                    map.Composite(frame, 512, 512, new RectInt(0, 0, 512, 512), gps,
+                        fullCity, Vector3.zero, Vector3.forward, Vector3.right * east);
+                    return Enumerable.Range(0, frame.Length).Where(i => frame[i].r == 255 &&
+                        frame[i].g > 195 && frame[i].g < 210 && frame[i].b < 100).ToArray();
+                }
+                foreach (bool full in new[] { false, true })
+                {
+                    var dot = Marker(full, 260);
+                    Assert.That(dot.Length, Is.GreaterThan(100));
+                    Assert.That(dot.Max(i => i % 512) - dot.Min(i => i % 512), Is.EqualTo(14));
+                    Assert.That(dot.Max(i => i / 512) - dot.Min(i => i / 512), Is.EqualTo(14));
+                }
+                var arrow = Marker(false, 1500);
+                int tip = arrow.Max(i => i % 512);
+                Assert.That(tip, Is.GreaterThan(500));
+                Assert.That(arrow.Count(i => i % 512 == tip), Is.LessThan(arrow.Count(i => i % 512 == tip - 12)));
+            }
+            finally { map.Dispose(); }
+        }
+
+        [Test]
         public void AutoZoomWidensWithSpeedAndHasAnUpperLimit()
         {
             Assert.That(NavigationMap.AutoSpan(0), Is.EqualTo(750));

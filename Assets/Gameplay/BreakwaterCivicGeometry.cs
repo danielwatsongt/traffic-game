@@ -6,25 +6,6 @@ namespace Commute.Gameplay
 {
     public sealed partial class CityGeometry
     {
-        // Footprints in the same SW survey frame as the district ports.
-        private static readonly (int e, int n, int w, int h)[] civicParcels =
-        {
-            (9330,2700,84,94), (4620,7640,93,94), (4370,7360,78,100),
-            (7670,960,134,106), (2130,9140,190,112), (3120,7070,174,212),
-            (1205,2310,66,74), (6100,6920,65,110), (5095,6100,75,75),
-            (8520,2540,85,128), (8070,1960,187,86), (8340,2210,48,60),
-            (4440,2410,92,108), (5790,3370,182,102), (9060,6860,78,90),
-            (1720,8490,108,84), (4080,7260,43,45), (9590,2450,42,42),
-            (3200,2910,55,52), (1260,1690,130,568), (1970,4490,157,70)
-        };
-
-        private static bool CivicParcel(Vector3 p, float radius)
-        {
-            foreach (var (e, n, w, h) in civicParcels)
-                if (InGrounds(p, radius, e, n, w, h)) return true;
-            return false;
-        }
-
         private void CivicSites()
         {
             School(9330, 2700, 2820, "JUNIPER SCHOOL");

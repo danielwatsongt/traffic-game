@@ -272,9 +272,9 @@ namespace Commute.Simulation
         {
             if (Network.Controls[lane.To] != Control.Signal) return 0;
             int cycle = SignalCycle(lane.To);
-            int boundary = 460 + signalShift[lane.To];
+            var window = SignalWindow(lane, signalShift[lane.To]);
             bool major = MajorSignalApproach(lane);
-            int green = major ? boundary : 920 - (boundary + 31);
+            int green = window.end - window.start;
             if (lane.To == Network.Trips?.RavineEast)
                 green = RavineGreen(lane);
             else if (protectedLeftPhase[lane.To, major ? 0 : 1] && !protectedLeftApproach[lane.Id]) green -= 50;
@@ -1397,7 +1397,10 @@ namespace Commute.Simulation
         // arterial windows and two collector windows, each followed by
         // 1.6 s all-red. Splits latch only at the start of the full cycle.
         private const int RavineSlot = 400, RavineClear = 32;
-        private int SignalCycle(int node) => node == Network.Trips?.RavineEast ? 4 * RavineSlot : 960;
+        // West / Wash Exit 10 serves two ramp queues and the West through
+        // lanes. Extend both greens without borrowing any clearance time.
+        private int ExtraGreen(int node) => node == Network.Trips?.WashInterchange ? 160 : 0;
+        public int SignalCycle(int node) => node == Network.Trips?.RavineEast ? 4 * RavineSlot : 960 + 2 * ExtraGreen(node);
         private int RavineGreen(Lane lane) => RavineSlot - RavineClear +
             (MajorSignalApproach(lane) ? signalShift[lane.To] : -signalShift[lane.To]);
 
@@ -1423,7 +1426,8 @@ namespace Commute.Simulation
                 int offset = slot * RavineSlot + Math.Min(slot, 4 - slot) * shift;
                 return (offset, offset + RavineSlot - RavineClear + (MajorSignalApproach(lane) ? shift : -shift));
             }
-            return MajorSignalApproach(lane) ? (0, 460 + shift) : (491 + shift, 920);
+            int boundary = 460 + ExtraGreen(lane.To) + shift;
+            return MajorSignalApproach(lane) ? (0, boundary) : (boundary + 31, SignalCycle(lane.To) - 40);
         }
 
         public SignalAspect SignalFor(Lane lane)

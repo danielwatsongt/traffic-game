@@ -9,6 +9,25 @@ internal static class BreakwaterWorldChecks
         {
             if(!passed)throw new InvalidOperationException(what);
         }
+        // Measure the actual horizontal junction fan, excluding freeway tapers.
+        // Crown/Radio needs its larger footprint for the Blue Line station.
+        int measured = 0;
+        float largest = 0;
+        for (int node = 0; node < graph.Nodes.Length; node++)
+        {
+            if (graph.Controls[node] is not (Control.Signal or Control.Yield)) continue;
+            var corners = city.JunctionEdges[node];
+            var center = graph.Nodes[node];
+            float area = 0;
+            for (int i = 0; i < corners.Length; i++)
+                area += Vector3.Cross(corners[i] - center, corners[(i + 1) % corners.Length] - center).Y * .5f;
+            bool station = graph.Incoming[node].Any(id => graph.Lanes[id].Name == "Radio") &&
+                graph.Incoming[node].Any(id => graph.Lanes[id].Name == "Crown");
+            Require(float.IsFinite(area) && area <= (station ? 5500 : 2000), $"Oversize junction {node}: {area:F0} m2");
+            if (!station) largest = Math.Max(largest, area);
+            measured++;
+        }
+        Console.WriteLine($"{measured} signal/yield junctions, largest outside Blue Line station {largest:F0} m2");
         var atlas=graph.Manifest;
         var next=City.Breakwater(311).Bake();
         var rebuilt=next.CompileManifest(atlas);

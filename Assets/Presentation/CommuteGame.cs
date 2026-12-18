@@ -993,8 +993,7 @@ namespace Commute.Presentation
             else if (player.Tuning) Tuning(layout.Tuning);
             if (debug) DebugPanel(new Rect(layout.Diagnostics.x, layout.Diagnostics.y,
                 layout.Diagnostics.width, Mathf.Min(layout.Diagnostics.height, 730)));
-            if (diagnostics) DrawDiagnostics(new Rect(layout.Diagnostics.x, layout.Diagnostics.y,
-                layout.Diagnostics.width, Mathf.Min(layout.Diagnostics.height, 328)));
+            if (diagnostics) DrawDiagnostics(layout.Diagnostics);
             GUI.matrix = matrix;
         }
 

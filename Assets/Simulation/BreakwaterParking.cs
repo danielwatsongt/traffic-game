@@ -37,6 +37,11 @@ namespace Commute.Simulation
             return p;
         }
 
+        // Align the garage with the bay and keep the house footprint clear
+        // of the parking reservation (17 m deep from the lane centre).
+        public const float HouseRadius = 7;
+        public Vector3 HouseCenter => World(2.65f, 17 + HouseRadius + .1f);
+
         public Vector3 Bay(int index)
         {
             if((uint)index>=Capacity)throw new ArgumentOutOfRangeException(nameof(index));
@@ -66,6 +71,25 @@ namespace Commute.Simulation
 
     public sealed partial class RoadNetwork
     {
+        // Footprints in the same SW survey frame as the district ports.
+        private static readonly (int e, int n, int w, int h)[] civicParcels =
+        {
+            (9330,2700,84,94), (4620,7640,93,94), (4370,7360,78,100),
+            (7670,960,134,106), (2130,9140,190,112), (3120,7070,174,212),
+            (1205,2310,66,74), (6100,6920,65,110), (5095,6100,75,75),
+            (8520,2540,85,128), (8070,1960,187,86), (8340,2210,48,60),
+            (4440,2410,92,108), (5790,3370,182,102), (9060,6860,78,90),
+            (1720,8490,108,84), (4080,7260,43,45), (9590,2450,42,42),
+            (3200,2910,55,52), (1260,1690,130,568), (1970,4490,157,70)
+        };
+
+        public static bool CivicParcel(Vector3 p, float radius)
+        {
+            foreach (var (e, n, w, h) in civicParcels)
+                if (Math.Abs(p.X + 6000 - e) < w + radius && Math.Abs(p.Z + 5000 - n) < h + radius) return true;
+            return false;
+        }
+
         public ParkingFacility[] Facilities { get; private set; }=Array.Empty<ParkingFacility>();
         internal void BuildFacilities(City city)
         {
@@ -105,6 +129,12 @@ namespace Commute.Simulation
                 result.Add(new ParkingFacility($"Home {lane.Id}",lane,1,1,kind,lane.Length*.5f));
             }
             AddVenueFacilities(result);
+            // A perpendicular street can face the side of an apartment court
+            // or school. Never schedule a household where its house cannot go.
+            var courts = result.Where(f => f.Kind is FacilityKind.Lot or FacilityKind.Garage).ToArray();
+            result.RemoveAll(f => f.Kind == FacilityKind.Driveway &&
+                (CivicParcel(f.HouseCenter, ParkingFacility.HouseRadius) ||
+                 courts.Any(other => other.Contains(f.HouseCenter, ParkingFacility.HouseRadius))));
             Facilities=result.ToArray();
         }
     }

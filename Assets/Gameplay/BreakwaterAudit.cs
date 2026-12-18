@@ -59,6 +59,55 @@ namespace Commute.Gameplay
                     }
                 }
             }
+            int junctionSpans = 0, junctionGaps = 0;
+            for (int node = 0; node < junctionOutlines.Length; node++)
+            {
+                if (roads.Controls[node] != Control.Merge || node == juniperSlip.To) continue;
+                var outline = junctionOutlines[node];
+                for (int i = 0; i < outline.Length; i++)
+                {
+                    var a = outline[i];
+                    var b = outline[(i + 1) % outline.Length];
+                    if (IsRoadMouth(a, b)) continue;
+                    int steps = Mathf.Max(1, Mathf.CeilToInt(System.Numerics.Vector3.Distance(a, b) / 2));
+                    for (int j = 0; j < steps; j++)
+                    {
+                        var point = Vector3.Lerp(Unity(a), Unity(b), (j + .5f) / steps);
+                        if (point.y - TerrainSurface(point) < City.GuardrailDrop) continue;
+                        junctionSpans++;
+                        if (Physics.OverlapSphere(point + Vector3.up * .42f, .3f, 1)
+                            .Any(hit => hit.name.StartsWith("Barrier "))) continue;
+                        if (junctionGaps++ < 12) Debug.LogWarning($"BREAKWATER rail gap node={node} at={point}");
+                    }
+                }
+            }
+            int grassGaps = 0;
+            for (int i = 1; i < juniperSlip.Pavement.Length - 1; i++)
+            for (int side = -1; side <= 1; side += 2)
+            {
+                var edge = Unity(City.DeckPoint(juniperSlip, i, side * (juniperSlip.HalfPavement + .15f)));
+                if (!Physics.Raycast(edge + Vector3.up, Vector3.down, out var hit, 1.2f, 1 << 8) ||
+                    Mathf.Abs(hit.point.y - edge.y - City.RoadHeight) > .08f) grassGaps++;
+            }
+            Debug.Log($"BREAKWATER junction samples={junctionSpans} gaps={junctionGaps} Juniper grass gaps={grassGaps}");
+            var airportExit = city.Streets.Single(s => s.Name == "Exit 7 Perimeter off" &&
+                roads.Nodes[s.From].X > roads.Nodes[s.To].X);
+            int shoulderChecks = 0, shoulderFailures = 0;
+            for (int i = 0; i + 1 < airportExit.Pavement.Length; i++)
+            {
+                if (!city.SideBarrier(airportExit, i)) continue;
+                var center = Unity((airportExit.Pavement[i] + airportExit.Pavement[i+1]) * .5f);
+                var right = Vector3.Cross(Vector3.up, Unity(airportExit.Pavement[i+1] - airportExit.Pavement[i])).normalized;
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    shoulderChecks++;
+                    // Allow the queued car to clear the rail, but no second car alongside it.
+                    if (!Physics.Raycast(center + Vector3.up * .48f, right * side, out var hit, 4, 1) ||
+                        !hit.collider.name.StartsWith("Barrier ") || hit.distance < 2.4f ||
+                        hit.distance - 1.85f / 2 >= 1.78f) shoulderFailures++;
+                }
+            }
+            Debug.Log($"BREAKWATER Airport exit shoulder checks={shoulderChecks} failures={shoulderFailures}");
             int badHeads = 0, permissions = 0, allRed = 0, protectedTurns = 0;
             var byJunction = heads.GroupBy(h => h.Lane.To).ToArray();
             var covered = new HashSet<int>(heads.Select(h => h.Lane.Id));
@@ -70,7 +119,8 @@ namespace Commute.Gameplay
                 if ((roads.Controls[lane.To] == Control.Roundabout && lane.Class != RoadClass.Circulating) !=
                     yields.Contains(lane.Id)) badHeads++;
             }
-            for (int tick = 0; tick < 960; tick++)
+            int longestCycle = heads.Max(h => clock.SignalCycle(h.Lane.To));
+            for (int tick = 0; tick < longestCycle; tick++)
             {
                 clock.Step(System.Array.Empty<Obstacle>());
                 UpdateSignals(clock);
@@ -120,6 +170,8 @@ namespace Commute.Gameplay
             }
             if (tubes != 2) boreFaults++;
             Debug.Log($"BREAKWATER tunnel audit bores={tubes} sections={boreSections} failures={boreFaults}");
+            int driveways = roads.Facilities.Count(site => site.Kind == FacilityKind.Driveway);
+            Debug.Log($"BREAKWATER residential audit driveways={driveways} homes={drivewayHomes}");
             int bayChecks = 0, rampChecks = 0, lotFailures = 0, doors = 0;
             foreach (var site in roads.Facilities)
             {
@@ -159,7 +211,7 @@ namespace Commute.Gameplay
                         $"delta={hit.point.y - at.y:F2} obstacle={(overlap > 0 ? hits[0].name : "none")}");
             }
             Debug.Log($"BREAKWATER parking audit bays={bayChecks} ramps={rampChecks} approaches={doors} failures={lotFailures}");
-            int failures = boreFaults + lotFailures + unsupported + blocked + gaps + missingHeads + badHeads + (checkedRails == 0 ? 1 : 0);
+            int failures = shoulderFailures + (shoulderChecks == 0 ? 1 : 0) + junctionGaps + grassGaps + Mathf.Abs(driveways - drivewayHomes) + boreFaults + lotFailures + unsupported + blocked + gaps + missingHeads + badHeads + (checkedRails == 0 ? 1 : 0);
             Debug.Log($"BREAKWATER street audit samples={samples} unsupported={unsupported} obstructions={blocked} " +
                 $"expressSamples={checkedRails} gaps={gaps} heads={heads.Count} missing={missingHeads} mismatches={badHeads} failures={failures}");
         }
