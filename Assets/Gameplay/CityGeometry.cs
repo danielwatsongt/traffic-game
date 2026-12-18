@@ -102,6 +102,8 @@ namespace Commute.Gameplay
             }
             if (city.IsBreakwater)
             {
+                juniperSlip = city.Streets.Single(s => s.Name == "Juniper south slip");
+                ranchSlip = city.Streets.Single(s => s.Name == "Ranch slip");
                 IndexLaneSegments();
                 IndexParkingGrades();
             }
@@ -143,8 +145,13 @@ namespace Commute.Gameplay
                 {
                     mouths.Add((City.DeckPoint(street, i, -half), City.DeckPoint(street, i, half)));
                 }
+                if (street == network.Drawbridge?.Street)
+                {
+                    BuildDrawbridge(network.Drawbridge);
+                    continue;
+                }
                 Strip(deck, -half, half, City.RoadHeight, Road, true,
-                    grade: street.CrossGrade, bridge: street.Elevated, leftInset: StackShoulder(street),
+                    grade: street.CrossGrade, bridge: street.Elevated && street != juniperSlip, leftInset: StackShoulder(street),
                     solidShell: city.StreetWorks?[street] is StreetTreatment.CreekBridge or
                         StreetTreatment.Narrows or StreetTreatment.CreeksideCut or StreetTreatment.RidgeLedge or
                         StreetTreatment.RidgeCut || RailOverpass(street));
@@ -167,9 +174,14 @@ namespace Commute.Gameplay
                         else
                             Strip(deck, edge - .075f, edge + .075f, City.RoadHeight + .019f, white, false, grade: street.CrossGrade);
                     }
-                    if (street.Elevated || city.IsFreewayRevolution &&
+                    if (street == juniperSlip) SurfaceVerge(street, direction, half);
+                    else if (street.Elevated || city.IsFreewayRevolution &&
                         (street.Freeway || street.Class == RoadClass.Ramp))
                         Guardrail(street, direction * (half - .10f));
+                    else if (city.IsBreakwater && street.Class == RoadClass.Circulating)
+                    {
+                        if (direction > 0) SurfaceVerge(street, direction, half);
+                    }
                     else if (street.Class != RoadClass.Circulating)
                     {
                         // Split Crown has a 60 cm median, shared by two one-way decks.
@@ -221,11 +233,14 @@ namespace Commute.Gameplay
             stageTimer.Restart();
             if (city.IsFreewayRevolution)
             {
+                if (city.IsBreakwater) SquareStreetCorners(network);
                 ExtendJunctionRailEdges(network);
                 ExtendSidewalkBends(network);
             }
             for (int node = 0; node < network.Nodes.Length; node++)
-                Junction(Unity(network.Nodes[node]), junctionOutlines[node],
+                if (node == juniperSlip?.To) RampMerge(juniperSlip, false);
+                else if (node == ranchSlip?.To) RampMerge(ranchSlip, true);
+                else Junction(Unity(network.Nodes[node]), junctionOutlines[node],
                     network.Controls[node] == Control.Merge || elevatedSurfaceJunctions.Contains(node),
                     network, city.IsFreewayRevolution && node == city.Home);
             if (city.IsFreewayRevolution)
@@ -353,6 +368,8 @@ namespace Commute.Gameplay
         public void UpdateSignals(Traffic model)
         {
             if (city.IsBreakwater) UpdateBreakwaterSignals(model);
+            UpdateDrawbridge(model);
+            if (fountainJets != null) fountainJets.mainTextureOffset = Vector2.down * (model.Tick * Traffic.Dt % 1);
             for (int i = 0; i < signs.Count; i++)
             {
                 var (lane, light, arrow) = signs[i];
@@ -512,7 +529,9 @@ namespace Commute.Gameplay
             for (int i = 0; i < edges.Length; i++)
             {
                 Vector3 a = vertices[i + 1], b = vertices[(i + 1) % edges.Length + 1];
-                if (IsRoadMouth(edges[i], edges[(i + 1) % edges.Length])) continue;
+                var next = edges[(i + 1) % edges.Length];
+                if (IsRoadMouth(edges[i], next) || islandChords.Contains((edges[i], next)) ||
+                    islandChords.Contains((next, edges[i]))) continue;
                 var outward = Vector3.Cross(Vector3.up, (a - b).normalized);
                 if (Vector3.Dot(outward, (a + b) * .5f - center) < 0) outward = -outward;
                 if (city.IsFreewayRevolution && (turningHead || vergeEnds.ContainsKey(a) || vergeEnds.ContainsKey(b)))
@@ -664,7 +683,9 @@ namespace Commute.Gameplay
                     else Quad(indices, a, b, c, d);
                 }
             }
-            Surface("Beveled curb and sidewalk", vertices, indices, Concrete, true, sidewalk: true);
+            if (parkingFronts.TryGetValue((street, direction), out var sites))
+                ParkingFrontage(sites, vertices, direction, false);
+            else Surface("Beveled curb and sidewalk", vertices, indices, Concrete, true, sidewalk: true);
             if (bays) Surface("Parking bay", inset, bayFaces, Road, true);
             if (city.IsFreewayRevolution)
                 SurfaceVerge(street, direction, offset[^1], vertices);
@@ -723,12 +744,79 @@ namespace Commute.Gameplay
                     else Quad(indices, inner, outer, inner + sectionWidth, outer + sectionWidth);
                 }
             }
-            Surface("Graded roadside", vertices, indices, Grass, true, verge: true);
+            if (parkingFronts.TryGetValue((street, side), out var sites))
+                ParkingFrontage(sites, vertices, side, true);
+            else Surface("Graded roadside", vertices, indices, Grass, true, verge: true);
         }
 
         // Index the actual road end sections, including the shared street's flush edge.
         // An independent rectangle along each corner leaves a wedge of open air at bends.
         private readonly Dictionary<Vector3, (Vector3 rim, Vector3 shoulder, Vector3 end)> vergeEnds = new();
+
+        // Intersect the actual street edges instead of drawing a diagonal
+        // between the corners of adjacent mouths. Keep the original edge
+        // when a skewed turn needs the extra room for a legal movement.
+        private void SquareStreetCorners(RoadNetwork network)
+        {
+            int changed = 0, corners = 0;
+            for (int node = 0; node < junctionOutlines.Length; node++)
+            {
+                var outline = junctionOutlines[node];
+                if (network.Controls[node] is Control.Merge or Control.Roundabout ||
+                    !network.IsJunction(node) || outline.Length < 5) continue;
+                bool raised = elevatedSurfaceJunctions.Contains(node);
+                var paths = network.Incoming[node].SelectMany(id => network.LegalMovements[id]
+                    .Select(next => network.Movement(id, next))).ToArray();
+                var result = new List<N3>();
+                for (int i = 0; i < outline.Length; i++)
+                {
+                    N3 At(int n) => outline[(i + n + outline.Length) % outline.Length];
+                    var a = At(0);
+                    var b = At(1);
+                    result.Add(a);
+                    if (IsRoadMouth(a,b) || !IsRoadMouth(At(-1),a) || !IsRoadMouth(b,At(2))) continue;
+                    var u = N3.Normalize(N3.Cross(N3.UnitY, a - At(-1)));
+                    var v = N3.Normalize(N3.Cross(N3.UnitY, At(2) - b));
+                    float cross = N3.Cross(u, v).Y;
+                    if (cross < .35f) continue;
+                    float first = N3.Cross(b - a, v).Y / cross;
+                    float second = N3.Cross(b - a, u).Y / cross;
+                    if (first < .15f || second < .15f) continue;
+                    var point = a + first * u;
+                    var center = network.Nodes[node];
+                    var plane = N3.Cross(a - center, b - center);
+                    if (plane.Y < .01f || N3.Cross(a - center, point - center).Y <= 0 ||
+                        N3.Cross(point - center, b - center).Y <= 0) continue;
+                    point.Y -= N3.Dot(point - center, plane) / plane.Y;
+                    if (raised && (!RailSpanClear(a, point) || !RailSpanClear(point, b))) continue;
+                    bool Clear(N3 p, N3 q)
+                    {
+                        var edge = q - p;
+                        float length = edge.LengthSquared();
+                        foreach (var path in paths)
+                        foreach (var sample in path.Points)
+                        {
+                            float t = Mathf.Clamp01(N3.Dot(sample - p, edge) / length);
+                            if (N3.DistanceSquared(p + t * edge, sample) < 1.15f * 1.15f) return false;
+                        }
+                        return true;
+                    }
+                    if (!Clear(a,point) || !Clear(point,b)) continue;
+                    result.Add(point);
+                    corners++;
+                    if (raised) continue;
+                    var lip = Unity(point) + Vector3.up * City.RoadHeight;
+                    var outward = -Unity(u + v).normalized;
+                    var rim = lip + outward * (2.45f / Mathf.Max(.5f, Vector3.Dot(outward, -Unity(u))));
+                    var shoulder = ManageableShoulder(rim, outward, 3.6f);
+                    vergeEnds[lip] = (rim, shoulder, VergeEnd(shoulder, outward));
+                }
+                if (result.Count == outline.Length) continue;
+                junctionOutlines[node] = result.ToArray();
+                changed++;
+            }
+            Debug.Log($"BREAKWATER square corners={corners} junctions={changed}");
+        }
 
         private void ExtendSidewalkBends(RoadNetwork network)
         {
@@ -951,13 +1039,22 @@ namespace Commute.Gameplay
         {
             foreach (var approach in network.Lanes)
             {
-                if (!(approach.Freeway || approach.Distributor) || approach.Adjacent < 0 ||
-                    network.Controls[approach.To] != Control.Merge)
+                if (approach.Adjacent < 0) continue;
+                var control = network.Controls[approach.To];
+                // Keep parallel through lanes legible at busy signals and
+                // where a stop-controlled side street joins a priority road.
+                bool priority = city.IsBreakwater && control == Control.Priority &&
+                    network.ApproachHasPriority(approach) &&
+                    network.Incoming[approach.To].Count(id => !network.ApproachHasPriority(network.Lanes[id])) == 1;
+                bool boulevard = priority || city.IsBreakwater && control == Control.Signal &&
+                    approach.Class == RoadClass.Arterial && network.Incoming[approach.To].Length >= 6;
+                if (!boulevard && (!(approach.Freeway || approach.Distributor) || control != Control.Merge))
                     continue;
                 var inner = network.Lanes[approach.Adjacent];
                 foreach (int exitId in network.Outgoing[approach.To])
                 {
                     var exit = network.Lanes[exitId];
+                    if (boulevard && exit.Name != approach.Name) continue;
                     if (exit.Freeway != approach.Freeway || exit.Distributor != approach.Distributor ||
                         exit.Side != approach.Side || exit.Adjacent < 0 || exit.To == approach.From ||
                         !network.AllowsMovement(approach.Id, exit.Id) || !network.AllowsMovement(inner.Id, exit.Adjacent))
@@ -973,6 +1070,18 @@ namespace Commute.Gameplay
                             insidePath.At(insidePath.Length * t, out _)) * .5f;
                     }
                     Strip(line, -.07f, .07f, City.RoadHeight + .024f, white, false, true);
+                    if (!priority || inner.Side != 0) continue;
+                    // Trace one yellow stripe from each innermost through lane.
+                    // Leave the middle open for left turns across the junction.
+                    float offset = -inner.Width * .5f;
+                    int arm = Mathf.Max(1, count / 3);
+                    var ends = new N3[arm + 1];
+                    foreach (int start in new[] { 0, count - arm })
+                    {
+                        for (int i = 0; i <= arm; i++)
+                            ends[i] = insidePath.At(insidePath.Length * (start + i) / count, out _);
+                        Strip(ends, offset + .08f, offset + .21f, City.RoadHeight + .024f, Stripe, false);
+                    }
                 }
             }
         }
@@ -1044,9 +1153,26 @@ namespace Commute.Gameplay
             for (int node = 0; node < network.Nodes.Length; node++)
             {
                 var outline = junctionOutlines[node];
-                // Grow the exposed corner only at surface bridges and two-mouth
-                // freeway seams. Interchange openings keep their established shape.
-                if (!elevatedSurfaceJunctions.Contains(node) &&
+                if (node == juniperSlip?.To || node == ranchSlip?.To) continue;
+                if (city.IsBreakwater && network.Controls[node] == Control.Merge)
+                {
+                    // A convex hull can skip the inner corner of a slip road,
+                    // leaving a single chord across both a lane and a drop.
+                    // Recover the actual mouths before testing rail clearances.
+                    var center = network.Nodes[node];
+                    var corners = network.Incoming[node].Concat(network.Outgoing[node])
+                        .Select(id => city.Streets[network.Lanes[id].Road]).Distinct()
+                        .SelectMany(street =>
+                        {
+                            int i = street.From == node ? 0 : street.Pavement.Length - 1;
+                            return new[] { City.DeckPoint(street, i, -street.HalfPavement),
+                                City.DeckPoint(street, i, street.HalfPavement) };
+                        }).Distinct().OrderBy(p => Mathf.Atan2(p.X - center.X, p.Z - center.Z)).ToArray();
+                    if (corners.Length > outline.Length && Enumerable.Range(0, corners.Length)
+                        .Count(i => IsRoadMouth(corners[i], corners[(i + 1) % corners.Length])) * 2 == corners.Length)
+                        outline = corners;
+                }
+                else if (!elevatedSurfaceJunctions.Contains(node) &&
                     (network.Controls[node] != Control.Merge || outline.Length != 4 ||
                         Enumerable.Range(0, 4).Count(i => IsRoadMouth(outline[i], outline[(i + 1) % 4])) != 2))
                     continue;
@@ -1087,6 +1213,7 @@ namespace Commute.Gameplay
         {
             for (int node = 0; node < network.Nodes.Length; node++)
             {
+                if (node == juniperSlip?.To || node == ranchSlip?.To) continue;
                 bool surface = elevatedSurfaceJunctions.Contains(node);
                 if (!surface && network.Controls[node] != Control.Merge) continue;
                 var outline = junctionOutlines[node];
@@ -1304,6 +1431,7 @@ namespace Commute.Gameplay
         public void Dispose()
         {
             DisposeFarmModels();
+            foreach (var material in fountainMaterials) Object.Destroy(material);
             foreach (var material in farmSurfaces) Object.Destroy(material);
             foreach (var mesh in meshes) Object.Destroy(mesh);
             foreach (var texture in textures) Object.Destroy(texture);
@@ -1445,7 +1573,7 @@ namespace Commute.Gameplay
         private readonly Dictionary<(int x, int z), List<(Vector3 center, float radius)>> parcels = new();
         private bool ReserveFrontage(Vector3 center, float radius)
         {
-            if (city.IsBreakwater && (center.y < 1 || LandmarkParcel(center, radius) || CivicParcel(center, radius) || BreakwaterParkingReserved(center, radius))) return false;
+            if (city.IsBreakwater && (center.y < 1 || LandmarkParcel(center, radius) || RoadNetwork.CivicParcel(Numeric(center), radius) || BreakwaterParkingReserved(center, radius))) return false;
             if (roads.Workplace?.Reserved(Numeric(center), radius) == true) return false;
             if (city.Rail != null && city.Rail.Intersects(Numeric(center), radius)) return false;
             foreach (var site in city.DevelopmentReserves)
@@ -1519,7 +1647,7 @@ namespace Commute.Gameplay
         }
 
         private void Building(Vector3 at, Vector3 heading, float height, bool block, Material paint,
-            bool commercial, bool playerHome = false)
+            bool commercial, bool playerHome = false, bool hasDriveway = false)
         {
             var rotation = Quaternion.LookRotation(new Vector3(heading.x, 0, heading.z));
             var size = new Vector3(commercial ? 18 : block ? 11 : 8, height, commercial ? 17 : block ? 15 : 10);
@@ -1541,11 +1669,13 @@ namespace Commute.Gameplay
             {
                 var frontEdge = at + front * (size.z * .5f);
                 var driveway = frontEdge + front * (commercial ? 3.4f : 2) + side * (commercial ? 0 : 2.8f);
-                float width = commercial ? 17 : 3.15f;
-                float length = commercial ? 6.5f : 4;
-                var apron = TerrainRectangle(driveway, front, side, width, length, .035f);
-                Surface(commercial ? "Store parking apron" : "Driveway", apron,
-                    new List<int> { 0, 2, 1, 1, 2, 3 }, commercial ? Road : Concrete, false);
+                if (!hasDriveway)
+                {
+                    var apron = TerrainRectangle(driveway, front, side, commercial ? 17 : 3.15f,
+                        commercial ? 6.5f : 4, .035f);
+                    Surface(commercial ? "Store parking apron" : "Driveway", apron,
+                        new List<int> { 0, 2, 1, 1, 2, 3 }, commercial ? Road : Concrete, false);
+                }
                 if (commercial)
                 {
                     for (int stall = -2; stall <= 2; stall++)

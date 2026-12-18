@@ -707,6 +707,33 @@ namespace Commute.Tests
                 Assert.That(Nearby[i].attachedRigidbody, Is.Not.Null, name + " obstructed by " + Nearby[i].name);
         }
 
+        [Test]
+        public void BrakeLightsFollowPedalAndResetOnTeleport()
+        {
+            var paint = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+            var car = PlayerCar.Create(Vector3.up * 200, Quaternion.identity, paint, paint);
+            try
+            {
+                var lamps = car.transform.Find("Brake lamps").GetComponent<Renderer>();
+                var dark = lamps.sharedMaterial;
+                car.DriveForSmokeTest(0, 1, 0);
+                car.PhysicsStep();
+                Assert.That(lamps.sharedMaterial.color.r, Is.GreaterThan(dark.color.r));
+                car.DriveForSmokeTest(1, 0, 0);
+                car.PhysicsStep();
+                Assert.That(lamps.sharedMaterial, Is.SameAs(dark));
+                car.DriveForSmokeTest(0, 1, 0);
+                car.PhysicsStep();
+                car.Teleport(Vector3.up * 202, Quaternion.identity);
+                Assert.That(lamps.sharedMaterial, Is.SameAs(dark));
+            }
+            finally
+            {
+                Object.Destroy(car.gameObject);
+                Object.Destroy(paint);
+            }
+        }
+
         [UnityTest]
         public IEnumerator FullThrottleCoversLessGroundOnGrassAndSidewalks()
         {

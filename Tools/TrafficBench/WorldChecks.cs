@@ -122,14 +122,21 @@ internal static class WorldChecks
         d.Begin(0);
         d.Command("ClearSolo", power.Id);
         d.Command("Trigger", power.Id);
-        float last = w.Offset(0, 0);
+        var last = Enumerable.Range(0, w.Count).Select(index => w.Offset(index, 0)).ToArray();
         for (int i = 0; i < 4000; i++)
         {
             t.Step(Empty);
             float along = station - (w.Walking ? 10 : Math.Min(90, station));
             d.Step(t, id, along, 8, 800);
-            Require(Math.Abs(last - w.Offset(0, t.Tick)) < .35f, "discontinuous movement");
-            last = w.Offset(0, t.Tick);
+            // Include the start, the turn at the far verge and every member
+            // of a staggered pack. Each step is bounded by its actual speed.
+            for (int index = 0; index < last.Length; index++)
+            {
+                float current = w.Offset(index, t.Tick);
+                Require(Math.Abs(last[index] - current) <= w.Speed * Traffic.Dt + .0001f,
+                    $"discontinuous {kind} movement at tick {t.Tick}, actor {index}");
+                last[index] = current;
+            }
             if (w.Walking && people && w.Started == t.Tick)
                 Require(t.Green(graph.Lanes[w.Site.WalkSignal]) && w.Slow, "crosswalk phase");
             if (power.Encounters == 1 && d.Enabled) d.Command("Enable", value: 0);

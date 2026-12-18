@@ -47,10 +47,28 @@ namespace Commute.Simulation
         private bool IncidentHold(Driver car) =>
             roadHold != null && roadHold.Car == car && roadHold.Valid;
 
-        // Only prevent new voluntary moves into the rolling work zone. Committed
+        public bool Stalled(Driver car) => IncidentHold(car) && roadHold.Limit == 0 && car.Speed < .1f;
+
+        public (bool left, bool right) Flashers(Driver car)
+        {
+            if (Tick % 14 >= 7) return (false, false);
+            if (Stalled(car)) return (true, true);
+            return (car.Indicator < 0, car.Indicator > 0);
+        }
+
+        private bool StallAhead(Driver car, Lane lane)
+        {
+            if (roadHold == null || !lane.Freeway || roadHold.Lane != lane.Id ||
+                roadHold.Car == car || !Stalled(roadHold.Car)) return false;
+            float distance = roadHold.Car.Along - car.Along;
+            return distance > 0 && distance < Math.Clamp(4 * car.Speed + 30, 55, 135);
+        }
+
+        // Prevent voluntary moves into a stall queue or rolling restriction. Committed
         // movements and required exit maneuvers retain their normal gap checks.
         private bool IncidentRestricts(int lane, float along) =>
-            roadHold != null && roadHold.Limit > 0 && roadHold.Lane == lane && roadHold.Valid &&
+            roadHold != null && roadHold.Lane == lane && roadHold.Valid &&
+            (roadHold.Limit > 0 || Network.Lanes[lane].Freeway && Stalled(roadHold.Car)) &&
             along >= roadHold.Car.Along - 70 && along <= roadHold.Car.Along + 15;
 
         private float IncidentAcceleration(Driver car, float acceleration)

@@ -19,15 +19,41 @@ namespace Commute.Simulation
         public string LastEncounter { get; private set; } = "";
         public Action<string> FleetEvent;
 
+        private bool kevinCommute;
+
+        // Keep the seeded parking challenge while sharing it with other employees.
+        // On alternate automatic double-parking days Kevin is out in the city.
+        public bool AssignKevin(bool explicitDoublePark)
+        {
+            kevinCommute = Network.IsBreakwater && !explicitDoublePark && (responseSeed & 4) != 0 &&
+                Fleet.Enabled && Fleet.Characters && Available(Roster.Kevin);
+            return !kevinCommute && TryParkKevin();
+        }
+
         private bool NaturalDriver(Driver driver)
         {
             if (!Fleet.Characters) return false;
             double choice = fleetRandom.NextDouble();
+            // Cast an ordinary accepted trip during initial fill. Never move
+            // an existing car into view or add a vehicle to the target count.
+            bool local = kevinCommute && InitialFill && Tick < 600 && Available(Roster.Kevin);
+            if (local)
+            {
+                var lane = Network.Lanes[driver.Lane];
+                var point = lane.At(driver.Along, out _);
+                if (!lane.Freeway && lane.Class != RoadClass.Ramp &&
+                    Vector3.DistanceSquared(point, Network.Nodes[Network.Home]) < 250 * 250)
+                {
+                    Identify(driver, Roster.Kevin);
+                    kevinCommute = false;
+                    return true;
+                }
+            }
             foreach (var profile in Roster.Ordinary)
             {
                 choice -= profile.NaturalChance;
                 if (choice >= 0) continue;
-                if (!Available(profile)) return false;
+                if ((local && profile == Roster.Kevin) || !Available(profile)) return false;
                 Identify(driver, profile);
                 return true;
             }

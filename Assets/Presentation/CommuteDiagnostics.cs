@@ -37,6 +37,20 @@ namespace Commute.Presentation
                 return false;
             }
 
+            // Replay one crossing at a known pose without waiting for its
+            // random clock. The ordinary clearance and braking checks still run.
+            if (int.TryParse(Argument(args, "-commute-repro-deer"), out int deerRoad))
+            {
+                var pack = traffic.Walkers.FirstOrDefault(w => w.Deer && w.Site.Road == deerRoad);
+                if (pack == null)
+                {
+                    Debug.LogError($"No deer crossing on road {deerRoad}");
+                    Application.Quit(2);
+                    return false;
+                }
+                pack.Next = traffic.Tick + 1;
+                Debug.Log($"COMMUTE deer replay road={deerRoad} count={pack.Count}");
+            }
             int targetTick = simulationStartTick + (int)Math.Round(seconds / tickDuration, MidpointRounding.AwayFromZero);
             var mode = Physics.simulationMode;
             view.enabled = false;
@@ -145,7 +159,6 @@ namespace Commute.Presentation
             GUILayout.BeginArea(new Rect(bounds.x + 10, bounds.y + 6, bounds.width - 20, bounds.height - 12));
             diagnosticsScroll = GUILayout.BeginScrollView(diagnosticsScroll);
             GUILayout.Label(diagnosticsHeld ? "SIMULATION HELD   F5 resume" : "DEBUG OVERLAY   F5 hold simulation");
-            DrawDestinationPicker();
             GUILayout.Label(FormattableString.Invariant($"X {p.x:F3}   Y {p.y:F3}   Z {p.z:F3}   Heading {player.Body.rotation.eulerAngles.y:F2}°"));
             GUILayout.Label(FormattableString.Invariant(
                 $"World seed {debugWorldSeed}   Traffic seed {seed}   Sim {(traffic.Tick - simulationStartTick) * (double)Traffic.Dt:F2}s"));
@@ -169,6 +182,8 @@ namespace Commute.Presentation
                 GUILayout.Label(FormattableString.Invariant($"Stop {reason}   Stationary {stationaryTicks * Traffic.Dt:F2}s"));
             }
             GUILayout.Label("F6 pin NPC under cursor / return to nearest");
+            GUILayout.Space(6);
+            DrawDestinationPicker();
 
             if (!testing && nearest >= 0)
             {

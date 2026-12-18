@@ -1,4 +1,7 @@
+using System.Collections.Generic;
+using System.Linq;
 using Commute.Simulation;
+using N3 = System.Numerics.Vector3;
 using UnityEngine;
 
 namespace Commute.Gameplay
@@ -62,32 +65,56 @@ namespace Commute.Gameplay
                 retail + Vector3.up * 11);
         }
 
+        private readonly HashSet<(N3, N3)> islandChords = new();
+
         private void TrafficIsland(Vector3 center, float radius)
         {
-            float outer = radius - .75f;
-            int count = Mathf.Max(32, Mathf.CeilToInt(outer * Mathf.PI));
-            var vertices = new Vector3[1 + count * 2];
-            var turf = new System.Collections.Generic.List<int>();
-            var kerb = new System.Collections.Generic.List<int>();
-            vertices[0] = center + Vector3.up * .8f;
+            // Follow every sampled inner edge and the straight chords across
+            // each arm. A separate ideal circle misses both the grade and the
+            // actual road outline, particularly at long freight approaches.
+            var ring = city.Streets.Where(s => s.Class == RoadClass.Circulating &&
+                Mathf.Abs(Vector3.Distance(center, Unity(city.Nodes[s.From])) - radius - s.HalfPavement) < .2f)
+                .ToDictionary(s => s.From);
+            var boundary = new List<Vector3>();
+            var street = ring.Values.First();
+            for (int j = 0; j < ring.Count; j++)
+            {
+                N3 Inside(int i) => City.DeckPoint(street, i, -street.HalfPavement);
+                for (int i = 0; i < street.Pavement.Length; i++)
+                    boundary.Add(Unity(Inside(i)) + Vector3.up * City.RoadHeight);
+                var end = Inside(street.Pavement.Length - 1);
+                street = ring[street.To];
+                islandChords.Add((end, Inside(0)));
+            }
+
+            // A flush concrete apron leads to a low bevel, then the raised turf.
+            int count = boundary.Count;
+            var vertices = new Vector3[3*count + 1];
+            var turf = new List<int>();
+            var curb = new List<int>();
+            vertices[^1] = center + Vector3.up * .8f;
             for (int i = 0; i < count; i++)
             {
-                int a = i + 1, b = (i + 1) % count + 1;
-                float angle = 2 * Mathf.PI * i / count;
-                var outward = new Vector3(Mathf.Sin(angle), 0, Mathf.Cos(angle));
-                vertices[a] = center + outer * outward + Vector3.up * .34f;
-                vertices[a + count] = vertices[a] - Vector3.up * 5;
-                turf.Add(0); turf.Add(a); turf.Add(b);
-                Quad(kerb, a, a + count, b, b + count);
+                var p = boundary[i];
+                var inward = Vector3.ProjectOnPlane(center - p, Vector3.up).normalized;
+                int a = 3*i, b = 3*((i+1)%count);
+                vertices[a] = p;
+                vertices[a+1] = p + inward * .55f;
+                vertices[a+2] = p + inward * 1.25f + Vector3.up * .22f;
+                Quad(curb, a, a+1, b, b+1);
+                Quad(curb, a+1, a+2, b+1, b+2);
+                turf.Add(vertices.Length-1); turf.Add(b+2); turf.Add(a+2);
             }
             MakeMesh("Landscaped roundabout", vertices, turf, Grass, true).layer = 8;
-            MakeMesh("Island curb", vertices, kerb, Concrete, true);
-            Tree(vertices[0], 8);
+            MakeMesh("Island apron", vertices, curb, Concrete, true).layer = PlayerCar.SidewalkLayer;
+            if (InGrounds(center, 0, 4080, 2520, 1, 1)) LayoverFountain(center);
+            else if (InGrounds(center, 0, 8650, 1020, 1, 1)) RanchGull(vertices[^1]);
+            else Tree(vertices[^1], 8);
             for (int i = 0; i < 4; ++i)
             {
                 var outward = Quaternion.Euler(0, 90 * i, 0) * Vector3.forward;
-                var point = center + outward * (outer - 2);
-                Sign("ONE WAY  →", point + Vector3.up * 2.4f, -outward, signBlue, 2.5f, roads,
+                var point = center + outward * (radius - 5.5f);
+                Sign("ONE WAY  \u2192", point + Vector3.up * 2.4f, -outward, signBlue, 2.5f, roads,
                     point + Vector3.up * .4f);
             }
         }

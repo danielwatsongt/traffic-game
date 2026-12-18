@@ -583,13 +583,21 @@ namespace Commute.Presentation
             var at = renderedView.Project(player);
             var bounds = new Rect(17, 48, Size - 34, Size - 96);
             var destination = renderedView.Project(work);
-            // Pin an off-map destination to the edge in its true bearing from the car.
-            var anchor = Vector2.Min(Vector2.Max(at, bounds.min), bounds.max);
-            float enter = 0, exit = 1;
-            Clip(anchor, destination - anchor, bounds, ref enter, ref exit);
-            workMarker = Vector2.Lerp(anchor, destination, exit);
-            var bearing = (destination - at).normalized;
-            Arrow(workMarker, bearing == Vector2.zero ? Vector2.up : bearing, .8f, Destination);
+            if (new Rect(0, 0, Size, Size).Contains(destination))
+            {
+                workMarker = destination;
+                Dot(workMarker, 10, Casing, pixels);
+                Dot(workMarker, 7, Destination, pixels);
+            }
+            else
+            {
+                // Only the arrow needs clearance from map controls.
+                var anchor = Vector2.Min(Vector2.Max(at, bounds.min), bounds.max);
+                float enter = 0, exit = 1;
+                Clip(anchor, destination - anchor, bounds, ref enter, ref exit);
+                workMarker = Vector2.Lerp(anchor, destination, exit);
+                Arrow(workMarker, (destination - at).normalized, .8f, Destination);
+            }
             Arrow(at, renderedView.Direction(heading), 1, Color.white);
 
             void Arrow(Vector2 center, Vector2 direction, float scale, Color32 color)

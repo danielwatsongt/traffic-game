@@ -7,7 +7,7 @@ namespace Commute.Gameplay
     public sealed partial class CityGeometry
     {
         // Keep the walking lane clear of randomly generated frontage. Deer use
-        // a pair of tree stands, cattle the existing WestFarm stock lane.
+        // dense cover on both verges, cattle the existing WestFarm stock lane.
         private void CrossingFrontage()
         {
             if (roads.Crosswalks == null) return;
@@ -29,6 +29,7 @@ namespace Commute.Gameplay
                     for (int offset = 9; offset < 38; offset += 6)
                         ReserveFrontage(Unity(site.Point(side * offset)), 3);
                     if (site.Kind != CrossingKind.Deer) continue;
+                    DeerCover(site, side);
                     for (int i = -1; i <= 1; i += 2)
                     {
                         var point = Unity(site.Point(side * 19)) +
@@ -38,6 +39,43 @@ namespace Commute.Gameplay
                     }
                 }
             }
+        }
+
+        private Material foliage;
+        private int coveredBanks;
+
+        private void DeerCover(CrossingSite site, int side)
+        {
+            var random = new System.Random(unchecked(site.Road * 661 + side * 19));
+            var along = Vector3.Cross(Unity(site.Across), Vector3.up);
+            bool covered = false;
+            for (int i = -4; i <= 4; i++)
+            {
+                var p = Unity(site.Point(side * (site.HalfWidth + 4.95f + random.Next(7)*.1f))) + along*(i*1.7f);
+                p.y = TerrainSurface(p);
+                float height = 2.7f + random.Next(9)*.1f;
+                if (!ClearOfRoads(roads, p, 1.9f, height)) continue;
+                if (i == 0) covered = true;
+                ReserveFrontage(p, 2);
+                var bush = Box("Deer thicket", p + Vector3.up * (height*.45f),
+                    new Vector3(2.9f, height, 3.4f), foliage ??= FieldMaterial("Foliage", new Color(.13f,.36f,.18f)));
+                bush.transform.rotation = Quaternion.LookRotation(along) *
+                    Quaternion.Euler(random.Next(-9,10),random.Next(-17,18),random.Next(-7,8));
+                DisableVisualCollider(bush);
+                var crown = Box("Thicket crown", p + Vector3.up * (height-.15f),
+                    new Vector3(2.1f, .92f, 2.3f), Grass);
+                crown.transform.rotation = bush.transform.rotation;
+                DisableVisualCollider(crown);
+            }
+            if (covered) coveredBanks++;
+        }
+
+        // Sidewalks use their own collision layer. Falling back to the terrain
+        // alone sends feet through raised concrete at the edge of the road.
+        private static float DeerGround(Vector3 point)
+        {
+            return Physics.Raycast(point + Vector3.up*4, Vector3.down, out var hit, 10,
+                PlayerCar.GroundLayers, QueryTriggerInteraction.Ignore) ? hit.point.y : point.y + City.RoadHeight;
         }
 
         private sealed class WalkerView
@@ -146,7 +184,15 @@ namespace Commute.Gameplay
                         if (w.Regular) Part(new Vector3(.39f, .61f, .04f), new Vector3(.23f, .42f, .32f), red);
                     }
                     else if (cow) Part(Vector3.up * 1.05f, new Vector3(.80f, .60f, .66f), Dark);
-                    else Part(new Vector3(0, 1.23f, .62f), new Vector3(.28f, .56f, .28f), roof);
+                    else
+                    {
+                        Part(new Vector3(0, 1.23f, .62f), new Vector3(.28f, .56f, .28f), roof);
+                        Part(new Vector3(0,1.47f,1), new Vector3(.26f,.2f,.25f), Dark);
+                        Part(new Vector3(0,1.16f,-.69f), new Vector3(.23f,.24f,.2f), white);
+                        for (int side=-1; side<=1; side+=2)
+                            Part(new Vector3(side*.16f,1.87f,.73f),new Vector3(.12f,.29f,.13f),roof)
+                                .localRotation = Quaternion.Euler(0,0,-side*28);
+                    }
                     view.Legs = new Transform[person ? 2 : 4];
                     for (int j = 0; j < view.Legs.Length; j++)
                         view.Legs[j] = Part(new Vector3((j % 2 == 0 ? -1 : 1) * (person ? .13f : .18f), .36f,
@@ -257,15 +303,45 @@ namespace Commute.Gameplay
             foreach (var view in actors)
             {
                 var w = view.Walk;
-                if (!reset && view.Body.isKinematic && !w.Walking && tick > w.Started + w.Duration + 80) continue;
+                bool spawn = reset;
+                if (w.Deer)
+                {
+                    float run = w.Run(view.Index, tick);
+                    if (!w.Walking || run < 0 || run > 2*w.Start)
+                    {
+                        if (view.Body.gameObject.activeSelf) view.Body.gameObject.SetActive(false);
+                        continue;
+                    }
+                    spawn |= !view.Body.gameObject.activeSelf;
+                }
+                else if (!reset && view.Body.isKinematic && !w.Walking && tick > w.Started + w.Duration + 80) continue;
                 float across = w.Offset(view.Index, tick);
                 var point = Unity(w.Site.Point(across));
-                if (Mathf.Abs(across) > w.Site.HalfWidth)
-                    point.y = Mathf.Lerp(point.y, TerrainSurface(point), (Mathf.Abs(across) - w.Site.HalfWidth) * .5f);
-                point.y += City.RoadHeight;
                 var facing = Quaternion.LookRotation(Unity(w.Site.Across) * -w.Side);
-                if (reset)
+                float phase = 0;
+                if (w.Deer)
                 {
+                    var along = Vector3.Cross(Unity(w.Site.Across), Vector3.up);
+                    point += along * w.AlongRoad(view.Index);
+                    float stride = .72f + .035f * (view.Index % 4);
+                    phase = Mathf.Repeat(w.Run(view.Index, tick) / (w.Speed * stride), 1);
+                    float flight = Mathf.Clamp01(phase / .88f);
+                    float airborne = stride * .88f;
+                    float lift = 4.905f * airborne * airborne * flight * (1 - flight);
+                    var hoof = Unity(w.Site.Across) * .48f;
+                    point.y = Mathf.Max(DeerGround(point), Mathf.Max(DeerGround(point + hoof), DeerGround(point - hoof))) + lift + .02f;
+                    facing *= Quaternion.Euler(Mathf.Sin(phase*2*Mathf.PI)*-9,0,0);
+                }
+                else
+                {
+                    if (Mathf.Abs(across) > w.Site.HalfWidth)
+                        point.y = Mathf.Lerp(point.y, TerrainSurface(point), (Mathf.Abs(across) - w.Site.HalfWidth) * .5f);
+                    point.y += City.RoadHeight;
+                }
+                if (spawn)
+                {
+                    view.Body.transform.SetPositionAndRotation(point, facing);
+                    view.Body.gameObject.SetActive(true);
                     view.Body.position = point;
                     view.Body.rotation = facing;
                 }
@@ -280,9 +356,10 @@ namespace Commute.Gameplay
                     view.Body.MoveRotation(Quaternion.RotateTowards(view.Body.rotation, facing, 3));
                 }
                 if (view.Lamp) view.Lamp.sharedMaterial = w.WalkSignal ? green : w.Walking ? Stripe : red;
-                float swing = w.Walking ? Mathf.Sin(across * 4) * 21 : 0;
+                float swing = w.Deer ? Mathf.Sin(phase * 2 * Mathf.PI) * 46 :
+                    w.Walking ? Mathf.Sin(across * 4) * 21 : 0;
                 for (int i = 0; i < view.Legs.Length; i++)
-                    view.Legs[i].localRotation = Quaternion.Euler(i == 0 || i == 3 ? swing : -swing, 0, 0);
+                    view.Legs[i].localRotation = Quaternion.Euler((w.Deer ? i < 2 : i == 0 || i == 3) ? swing : -swing, 0, 0);
             }
         }
     }

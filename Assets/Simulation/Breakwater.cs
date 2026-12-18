@@ -9,6 +9,7 @@ namespace Commute.Simulation
     {
         public bool Breakwater { get; internal set; }
         internal int[] EastSignals;
+        internal int WashInterchange = -1;
         public IReadOnlyDictionary<string, int> Places { get; internal set; }
     }
 
@@ -22,6 +23,8 @@ namespace Commute.Simulation
         public bool IsBreakwater => Trips?.Breakwater == true;
         public IReadOnlyList<(Vector3 Center,float Radius)> Roundabouts => circles;
         private readonly List<(Vector3 Center,float Radius)> circles = new();
+
+        private Street drawbridgeStreet;
 
         public static City Breakwater(int seed = DefaultWorldSeed, float frontage = 1)
         {
@@ -160,6 +163,27 @@ namespace Commute.Simulation
                 city.circles.Add((center,radius-lanes*1.75f-1.2f));
             }
 
+            // Run after all splits and roundabouts so a bend, a lane drop or
+            // two halves of one divided road cannot masquerade as a crossing.
+            private void ControlMultilaneJunctions()
+            {
+                var arms = city.Streets.SelectMany(s => new[] { (node: s.From, street: s), (node: s.To, street: s) })
+                    .ToLookup(arm => arm.node, arm => arm.street);
+                foreach (var junction in arms)
+                {
+                    int node = junction.Key;
+                    if (city.Controls[node] != Control.Yield || !junction.Any(s => s.Lanes >= 2) ||
+                        junction.Select(s => s.From == node ? s.To : s.From).Distinct().Count() < 3) continue;
+
+                    // A lone side street stops at a continuous two-way arterial.
+                    // Crossing traffic or competing main roads get signals.
+                    var main = junction.Where(s => s.Class == RoadClass.Arterial && s.Lanes >= 2 && !s.OneWay).ToArray();
+                    bool sideStop = junction.Count() == 3 && main.Length == 2 && main[0].Name == main[1].Name &&
+                        junction.Any(s => s.Class != RoadClass.Arterial && s.Lanes == 1);
+                    city.Controls[node] = sideStop ? Control.Priority : Control.Signal;
+                }
+            }
+
             public void Build()
             {
                 void Exit(int k,int e,int n,float y) => exits.Add(k,At(e,n,y,Control.Signal));
@@ -185,6 +209,7 @@ namespace Commute.Simulation
                 Site("job/creamery",8360,5910);
                 var trips = city.Trips;
                 trips.Places = places;
+                trips.WashInterchange = exits[10];
                 int[] Group(string prefix) => places.Where(p=>p.Key.StartsWith(prefix,StringComparison.Ordinal)).Select(p=>p.Value).ToArray();
                 Site("meadowbrook/ramp",8650,1020);
                 trips.Employment = Group("job/");
@@ -194,6 +219,7 @@ namespace Commute.Simulation
                 city.BuildBreakwaterFreeways(trips,exits);
                 Meadowbrook();
                 Circle("Ranch Circle", At(8650,1020), 60, 1);
+                ControlMultilaneJunctions();
                 places["meadowbrook/ramp"] = city.Streets.Single(r => r.Name == "Meadowbrook approach").From;
                 trips.Residential = Group("home/");
                 trips.Movements = trips.Movements.Concat(new[] {

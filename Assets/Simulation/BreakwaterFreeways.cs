@@ -301,6 +301,10 @@ namespace Commute.Simulation
                     if (depart)
                     {
                         int leg = Ramp(port, terminal, label, Curve(p, start, end, center), 54);
+                        // Westbound Exit 7 queues back from the Airport signal.
+                        // Keep one lane and 1.665 m between a centered car and
+                        // either rail, less than the commuter's 1.78 m chassis.
+                        if (number == 7 && p.X > center.X) city.Streets[leg].Shoulder = 1.1f;
                         if (number == 9 && way.Sign > 0) crownExit = leg;
                     }
                     else Ramp(terminal, port, label, Curve(center, end, start, p), 62);

@@ -828,6 +828,7 @@ namespace Commute.Presentation
                     {
                         float station = Mathf.Clamp(nearest + shift, 3.8f, Mathf.Max(3.8f, lane.Length - 5));
                         Vector3 point = CityGeometry.Unity(lane.At(station, out var bearing)) + Vector3.up * City.RoadHeight;
+                        if (graph.Drawbridge?.Inside(CityGeometry.Numeric(point), 6) == true) continue;
                         var delta = point - center;
                         if (delta.sqrMagnitude > radius * radius || Mathf.Abs(delta.y) > (bank ? 175 : 5)) continue;
                         if (bank && (point.y < 1 || BreakwaterLand.IsSea(point.x, point.z) ||
@@ -993,8 +994,7 @@ namespace Commute.Presentation
             else if (player.Tuning) Tuning(layout.Tuning);
             if (debug) DebugPanel(new Rect(layout.Diagnostics.x, layout.Diagnostics.y,
                 layout.Diagnostics.width, Mathf.Min(layout.Diagnostics.height, 730)));
-            if (diagnostics) DrawDiagnostics(new Rect(layout.Diagnostics.x, layout.Diagnostics.y,
-                layout.Diagnostics.width, Mathf.Min(layout.Diagnostics.height, 328)));
+            if (diagnostics) DrawDiagnostics(layout.Diagnostics);
             GUI.matrix = matrix;
         }
 

@@ -27,11 +27,14 @@ namespace Commute.Gameplay
             public int IncidentStationaryTicks;
             public bool ImpactOnConnector;
             public Renderer PatrolLeft, PatrolRight, SignalLeft, SignalRight;
+            public Renderer BrakePair;
+            public int BrakeUntil;
             public AudioSource Engine;
             public float Curb;
             public int FootprintStart, FootprintEnd;
         }
 
+        private readonly BrakeLamps brakeLamps;
         private readonly PlayerCar player;
         private readonly Traffic traffic;
         private readonly CityGeometry geometry;
@@ -106,6 +109,7 @@ namespace Commute.Gameplay
         public TrafficBridge(Traffic model, PlayerCar car, CityGeometry world, bool observeOnly = false)
         {
             traffic = model; player = car; geometry = world;
+            brakeLamps = new BrakeLamps(world.Paint);
             this.observeOnly = observeOnly;
             if (traffic.Network.IsBreakwater)
             {
@@ -147,6 +151,7 @@ namespace Commute.Gameplay
         {
             foreach (var view in views.Values) Release(view);
             foreach (var pool in pools.Values) foreach (var view in pool) Release(view);
+            brakeLamps.Dispose();
             foreach (var paint in fleetPaint.Values) UnityEngine.Object.Destroy(paint);
             if (rolling != null) UnityEngine.Object.Destroy(rolling);
             if (revClip != null) UnityEngine.Object.Destroy(revClip);
@@ -249,6 +254,7 @@ namespace Commute.Gameplay
                 view.Rotation = body.rotation;
                 Record("Rejoined", view.Car, body.position);
             }
+            geometry.CheckDrawbridge(traffic);
             traffic.SpawnExclusion = observeOnly ? null : CityGeometry.Numeric(player.Body.position);
             traffic.VisibilityCenter = CityGeometry.Numeric(Center);
             long begin = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -402,6 +408,11 @@ namespace Commute.Gameplay
                 view.TargetTime=time;
                 view.Velocity=(position-view.PreviousTarget)/Traffic.Dt;
                 UpdatePersonality(view);
+                if (view.BrakePair != null)
+                {
+                    view.BrakeUntil = 0;
+                    brakeLamps.Set(view.BrakePair, false);
+                }
                 view.Body.detectCollisions=!observeOnly;
             }
         }
@@ -461,6 +472,13 @@ namespace Commute.Gameplay
                 view.TargetTime = time;
                 view.Rotation = rotation;
                 view.Velocity = forward * car.Speed;
+                if (view.BrakePair != null)
+                {
+                    // Hold for 150 ms across short gaps between braking ticks.
+                    if (car.LastAcceleration < -.6f || car.StoppedTicks > 0)
+                        view.BrakeUntil = traffic.Tick + 3;
+                    brakeLamps.Set(view.BrakePair, traffic.Tick < view.BrakeUntil);
+                }
                 if (car.Rig != null) PoseSemi(view);
                 if (car.Character != null || view.SignalLeft!=null) UpdatePersonality(view);
                 if (car.Kind == VehicleKind.Police)
@@ -526,6 +544,8 @@ namespace Commute.Gameplay
                 body.linearDamping = .47f;
                 body.angularDamping = 1.8f;
                 view = new View { Body = body };
+                if (car.Kind == VehicleKind.Car)
+                    view.BrakePair = brakeLamps.Attach(obj.transform, new Vector3(0, .025f, -.506f));
                 if (car.Rig != null)
                 {
                     view.Tractor = obj.transform.Find("Tractor");
@@ -555,6 +575,7 @@ namespace Commute.Gameplay
                 };
             }
             view.Car = car;
+            view.BrakeUntil = 0;
             if (car.Rig != null) view.Body.mass = car.Rig.MassKg;
             view.Curb = 0;
             view.IncidentStationaryTicks = 0;

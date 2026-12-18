@@ -272,9 +272,9 @@ namespace Commute.Simulation
         {
             if (Network.Controls[lane.To] != Control.Signal) return 0;
             int cycle = SignalCycle(lane.To);
-            int boundary = 460 + signalShift[lane.To];
+            var window = SignalWindow(lane, signalShift[lane.To]);
             bool major = MajorSignalApproach(lane);
-            int green = major ? boundary : 920 - (boundary + 31);
+            int green = window.end - window.start;
             if (lane.To == Network.Trips?.RavineEast)
                 green = RavineGreen(lane);
             else if (protectedLeftPhase[lane.To, major ? 0 : 1] && !protectedLeftApproach[lane.Id]) green -= 50;
@@ -516,9 +516,10 @@ namespace Commute.Simulation
                     }
                 }
 
-                // Lane choice is queried only on a driver's actual decision tick.
-                // Advance planning is read-only and never changes the route itself.
-                if ((Tick + car.Id) % 11 == 0 && remaining > 40 && car.Along > 20 &&
+                // Recheck gaps immediately behind an actual stall, even if
+                // the driver's ordinary decision tick has just passed.
+                bool bypass = StallAhead(car, lane);
+                if ((bypass || (Tick + car.Id) % 11 == 0) && remaining > 40 && car.Along > 20 &&
                     Tick - car.ChangeTick > 42 && car.Evasion == 0 && !car.Splitting &&
                     float.IsPositiveInfinity(car.ParkingLimit) && float.IsPositiveInfinity(car.FleetLimit) &&
                     !car.SurfaceCommitted && !IncidentHold(car))
@@ -582,7 +583,7 @@ namespace Commute.Simulation
                     if (car.Character?.Style == DrivingStyle.Indecisive && lane.Freeway && remaining > 95)
                         exitLane = -1;
                     if ((car.PairSpeed <= 0 || exitLane >= 0) && exitLane != lane.Id)
-                        TryLaneChange(car, lane, desired, acceleration, exitLane);
+                        TryLaneChange(car, lane, desired, acceleration, exitLane, bypass);
                 }
                 // A truck missing its only legal approach cannot simply detour
                 // down a residential street. Leave space to finish the merge.
@@ -1017,7 +1018,7 @@ namespace Commute.Simulation
             }
         }
 
-        private void TryLaneChange(Driver car, Lane lane, float desired, float current, int exitLane)
+        private void TryLaneChange(Driver car, Lane lane, float desired, float current, int exitLane, bool bypass)
         {
             bool mandatory = exitLane >= 0;
             bool truckTurn = mandatory && car.Rig != null && Network.IsBreakwater && IsSurfaceJunction(lane);
@@ -1025,10 +1026,11 @@ namespace Commute.Simulation
             if (car.Rig != null && Network.IsBreakwater && !mandatory &&
                 (car.Speed < 8 || Tick - car.ChangeTick < 200)) return;
             float duration = (car.Rig == null ? LaneChangeTicks : FreightRig.MergeTicks + FreightRig.TailTicks) * Dt;
-            // A queued tractor cannot reach cruising speed in one lane change.
-            // Bound its travel by current speed plus acceleration over the merge,
-            // leaving a trailer length to settle before the junction.
-            float clearance = truckTurn ? (car.Speed + duration) * duration + FreightRig.Length :
+            // Queued drivers cannot reach cruising speed in one lane change.
+            // Bound travel using current speed and acceleration, keeping the
+            // same buffer as for a tractor preparing to turn.
+            bool queuedMerge = truckTurn || (bypass && car.Rig == null);
+            float clearance = queuedMerge ? (car.Speed + duration) * duration + FreightRig.Length :
                 Math.Max(car.Speed, desired) * duration + 12;
             if (car.PreviousLane >= 0 || lane.Length - car.Along < clearance) return;
             if (RailExclusion(lane.Id, car.Along, lane.Speed * 1.2f * duration) ||
@@ -1087,6 +1089,11 @@ namespace Commute.Simulation
                 if (!mandatory && Network.IsBreakwater && cars.Count + 2 < occupancy[lane.Id].Count)
                     incentive += Math.Clamp((speeds[id] - speeds[lane.Id]) * .12f, 0, 1);
                 if (car.Character != null) incentive += PersonalIncentive(car, lane, other);
+                // A stationary queue can have zero acceleration advantage.
+                // Prefer a viable passing lane without relaxing either gap,
+                // the player exclusion or signed exit preparation.
+                if (bypass && !mandatory && (frontSpeed > 2 || frontGap > roadHold.Car.Along - car.Along))
+                    incentive += 1.5f;
                 if (!mandatory && incentive > 0)
                 {
                     bool nearPlayer = false;
@@ -1107,7 +1114,7 @@ namespace Commute.Simulation
                 car.Lane = id;
                 car.Next = -1;
                 cars.Insert(index, car);
-                car.Decision = mandatory ? "Preparing exit" : "Overtaking";
+                car.Decision = mandatory ? "Preparing exit" : bypass ? "Passing stall" : "Overtaking";
                 break;
             }
         }
@@ -1397,7 +1404,10 @@ namespace Commute.Simulation
         // arterial windows and two collector windows, each followed by
         // 1.6 s all-red. Splits latch only at the start of the full cycle.
         private const int RavineSlot = 400, RavineClear = 32;
-        private int SignalCycle(int node) => node == Network.Trips?.RavineEast ? 4 * RavineSlot : 960;
+        // West / Wash Exit 10 serves two ramp queues and the West through
+        // lanes. Extend both greens without borrowing any clearance time.
+        private int ExtraGreen(int node) => node == Network.Trips?.WashInterchange ? 160 : 0;
+        public int SignalCycle(int node) => node == Network.Trips?.RavineEast ? 4 * RavineSlot : 960 + 2 * ExtraGreen(node);
         private int RavineGreen(Lane lane) => RavineSlot - RavineClear +
             (MajorSignalApproach(lane) ? signalShift[lane.To] : -signalShift[lane.To]);
 
@@ -1423,7 +1433,8 @@ namespace Commute.Simulation
                 int offset = slot * RavineSlot + Math.Min(slot, 4 - slot) * shift;
                 return (offset, offset + RavineSlot - RavineClear + (MajorSignalApproach(lane) ? shift : -shift));
             }
-            return MajorSignalApproach(lane) ? (0, 460 + shift) : (491 + shift, 920);
+            int boundary = 460 + ExtraGreen(lane.To) + shift;
+            return MajorSignalApproach(lane) ? (0, boundary) : (boundary + 31, SignalCycle(lane.To) - 40);
         }
 
         public SignalAspect SignalFor(Lane lane)
