@@ -223,6 +223,7 @@ namespace Commute.Gameplay
             stageTimer.Restart();
             if (city.IsFreewayRevolution)
             {
+                if (city.IsBreakwater) SquareStreetCorners(network);
                 ExtendJunctionRailEdges(network);
                 ExtendSidewalkBends(network);
             }
@@ -733,6 +734,71 @@ namespace Commute.Gameplay
         // Index the actual road end sections, including the shared street's flush edge.
         // An independent rectangle along each corner leaves a wedge of open air at bends.
         private readonly Dictionary<Vector3, (Vector3 rim, Vector3 shoulder, Vector3 end)> vergeEnds = new();
+
+        // Intersect the actual street edges instead of drawing a diagonal
+        // between the corners of adjacent mouths. Keep the original edge
+        // when a skewed turn needs the extra room for a legal movement.
+        private void SquareStreetCorners(RoadNetwork network)
+        {
+            int changed = 0, corners = 0;
+            for (int node = 0; node < junctionOutlines.Length; node++)
+            {
+                var outline = junctionOutlines[node];
+                if (network.Controls[node] is Control.Merge or Control.Roundabout ||
+                    !network.IsJunction(node) || outline.Length < 5) continue;
+                bool raised = elevatedSurfaceJunctions.Contains(node);
+                var paths = network.Incoming[node].SelectMany(id => network.LegalMovements[id]
+                    .Select(next => network.Movement(id, next))).ToArray();
+                var result = new List<N3>();
+                for (int i = 0; i < outline.Length; i++)
+                {
+                    N3 At(int n) => outline[(i + n + outline.Length) % outline.Length];
+                    var a = At(0);
+                    var b = At(1);
+                    result.Add(a);
+                    if (IsRoadMouth(a,b) || !IsRoadMouth(At(-1),a) || !IsRoadMouth(b,At(2))) continue;
+                    var u = N3.Normalize(N3.Cross(N3.UnitY, a - At(-1)));
+                    var v = N3.Normalize(N3.Cross(N3.UnitY, At(2) - b));
+                    float cross = N3.Cross(u, v).Y;
+                    if (cross < .35f) continue;
+                    float first = N3.Cross(b - a, v).Y / cross;
+                    float second = N3.Cross(b - a, u).Y / cross;
+                    if (first < .15f || second < .15f) continue;
+                    var point = a + first * u;
+                    var center = network.Nodes[node];
+                    var plane = N3.Cross(a - center, b - center);
+                    if (plane.Y < .01f || N3.Cross(a - center, point - center).Y <= 0 ||
+                        N3.Cross(point - center, b - center).Y <= 0) continue;
+                    point.Y -= N3.Dot(point - center, plane) / plane.Y;
+                    if (raised && (!RailSpanClear(a, point) || !RailSpanClear(point, b))) continue;
+                    bool Clear(N3 p, N3 q)
+                    {
+                        var edge = q - p;
+                        float length = edge.LengthSquared();
+                        foreach (var path in paths)
+                        foreach (var sample in path.Points)
+                        {
+                            float t = Mathf.Clamp01(N3.Dot(sample - p, edge) / length);
+                            if (N3.DistanceSquared(p + t * edge, sample) < 1.15f * 1.15f) return false;
+                        }
+                        return true;
+                    }
+                    if (!Clear(a,point) || !Clear(point,b)) continue;
+                    result.Add(point);
+                    corners++;
+                    if (raised) continue;
+                    var lip = Unity(point) + Vector3.up * City.RoadHeight;
+                    var outward = -Unity(u + v).normalized;
+                    var rim = lip + outward * (2.45f / Mathf.Max(.5f, Vector3.Dot(outward, -Unity(u))));
+                    var shoulder = ManageableShoulder(rim, outward, 3.6f);
+                    vergeEnds[lip] = (rim, shoulder, VergeEnd(shoulder, outward));
+                }
+                if (result.Count == outline.Length) continue;
+                junctionOutlines[node] = result.ToArray();
+                changed++;
+            }
+            Debug.Log($"BREAKWATER square corners={corners} junctions={changed}");
+        }
 
         private void ExtendSidewalkBends(RoadNetwork network)
         {
