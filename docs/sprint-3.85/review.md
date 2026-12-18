@@ -1,12 +1,12 @@
 ﻿# Green Means Go · field notes and validation
 
-> **Current QA build** · [Meadowbrook route and validation](endurance/meadowbrook/README.md) covers the southeast addition. The [earlier two-hour retest](endurance/retest/README.md) covers the merge, lane change and parking fixes before the owner driving pass.
+> **Current QA build** · [Ranch Circle](endurance/meadowbrook/circle.md) covers the new layout and the matched signal comparison. The [earlier two-hour retest](endurance/retest/README.md) covers the merge, lane change and parking fixes before the owner driving pass.
 
 ## Drive it
 
-Use **Builds/Breakwater-Convoy/BeThereInFive.exe** from this worktree. The default is a 2564 × 990 window. Start with Breakwater, traffic seed 197, normal (5,000) and Director off. Repeat on seed 311. For the first comparison, leave the commuter schedule and fleet unchanged.
+Use **Builds/Breakwater-West/BeThereInFive.exe** from this worktree. The default is a 2564 × 990 window. Start with Breakwater, traffic seed 197, normal (5,000) and Director off. Repeat on seed 311. For the first comparison, leave the commuter schedule and fleet unchanged.
 
-[Opening commute diagnosis](endurance/meadowbrook/opening.md) covers the ramp and upstream signal. The map and schedules remain as in Meadowbrook-2. To try the freight pair, approach two side-by-side freeway vehicles at speed. Use F9, Powers, The Rolling Roadblock, Clear and Solo, then Trigger Now. The Director can also select it automatically. Existing semis can pair with another semi or a car. Staging still creates only ordinary cars. Watch for trailer clearance, release at a required lane change, and a seven-second hold at intensity 100 when conditions allow.
+[Opening commute diagnosis](endurance/meadowbrook/opening.md) covers the previous signal. Schedules are unchanged. From Lark take the second exit at Ranch Circle for Perimeter West. From the east on Ranch, use the right-turn slip. Check the yield and merge from both directions. To try the freight pair, approach two side-by-side freeway vehicles at speed. Use F9, Powers, The Rolling Roadblock, Clear and Solo, then Trigger Now. The Director can also select it automatically. Existing semis can pair with another semi or a car. Staging still creates only ordinary cars. Watch for trailer clearance, release at a required lane change, and a seven-second hold at intensity 100 when conditions allow.
 
 Start at Water Tower and Juniper 3. Drivers should slow and carry on through a clear crossing, wait for conflicting traffic and stay outside a blocked exit. From Juniper take the Perimeter westbound. Look for Meadowbrook traffic joining on your right before Exit 8. At B, the first ramp is Spine South. Continue beyond the flyover for the relocated Spine North sign.
 

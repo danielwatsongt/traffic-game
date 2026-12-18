@@ -4,7 +4,7 @@
 
 ## Drive the new section
 
-For the current player use `Builds/Breakwater-Convoy/BeThereInFive.exe`. The endurance run below used Meadowbrook-2. See the [opening commute diagnosis](opening.md) for why a driver can miss most of the ramp arrivals. Choose normal Breakwater traffic with seed 197, mixed fleet, usual schedules and Director off. Take the westbound Perimeter from Juniper toward Exit 8, or take Lark north across Ranch to try the ramp. Compare staying left for Spine with making room for a driver joining on the right, then taking Exit 8.
+See [Ranch Circle](circle.md) for the current player, map and matched comparison. The endurance run and map below used Meadowbrook-2 with a signal at Ranch. See the [opening commute diagnosis](opening.md) for why a driver can miss most of the ramp arrivals. Choose normal Breakwater traffic with seed 197, mixed fleet, usual schedules and Director off. Take the westbound Perimeter from Juniper toward Exit 8, or take Lark north across Ranch to try the ramp. Compare staying left for Spine with making room for a driver joining on the right, then taking Exit 8.
 
 ![Meadowbrook streets and route to the freeway](route.png)
 
