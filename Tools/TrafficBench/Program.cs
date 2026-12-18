@@ -49,6 +49,8 @@ if (args.Contains("--matrix-checks"))
     ActiveMatrix.Check(graph);
     return;
 }
+if (args.Contains("--east-review")) { FlowChecks.East(graph); return; }
+if (args.Contains("--flow-checks")) { FlowChecks.Run(graph); return; }
 if (args.Contains("--active-matrix"))
 {
     int[] targets = args.Skip(Array.IndexOf(args, "--active-matrix") + 1)
@@ -57,7 +59,8 @@ if (args.Contains("--active-matrix"))
         targets.Length == 0 ? new[] { 3000, 5000, 10000 } : targets, args.Contains("--replay"),
         Option("--drain-seconds", 0), graph.IsBreakwater && !args.Contains("--no-parking"),
         args.Contains("--trace-lanes") ? args[Array.IndexOf(args, "--trace-lanes") + 1]
-            .Split(',').Select(int.Parse).Distinct().ToArray() : Array.Empty<int>());
+            .Split(',').Select(int.Parse).Distinct().ToArray() : Array.Empty<int>(),
+        args.Contains("--flow-export") ? args[Array.IndexOf(args, "--flow-export") + 1] : null);
     return;
 }
 if (args.Contains("--patrol-pass-check"))

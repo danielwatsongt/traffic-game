@@ -32,6 +32,8 @@ namespace Commute.Simulation
                 foreach(var street in city.Streets)
                     if(street.OneWay && street.Lanes==1 && street.Name is "Elm" or "Ash" or "Pike" ||
                        street.Name=="Market") street.CurbBays=true;
+                // Southbound on the East one-way, from Pine through Crown to Market.
+                city.Trips.EastSignals = new[] { ports[(5800,6900)], ports[(5800,6450)], ports[(5800,6200)] };
                 city.Work = Site("job/fin",5400,6450);
                 Site("job/civic",5200,6200); Site("job/arena",4400,6000);
                 Site("job/east",5800,6700); Site("visit/market",5000,6200);
@@ -140,9 +142,38 @@ namespace Commute.Simulation
                 Route("Storage",1,25,At(7690,2360),At(7900,2110,28),At(8290,2110,31),At(8410,2360));
                 Route("Dry Creek",1,55,At(10000,2360),At(10430,2060,57));
                 Link("Dry Creek",At(10430,2060),At(10960,1300,85),speed:50,treatment:StreetTreatment.FarmFence,bend:68);
-                Route("Ranch",1,55,At(10960,1300),At(9980,980,65),At(8650,1020,34),At(7450,1150));
+                Route("Ranch",1,55,At(10960,1300),At(9980,980,65,Control.Stop),At(8650,1020,34),At(7450,1150));
                 Site("visit/cartwheel",8100,2710); Site("visit/wash",8410,2360); Site("visit/storage",8290,2110);
                 Site("job/cartwheel",7690,2710); Site("cargo/ranch",10960,1300);
+            }
+
+            private void Meadowbrook()
+            {
+                // The upper street follows Ranch. A short loop on the west
+                // and a second outlet to the east keep return trips local.
+                int[] east = { 8440, 8650, 8870, 9100, 9340 };
+                int[] north = { 310, 525, 745 };
+                string[] streets = { "Clover Way", "Meadowbrook", "Paddock" };
+                string[] cross = { "Bridle", "Lark", "Foal", "Chestnut", "Sorrel" };
+                for (int j = 0; j < north.Length; j++)
+                for (int i = 0; i < east.Length; i++)
+                {
+                    if (i == 0 && j == 0) continue;
+                    int e = east[i], n = north[j];
+                    // Both apartment driveways need a straight, level frontage.
+                    float level = j < 2 && (i == 1 || i == 2) ? 32 + 2 * j :
+                        26 + (e - 8440) * .018f + (n - 310) * .011f;
+                    int id = At(e, n, level);
+                    if (i > 0 && (i > 1 || j > 0))
+                        Link(streets[j], At(east[i-1], n), id, speed:30, kind:RoadClass.Local,
+                            treatment:StreetTreatment.Parking, bend:j == 0 && i > 2 ? 15 : 0);
+                    if (j > 0 && (i > 0 || j > 1) && !(i == 3 && j == 2))
+                        Link(cross[i], At(e, north[j-1]), id, speed:30, kind:RoadClass.Local,
+                            treatment:StreetTreatment.Parking);
+                    if ((i + j) % 2 == 0) places.Add($"home/meadowbrook/{i}/{j}", id);
+                }
+                Link("Lark", At(8650,745), At(8650,1020), speed:35);
+                Link("Paddock", At(9340,745), At(9980,980), speed:45, bend:90);
             }
 
             private void North()
@@ -183,7 +214,8 @@ namespace Commute.Simulation
 
             private void West()
             {
-                Route("Airport",2,50,exits[7],At(4860,1290,14),At(5950,1290,14),At(6500,1290,16),At(7450,1150));
+                // Two skew terminal arms cross the busy two-lane airport approach.
+                Route("Airport",2,50,exits[7],Signal(4860,1290,14),At(5950,1290,14),At(6500,1290,16),At(7450,1150));
                 Route("Terminal",1,25,At(4860,1290),At(4440,1190,14),At(4470,930,14),At(5180,930,14),At(5310,1190,14),At(4860,1290));
                 Route("Hotel",1,35,At(4080,2520),At(4330,2960,15),At(5070,3000));
                 Route("Beach Road",1,45,At(1520,2350),At(2150,2020,8),At(3240,2020,15),At(4080,2520));

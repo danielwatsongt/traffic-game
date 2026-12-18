@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Numerics;
 
 namespace Commute.Simulation
@@ -71,7 +71,7 @@ namespace Commute.Simulation
             if (preferred >= 0) return preferred;
             if (fallback < 0) return -1;
             var onward = Network.Lanes[fallback];
-            var path = TrafficRoute(onward.To, car.Destination, Cost, approach.To);
+            var path = TrafficRoute(onward.To, car.Destination, car.Rig != null ? FreightCost : Cost, approach.To);
             if (path.Length == 0 && onward.To != car.Destination) return -1;
             return ReplanMissedExit(car, fallback, path, car.Destination);
         }
@@ -81,6 +81,19 @@ namespace Commute.Simulation
         private bool WaitingForGap(Driver car, Lane entry)
         {
             bool circle = Network.Controls[entry.To] == Control.Roundabout;
+            // Lark feeds a nearly continuous stream past the next Ranch entry.
+            // Leave an occasional opening before joining, never stop traffic
+            // already on the circle or override the normal gap checks.
+            if (circle && entry.Name == "Lark" && car.WaitTicks < 20 * 20)
+            {
+                foreach (int id in Network.Incoming[Network.Lanes[car.Next].To])
+                {
+                    var queue = occupancy[id];
+                    if (HasRightOfWay(Network.Lanes[id]) || queue.Count == 0) continue;
+                    var head = queue[queue.Count - 1];
+                    if (!head.SurfaceCommitted && head.WaitTicks >= 15 * 20) return true;
+                }
+            }
             bool priority = HasRightOfWay(entry);
             bool left = !circle && Network.SignalLeftTurn(entry, Network.Lanes[car.Next]);
             if (priority && !left) return false;
@@ -112,7 +125,18 @@ namespace Commute.Simulation
                     if (distance > travel + lead.Length * .5f) break;
                     if (lead.Next >= 0 && lead.Lane == id)
                     {
-                        if (Conflict(lead.Next) && SurfaceStorageAvailable(lead, entry.To)) return true;
+                        if (Conflict(lead.Next) && SurfaceStorageAvailable(lead, entry.To))
+                        {
+                            // A stop-controlled turn only needs to clear the actual
+                            // crossing before the next priority vehicle arrives.
+                            if (circle || car.Rig != null || lead.Rig != null || car.Next == lead.Next) return true;
+                            float last = Network.LastConflict(entry.Id, car.Next, id, lead.Next);
+                            float clear = Math.Max(0, last) + StopSetback(entry) + car.Length;
+                            float time = (MathF.Sqrt(startSpeed * startSpeed + 2 * acceleration * clear) - startSpeed) / acceleration;
+                            float gap = Math.Max(3, time + (left ? .9f : .5f));
+                            if (distance <= gap * (speed + Math.Min(1.1f * gap, Math.Max(0, arm.Speed - speed))) +
+                                lead.Length * .5f) return true;
+                        }
                     }
                     else foreach (int exit in Network.LegalMovements[id]) if (Conflict(exit)) return true;
                     break;

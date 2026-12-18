@@ -297,9 +297,9 @@ namespace Commute.Simulation
             // A missed *lane* is not necessarily a missed road. Keep the selected
             // itinerary when another legal chain of through lanes reaches it.
             if (!switched && ActiveRoute == null && previousRoute != null && !resuming &&
-                graph.Lanes[currentLane].Freeway && laneChange == null)
+                (graph.IsBreakwater || graph.Lanes[currentLane].Freeway) && laneChange == null)
             {
-                SetPlan(selected, FollowFreeway(previousRoute));
+                SetPlan(selected, FollowItinerary(previousRoute));
                 // Refresh the estimate for a different lane path without
                 // invalidating the selected road itinerary or its offers.
                 DisplayedEta = null;
@@ -381,7 +381,7 @@ namespace Commute.Simulation
             return Rebase(route, 0, leg);
         }
 
-        private PlayerRoute FollowFreeway(PlayerRoute route)
+        private PlayerRoute FollowItinerary(PlayerRoute route)
         {
             if (PassedDoor(route)) return null;
             var legs = route.Legs;
@@ -417,6 +417,11 @@ namespace Commute.Simulation
                 {
                     // Prefer continuing straight over inventing another lane change.
                     path[index - skip] = option;
+                    if (index == legs.Count - 1 && graph.IsBreakwater)
+                    {
+                        if (Destination?.CanReachDoor(option, index == skip ? currentAlong : 0) != false) return true;
+                        continue;
+                    }
                     if (option.DepartureLane == legs[index].DepartureLane)
                     {
                         for (int i = index + 1; i < legs.Count; i++) path[i - skip] = legs[i];

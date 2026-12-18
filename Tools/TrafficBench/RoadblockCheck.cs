@@ -9,9 +9,77 @@ internal static class RoadblockCheck
     private static readonly Obstacle[] Empty = Array.Empty<Obstacle>();
     private const float Approach = 29;
 
+    // Reuse the approaches from the Perimeter sighting. Only the ordinary
+    // freight scheduler supplies semis in the game. Neither side needs staging.
+    private static void FreightPair(RoadNetwork graph, bool mixed, bool interrupt)
+    {
+        var sim = new Traffic(graph, 197, 0) { InitialFill = false, OutsideCamera = _ => false };
+        sim.ConfigureFleet(197);
+        var left = graph.Lanes[978];
+        var right = graph.Lanes[979];
+        Driver Add(Lane lane, float along, bool semi)
+        {
+            int next = graph.LegalMovements[lane.Id].Single();
+            var d = new Driver { Id = lane.Id, Lane = lane.Id, Along = along, Speed = 22, Desired = .92f,
+                Headway = 2, Route = new[] { next }, Destination = graph.Lanes[next].To };
+            if (semi)
+            {
+                var p = lane.At(along, out var heading);
+                d.Kind = VehicleKind.Semi;
+                d.Rig = new FreightRig(lane.From, lane == left, 1, p, heading);
+            }
+            sim.Drivers.Add(d);
+            return d;
+        }
+        var a = Add(left, 500, !mixed);
+        var b = Add(right, right.Project(left.At(500, out _), out _) + 3, true);
+        sim.Step(Empty);
+        // A 52 m lead is enough for cars at this speed but not a trailer.
+        var near = new DirectorContext { Lane = left.Id, Along = a.Along - 52, Speed = 29,
+            Severity = 1, Traffic = sim, Ahead = new[] { left.Id } };
+        near.Corridor.FromLaneSequence(near);
+        if (sim.ProposePair(near, out _) != null)
+            throw new Exception("Freight pair ignored trailer braking distance");
+        var director = new GodDirector(197, new CommuteSensor());
+        director.Register(new RollingRoadblock());
+        director.Command("Intensity", value: 100);
+        if (mixed || interrupt) director.Command("Trigger", "roadblock");
+        int held = 0;
+        float at = 415;
+        for (int i = 0; i < 400; i++)
+        {
+            float speed = a.Along - at > 21 ? 29 : a.Speed;
+            sim.VisibilityCenter = left.At(at, out _);
+            sim.Step(Empty);
+            director.Step(sim, left.Id, at, speed, 600);
+            if (sim.Active != 2 || !sim.Drivers.Contains(a) || !sim.Drivers.Contains(b))
+                throw new Exception("Replaced existing pair");
+            if (director.Active.Any(run => run.Phase == "Holding"))
+            {
+                held++;
+                if (a.Along - at < FreightRig.Length / 2 + Traffic.CarLength / 2 ||
+                    a.PairGoal != 0 || b.PairGoal != 0 || Math.Abs(a.Speed - b.Speed) > .35f)
+                    throw new Exception("Unsafe freight pair spacing or pace");
+                if (interrupt && held == 10) b.Displaced = true;
+            }
+            at += speed * Traffic.Dt;
+            if (held > 0 && director.Active.Count == 0) break;
+        }
+        if (held != (interrupt ? 10 : 140) || director.Starts != 1 || director.Reserved != 0 ||
+            director.Active.Count > 0 || a.PairSpeed != 0 || b.PairSpeed != 0)
+            throw new Exception($"Freight pair mixed={mixed} interrupted={interrupt} held={held}, {director.LastReason}");
+        Console.WriteLine($"Freight pair mixed={mixed} interrupted={interrupt} held={held} ticks");
+    }
+
     public static void Run(RoadNetwork graph, int seed, int target)
     {
         if (graph.Trips == null) throw new ArgumentException("Use --sprint-2");
+        if (graph.IsBreakwater)
+        {
+            FreightPair(graph, false, false);
+            FreightPair(graph, true, false);
+            FreightPair(graph, false, true);
+        }
         Traffic Start()
         {
             var t = new Traffic(graph, seed, target);

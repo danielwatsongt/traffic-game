@@ -61,6 +61,27 @@ namespace Commute.Simulation
                 freightSupply = Math.Clamp(1 + (Fleet.HeavyShare - trucks/(float)moving) * 9,.2f,2.5f);
         }
 
+        // The cab may have finished a lane change while the trailer is
+        // still in the old lane, especially if the new queue slows down.
+        private bool TrailerStillAcross(Driver car)
+        {
+            if (car.Rig == null || !Network.IsBreakwater) return false;
+            var lane = Network.Lanes[car.Lane];
+            if (lane.Length - car.Along < TailClearance) return false;
+            var tail = car.Rig.TrailerCenter - car.Rig.TrailerForward * (FreightRig.TrailerLength * .5f);
+            lane.Project(tail, out var nearest);
+            return Vector3.DistanceSquared(tail, nearest) > .65f * .65f;
+        }
+
+        private bool FreightTurnAllowed(Lane lane, Lane exit)
+        {
+            if (float.IsInfinity(FreightCost(exit))) return false;
+            lane.At(lane.Length, out var a);
+            exit.At(0, out var b);
+            // A near reversal cuts the trailer across the opposing hold line.
+            return Vector3.Dot(a, b) > -.8f;
+        }
+
         private bool RigTurning(Driver car)
         {
             if (car.Rig == null || car.Next < 0) return false;

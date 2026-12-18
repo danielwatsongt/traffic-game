@@ -382,7 +382,7 @@ namespace Commute.Simulation
                 Vector3 station = new(174,76.4f,1456.4f);
                 int landing = Node(station);
                 Vector3 Push(Vector3 origin, float x, float z) => origin + new Vector3(x,0,z);
-                through.OneWay = true;
+                through.OneWay = through.Divided = true;
                 through.Shoulder = .85f;
                 through.Alignment = Curve(end,Push(end,100,-7.8f),Push(east,-100,-7.8f),east);
                 for (int i=0;i<through.Alignment.Length;i++)
@@ -390,7 +390,7 @@ namespace Commute.Simulation
                 // Ease into the through carriageway under the terminal signal.
                 var crown = new Street
                 {
-                    Name="Crown", From=landing, To=pike, Lanes=3, Width=3.5f, OneWay=true, Shoulder=.85f,
+                    Name="Crown", From=landing, To=pike, Lanes=3, Width=3.5f, OneWay=true, Divided=true, Shoulder=.85f,
                     Speed=through.Speed, Class=RoadClass.Arterial,
                     Alignment=Curve(station,Push(station,-60,0),Push(end,65,6.4f),Push(end,0,6.4f))
                 };
@@ -403,13 +403,13 @@ namespace Commute.Simulation
                 var highEnd = city.Nodes[high];
                 var eastPoint = new Vector3(940,74.8f,1443.6f);
                 eastLanding = Node(eastPoint);
-                towardsHigh.OneWay = true;
+                towardsHigh.OneWay = towardsHigh.Divided = true;
                 towardsHigh.From = eastLanding;
                 towardsHigh.Shoulder = .85f;
                 towardsHigh.Alignment = Curve(eastPoint,Push(eastPoint,145,0),Push(highEnd,-165,-6.4f),Push(highEnd,0,-6.4f));
                 streets.Insert(eastRoad+1,new Street
                 {
-                    Name="Crown", From=high, To=terminal, Lanes=3, Width=3.5f, OneWay=true, Shoulder=.85f,
+                    Name="Crown", From=high, To=terminal, Lanes=3, Width=3.5f, OneWay=true, Divided=true, Shoulder=.85f,
                     Speed=through.Speed, Class=RoadClass.Arterial,
                     Alignment=Curve(Push(highEnd,0,6.4f),Push(highEnd,-310,6.4f),Push(east,315,6.4f),Push(east,0,6.4f))
                 });
@@ -598,6 +598,54 @@ namespace Commute.Simulation
                 }
             }
 
+            private int meadowJoin = -1;
+
+            private void MeadowbrookRamp(Way west)
+            {
+                // Split the existing link in place so the rest of the city's
+                // lane bindings stay stable. The new outside lane runs only
+                // between the flyover and the two-lane approach to Exit 8.
+                float join = west.Axis.Near(8300,1590), drop = join + 275;
+                var before = west.Nodes.Last(n => n.Key < join);
+                var after = west.Nodes.First(n => n.Key > drop);
+                var link = city.Streets.Single(s => s.From == before.Value && s.To == after.Value);
+                meadowJoin = Port(west, join);
+                int taper = Port(west, drop);
+                link.To = meadowJoin;
+                link.Alignment = Follow(west, before.Key, join, before.Value, meadowJoin);
+                AddStreet(meadowJoin, taper, west.Name, 3, Follow(west, join, drop, meadowJoin, taper, link.Width / 2));
+                AddStreet(taper, after.Value, west.Name, 2, Follow(west, drop, after.Key, taper, after.Value));
+
+                int start = trips.Places["meadowbrook/ramp"];
+                var p = city.Nodes[start];
+                var q = city.Nodes[meadowJoin];
+                var crest = new Vector3(2710, 54, -3470);
+                var up = Curve(p, p + Vector3.UnitZ * 190, crest - Vector3.UnitZ * 160, crest);
+                var heading = west.Forward(join);
+                var down = Curve(crest, crest + Vector3.UnitZ * 270,
+                    q - heading * 165 + Side(heading) * 48, q, 54);
+                var path = up.Concat(down.Skip(1)).ToArray();
+                // Most westbound Ranch traffic turns right. Let it bypass the
+                // circle and zipper onto the same ramp as the Lark approach.
+                int joinPoint = up.Length / 2;
+                var endpoint = path[joinPoint];
+                int merge = Node(endpoint);
+                Ramp(merge, meadowJoin, "Meadowbrook on", path.Skip(joinPoint).ToArray(), 60);
+                Ramp(start, merge, "Meadowbrook approach", path.Take(joinPoint + 1).ToArray(), 50);
+                var ranch = city.Streets.Single(s => s.Name == "Ranch" && s.To == start);
+                int cut = Array.FindIndex(ranch.Alignment, v => v.X < 2910);
+                Vector3 splitPoint = ranch.Alignment[cut];
+                int split = city.Nodes.Count;
+                city.Nodes.Add(splitPoint);
+                city.Controls.Add(Control.Yield);
+                city.Road(split, start, ranch.Speed, ranch.Lanes, roadClass:ranch.Class, name:ranch.Name);
+                city.Streets[^1].Alignment = ranch.Alignment.Skip(cut).ToArray();
+                ranch.To = split;
+                ranch.Alignment = ranch.Alignment.Take(cut + 1).ToArray();
+                Ramp(split, merge, "Ranch slip", Curve(splitPoint, splitPoint + new Vector3(-115,0,47),
+                    endpoint + new Vector3(38,0,-112), endpoint), 50);
+            }
+
             private void Turns()
             {
                 foreach (var node in trips.FreewayPorts)
@@ -614,7 +662,7 @@ namespace Commute.Simulation
                         var source = roads[a]; var target = roads[b];
                         ulong mask = 0;
                         void Allow(int i, int j) => mask |= 1UL << (8 * i + j);
-                        if (node == crownLanding || node == eastLanding)
+                        if (node == crownLanding || node == eastLanding || node == meadowJoin)
                         {
                             if (source.Class == RoadClass.Ramp) Allow(0,2);
                             else { Allow(0,0); Allow(1,1); }
@@ -736,6 +784,7 @@ namespace Commute.Simulation
                 foreach (var way in ways) Mainlines(way);
                 connectCrown?.Invoke();
                 if (terminals.TryGetValue(1,out int juniperTerminal)) JuniperAccess(juniperTerminal);
+                MeadowbrookRamp(ring.forward);
                 Turns();
                 trips.Gateways = gates.ToArray();
                 trips.Movements = movements.ToArray();

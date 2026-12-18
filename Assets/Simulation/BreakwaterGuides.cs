@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Numerics;
 
@@ -11,6 +11,7 @@ namespace Commute.Simulation
         public static ManeuverArrow Turn(RoadNetwork network, Lane from, Lane to)
         {
             if (RouteGuidance.IsUTurn(network, from, to)) return ManeuverArrow.UTurn;
+            if (network.Continuous[from.To] || RoadNetwork.ForwardContinuation(from, to)) return ManeuverArrow.Straight;
             if (network.SignalLeftTurn(from, to)) return ManeuverArrow.Left;
             from.At(from.Length, out var entry);
             to.At(0, out var exit);
@@ -114,9 +115,16 @@ namespace Commute.Simulation
             {
                 var exits = network.LegalMovements[next.Id].Select(id => network.Lanes[id]);
                 var destination = exits.FirstOrDefault(l => l.Class != RoadClass.Circulating);
-                if (destination != null)
+                if (next.Name == "Ranch Circle")
+                {
+                    // One circulating lane, with Ranch on both sides. Count
+                    // the exits to the freeway instead of naming the first arm.
+                    if (destination?.Name == "Meadowbrook approach")
+                        return "Perimeter W / " + (i == 0 ? "1st" : i == 1 ? "2nd" : "3rd");
+                }
+                else if (destination != null)
                     return (inner ? "Inner" : "Outer") + " / " + destination.Name;
-                next = exits.First(l => l.Side == next.Side);
+                next = exits.First(l => l.Class == RoadClass.Circulating && l.Side == next.Side);
             }
             throw new InvalidOperationException("No exit on circulating lane");
         }

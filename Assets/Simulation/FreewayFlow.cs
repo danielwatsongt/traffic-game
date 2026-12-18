@@ -61,7 +61,7 @@ namespace Commute.Simulation
             {
                 var departure = Network.Lanes[id];
                 if (Network.PlayerOnly(departure)) continue;
-                var continuation = TrafficRoute(departure.To, car.Destination, Cost, approach.To);
+                var continuation = TrafficRoute(departure.To, car.Destination, car.Rig != null ? FreightCost : Cost, approach.To);
                 if (continuation.Length == 0 && departure.To != car.Destination) continue;
                 return ReplanMissedExit(car, id, continuation, car.Destination);
             }
@@ -110,7 +110,7 @@ namespace Commute.Simulation
                 if (departure.Freeway || Network.PlayerOnly(departure)) continue;
                 foreach (var gate in Network.Trips.Gateways)
                 {
-                    var continuation = TrafficRoute(departure.To, gate.Outbound, Cost, approach.To);
+                    var continuation = TrafficRoute(departure.To, gate.Outbound, car.Rig != null ? FreightCost : Cost, approach.To);
                     if (continuation.Length != 0 || departure.To == gate.Outbound)
                         return ReplanMissedExit(car, id, continuation, gate.Outbound);
                 }
@@ -147,7 +147,8 @@ namespace Commute.Simulation
             {
                 // Preserve the requested destination through signed lane fans.
                 // The express approach needs the median lane, not the outside.
-                for (int i = car.RouteIndex; i < car.Route.Length && distance < 720; i++)
+                float horizon = car.Rig != null ? 720 : 500 + 220 * car.Courtesy;
+                for (int i = car.RouteIndex; i < car.Route.Length && distance < horizon; i++)
                 {
                     var next = Network.Lanes[car.Route[i]];
                     if (next.From != road.To || !Network.IsFreewayPort(road.To)) break;
@@ -273,9 +274,43 @@ namespace Commute.Simulation
             return Math.Max(approach, departure);
         }
 
+        private bool FeederBlocked(int lane, Driver head)
+        {
+            foreach (var obstacle in obstructions[lane])
+                if (obstacle.End >= head.ObservedAlong && obstacle.Start <= Network.Lanes[lane].Length &&
+                    !(obstacle.AlignedCenter < head.ObservedAlong)) return true;
+            return false;
+        }
+
         private Driver CompetingFeeder(Driver car, Lane approach, float distance)
         {
             if (!IsZipperMerge(approach.To, car.Next)) return null;
+            var feeders = Network.FeederLanes[car.Next];
+            if (Network.IsBreakwater && (feeders.Length > 2 || Network.Lanes[car.Next].Name == "Meadowbrook on"))
+            {
+                // A continuous queue from the circle can also deny a truck-sized
+                // gap on the Ranch slip. Rotate from the last admission and keep
+                // the next ready feeder's turn while the shared taper drains.
+                int last = Array.IndexOf(feeders, lastMergeFeeder[car.Next]);
+                for (int offset = 1; offset <= feeders.Length; offset++)
+                {
+                    int id = feeders[(last + offset) % feeders.Length];
+                    var queue = occupancy[id];
+                    if (queue.Count == 0) continue;
+                    var head = queue[queue.Count - 1];
+                    if (head.Lane != id || head.Next != car.Next || head.InJunction ||
+                        head.Displaced || head.PreviousLane >= 0) continue;
+                    float remaining = Network.Lanes[id].Length - Station(head, id);
+                    if (remaining > Math.Max(18, head.ObservedSpeed * 1.5f)) continue;
+                    // A stopped approach behind a barrier cannot use a turn.
+                    // Let the others rotate until that obstruction is gone.
+                    if (IncidentHold(head) || FeederBlocked(id, head) ||
+                        PhysicalClearance(Network.Movement(id, head.Next), 0) < 6) continue;
+                    if (head == car) return null;
+                    return head;
+                }
+                return null;
+            }
             float entryEta = distance / Math.Max(5, car.Speed);
             if (entryEta > 3.5f && (!Network.IsBreakwater || car.ObservedSpeed >= 5)) return null;
             foreach (int id in Network.FeederLanes[car.Next])
@@ -327,7 +362,9 @@ namespace Commute.Simulation
                 {
                     var otherMovement = Network.Movement(other.Lane, other.Next);
                     float otherTail = otherMovement.Length - other.ConnectorT;
-                    if (station >= 0 && otherTail >= tail) continue;
+                    // Only a car already on the taper can have a follower.
+                    // At the mouth another feeder may have entered this tick.
+                    if (car.InJunction && otherTail >= tail) continue;
                     room = tail - otherTail - PairLength(car, other) - .65f;
                 }
                 else

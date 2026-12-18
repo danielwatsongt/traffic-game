@@ -16,7 +16,7 @@ internal static class BreakwaterWorldChecks
         Require(atlas.Fingerprint==rebuilt.Fingerprint && rebuilt.Reused==atlas.Tiles.Count,"Seed moved geography");
         Require(graph.CommuteConnectivity()==(graph.Nodes.Length,graph.Nodes.Length),"Isolated island");
         Require(graph.Workplace!=null || Workplace.Find(city,graph)!=null,"No finish");
-        Require(city.Roundabouts.Count==2 && graph.Trips.Gateways.Length>=4,"Missing external or circle access");
+        Require(city.Roundabouts.Count==3 && graph.Trips.Gateways.Length>=4,"Missing external or circle access");
         var crossings=graph.Crosswalks.Sites.Where(s=>s.Eligible(120)).ToArray();
         Console.WriteLine(string.Join(" ",crossings.GroupBy(s=>s.Kind).Select(g=>$"{g.Key}={g.Count()}")));
         Require(crossings.Count(s=>s.Kind==CrossingKind.Herd)>=2,"Missing farm");

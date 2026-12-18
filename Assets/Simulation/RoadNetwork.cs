@@ -139,7 +139,7 @@ namespace Commute.Simulation
         private readonly float secondsPerMeter;
         private readonly Lane[] movements;
         private readonly int[] movementStart, departureIndex;
-        private readonly Dictionary<(int, int, int, int), bool> conflicts = new();
+        private readonly Dictionary<(int, int, int, int), float> conflicts = new();
         private readonly Dictionary<(int, int), (Vector3 point, Vector2 heading)[]> sweptPaths = new();
 
         private readonly bool[] freewayPorts;
@@ -151,24 +151,51 @@ namespace Commute.Simulation
 
         public readonly int[][] LegalMovements, FeederLanes;
 
+        // A seam has two physical arms and an onward movement in each entering direction.
+        public readonly bool[] Continuous;
+
+        private bool SurfaceMovement(Lane from, Lane to)
+        {
+            int node = from.To;
+            bool terminal = Outgoing[node].All(id => Lanes[id].To == from.From);
+            if (to.To == from.From)
+                return (terminal || Incoming[node].All(id => Lanes[id].From == from.From)) &&
+                    from.Side == 0 && to.Side == 0;
+
+            // An equal-width arterial that bends through a junction carries
+            // parallel turn lanes. The signal still treats these as turns.
+            bool pairedTurn = from.Class == RoadClass.Arterial && to.Class == RoadClass.Arterial &&
+                from.Name == to.Name && Lanes[OutsideLane[from.Id]].Side == Lanes[OutsideLane[to.Id]].Side;
+            bool through = Continuous[node] || pairedTurn || ForwardContinuation(from, to);
+            if (through)
+                return to.Side == Math.Min(from.Side, Lanes[OutsideLane[to.Id]].Side);
+
+            // A single legal turn uses its near receiving lane. Where an approach
+            // has only one way out, preserve parallel lanes through the turn.
+            if (Outgoing[node].All(id => Lanes[id].To == from.From || Lanes[id].Road == to.Road))
+                return to.Side == Math.Min(from.Side, Lanes[OutsideLane[to.Id]].Side);
+            bool left = SignalLeftTurn(from, to);
+            int outer = Lanes[OutsideLane[from.Id]].Side;
+            // A three-lane road ending at a fork needs a use for its middle lane.
+            // Pair the two right-turn lanes in order, merging if the ramp narrows.
+            if (outer == 2 && !left && Outgoing[node].All(id => !ForwardContinuation(from, Lanes[id])))
+                return from.Side > 0 && to.Side == Math.Max(0, Lanes[OutsideLane[to.Id]].Side + from.Side - outer);
+            return left ? from.Side == 0 && to.Side == 0 :
+                from.Id == OutsideLane[from.Id] && to.Id == OutsideLane[to.Id];
+        }
+
         private bool LegalMovement(Lane from, Lane to)
         {
             if (IsBreakwater && Controls[from.To] == Control.Roundabout)
                 return CircleMovement(from, to);
-            if (IsBreakwater && Controls[from.To] == Control.Priority && from.Class == RoadClass.Arterial)
-            {
-                if (to.To == from.From) return false;
-                if (to.Class != RoadClass.Arterial)
-                    return SignalLeftTurn(from, to) ? from.Side == 0 : OutsideLane[from.Id] == from.Id;
-            }
-            if (IsBreakwater && Controls[from.To] == Control.Priority &&
-                from.Class != RoadClass.Arterial && to.Class == RoadClass.Arterial)
-                return SignalLeftTurn(from, to) ? to.Side == 0 : OutsideLane[to.Id] == to.Id;
+            if (IsBreakwater && !IsFreewayPort(from.To) && !IsRampTurnLane(from))
+                return SurfaceMovement(from, to);
             if (Trips?.FreewayTurns != null && IsFreewayPort(from.To))
                 return Trips.FreewayTurns.TryGetValue((from.Road, to.Road), out ulong mask) &&
                     (mask & (1UL << (8 * from.Side + to.Side))) != 0;
             if (IsRampTurnLane(from))
             {
+                if (IsBreakwater && from.From == to.To) return false;
                 if (IsDualRampRightTurn(from, to))
                     return to.Side == (from.Side == 0 ? 0 : Lanes[OutsideLane[to.Id]].Side);
                 return from.Side == (SignalLeftTurn(from, to) ? 0 : 1);
@@ -265,6 +292,14 @@ namespace Commute.Simulation
                 .Where(id => lanes[id].Road == lane.Road && lanes[id].To == lane.To)
                 .OrderByDescending(id => lanes[id].Side).First()).ToArray();
             Incoming = incoming.Select(group => group.ToArray()).ToArray();
+            Continuous = new bool[nodes.Length];
+            if (IsBreakwater)
+                for (int node = 0; node < nodes.Length; node++)
+                    Continuous[node] = Controls[node] == Control.Yield && !IsFreewayPort(node) &&
+                        !IsJunction(node) && Incoming[node].Length > 0 &&
+                        Incoming[node].Select(id => lanes[id].From).Distinct().Count() == 2 &&
+                        Incoming[node].All(id =>
+                            Outgoing[node].Any(next => lanes[next].To != lanes[id].From));
             LegalMovements = lanes.Select(lane => Outgoing[lane.To]
                 .Where(next => LegalMovement(lane, lanes[next])).ToArray()).ToArray();
             ChicaneOpposingLane = lanes.Select(lane => lane.ChicaneCenter < 0 ? -1 : Outgoing[lane.To]
@@ -295,11 +330,34 @@ namespace Commute.Simulation
                 var end = target.At(0, out var endHeading);
                 float span = Vector3.Distance(start, end);
                 float handle = Math.Clamp(span * .43f, 2, 45);
+                // Use circular-arc handles for paired bends. Clipping a control
+                // point (which is off the path) pinches the outer arc inward.
+                if (Continuous[lane.To] && target.To != lane.From)
+                {
+                    float cosine = Math.Clamp(Vector3.Dot(startHeading, endHeading), -.99f, 1);
+                    float half = MathF.Sqrt((1 + cosine) * .5f);
+                    handle = span * (2f / 3) / (1 + half);
+                }
                 var outline = edges?[lane.To];
                 var a = start + startHeading * handle;
                 var b = end - endHeading * handle;
-                while (outline != null && handle > .15f &&
-                    (!SurfaceHeight(a, nodes[lane.To], outline, out _) || !SurfaceHeight(b, nodes[lane.To], outline, out _)))
+                bool OnDeck()
+                {
+                    if (!Continuous[lane.To])
+                        return SurfaceHeight(a, nodes[lane.To], outline, out _) &&
+                            SurfaceHeight(b, nodes[lane.To], outline, out _);
+                    // Test the curve itself. Tight outer bends can leave the deck
+                    // even when the two lane mouths are correctly supported.
+                    for (int j = 1; j < 32; j++)
+                    {
+                        float t = j / 32f, u = 1 - t;
+                        var sample = start * (u * u * u) + a * (3 * u * u * t) +
+                            b * (3 * u * t * t) + end * (t * t * t);
+                        if (!SurfaceHeight(sample, nodes[lane.To], outline, out _)) return false;
+                    }
+                    return true;
+                }
+                while (outline != null && handle > .15f && !OnDeck())
                 {
                     handle *= .68f;
                     a = start + startHeading * handle;
@@ -353,14 +411,21 @@ namespace Commute.Simulation
         public bool MovementsConflict(int incoming, int outgoing, int otherIncoming, int otherOutgoing)
         {
             if (incoming == otherIncoming || outgoing == otherOutgoing) return true;
-            var key = incoming < otherIncoming ? (incoming, outgoing, otherIncoming, otherOutgoing) :
-                (otherIncoming, otherOutgoing, incoming, outgoing);
-            if (conflicts.TryGetValue(key, out bool cached)) return cached;
+            return !float.IsNegativeInfinity(LastConflict(incoming, outgoing, otherIncoming, otherOutgoing));
+        }
+
+        // Station of the last overlapping footprint on the first movement.
+        // Include the approach and departure extensions, just as for admission.
+        internal float LastConflict(int incoming, int outgoing, int otherIncoming, int otherOutgoing)
+        {
+            var key = (incoming, outgoing, otherIncoming, otherOutgoing);
+            if (conflicts.TryGetValue(key, out float cached)) return cached;
             var one = SweptPath(incoming, outgoing);
             var two = SweptPath(otherIncoming, otherOutgoing);
-            foreach (var a in one)
+            for (int i = one.Length - 1; i >= 0; i--)
             foreach (var b in two)
             {
+                var a = one[i];
                 var delta = a.point - b.point;
                 if (Math.Abs(delta.Y) > 1.25f || delta.LengthSquared() > 5.5f * 5.5f) continue;
                 var separation = new Vector2(delta.X, delta.Z);
@@ -375,12 +440,16 @@ namespace Commute.Simulation
                     Math.Abs(Vector2.Dot(separation, b.heading)) > length ||
                     Math.Abs(Vector2.Dot(separation, sideA)) > width ||
                     Math.Abs(Vector2.Dot(separation, sideB)) > width) continue;
-                conflicts[key] = true;
-                return true;
+                float extension = SweepExtension(incoming);
+                float lengthWithEnds = Movement(incoming, outgoing).Length + 2 * extension;
+                return conflicts[key] = i * lengthWithEnds / (one.Length - 1) - extension;
             }
-            conflicts[key] = false;
-            return false;
+            conflicts[(otherIncoming, otherOutgoing, incoming, outgoing)] = float.NegativeInfinity;
+            return conflicts[key] = float.NegativeInfinity;
         }
+
+        private float SweepExtension(int incoming) =>
+            Trips == null ? 5 : Controls[Lanes[incoming].To] == Control.Merge ? 14 : 11;
 
         private (Vector3 point, Vector2 heading)[] SweptPath(int incoming, int outgoing)
         {
@@ -388,7 +457,7 @@ namespace Commute.Simulation
             var entry = Lanes[incoming];
             var movement = Movement(incoming, outgoing);
             var exit = Lanes[outgoing];
-            float extension = Trips == null ? 5 : Controls[entry.To] == Control.Merge ? 14 : 11;
+            float extension = SweepExtension(incoming);
             int samples = (int)MathF.Ceiling(movement.Length + 2 * extension);
             var path = new (Vector3 point, Vector2 heading)[samples + 1];
             for (int i = 0; i <= samples; i++)
@@ -578,17 +647,49 @@ namespace Commute.Simulation
             Trips?.RavineEast == approach.To && approach.Class == RoadClass.Arterial &&
             exit.Class == RoadClass.Arterial && exit.To != approach.From;
 
+        internal static bool ForwardContinuation(Lane from, Lane to)
+        {
+            if (from.From == to.To) return false;
+            from.At(from.Length, out var a);
+            to.At(0, out var b);
+            float alignment = Vector3.Dot(a, b);
+            return alignment >= .85f || from.Name == to.Name && alignment > .45f;
+        }
+
         public bool SignalLeftTurn(Lane approach, Lane exit)
         {
-            if (exit.To == approach.From || FollowsRavineBend(approach, exit)) return false;
+            if (exit.To == approach.From || FollowsRavineBend(approach, exit) ||
+                IsBreakwater && (Continuous[approach.To] || ForwardContinuation(approach, exit))) return false;
             approach.At(approach.Length, out var heading);
             exit.At(0, out var departure);
             return (Trips == null || Vector3.Dot(heading, departure) < .90f) &&
                 heading.Z * departure.X - heading.X * departure.Z < -.2f;
         }
 
+        // Route entries identify a directed road. Only the local handoff requires
+        // a particular legal lane pair, including signed fans and turn pockets.
+        internal bool Feeds(Lane lane, Lane exit)
+        {
+            foreach (int id in LegalMovements[lane.Id])
+                if (Lanes[id].Road == exit.Road && Lanes[id].To == exit.To) return true;
+            return false;
+        }
+
         public Lane LaneForPocket(Lane lane, Lane exit)
         {
+            if (IsBreakwater && !IsFreewayPort(lane.To) && Controls[lane.To] != Control.Roundabout)
+            {
+                if (Feeds(lane, exit)) return lane;
+                Lane best = null;
+                foreach (int id in Incoming[lane.To])
+                {
+                    var candidate = Lanes[id];
+                    if (candidate.Road != lane.Road || !Feeds(candidate, exit)) continue;
+                    if (best == null || Math.Abs(candidate.Side - lane.Side) < Math.Abs(best.Side - lane.Side))
+                        best = candidate;
+                }
+                return best ?? lane;
+            }
             if (IsRampTurnLane(lane))
             {
                 if (IsDualRampRightTurn(lane, exit)) return lane;

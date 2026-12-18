@@ -109,6 +109,13 @@ namespace Commute.Gameplay
                             "  /  " + BreakwaterGuides.Destination(roads, lane, branches[1]).ToUpperInvariant() + " →",
                             Terminal(branches[0]) + "    /    " + Terminal(branches[1]));
                 }
+                if (lane.Name == "Meadowbrook on")
+                {
+                    var added = roads.Lanes[roads.LegalMovements[lane.Id].Single()];
+                    ExpressBoard(lane, 55, "PERIMETER WEST  ↑", null);
+                    ExpressBoard(added, added.Length * .22f, "←  RIGHT LANE ENDS", null);
+                    continue;
+                }
                 if (!lane.Freeway && !lane.Distributor) continue;
                 if (lane.Name == "Narrows")
                 {
@@ -159,7 +166,9 @@ namespace Commute.Gameplay
                         if (prior.Name != lane.Name || prior.Length < 310) continue;
                         ExpressBoard(prior, prior.Length - 278, guide, "NEXT JUNCTION");
                     }
-                ExpressBoard(lane, Mathf.Max(4, lane.Length - 205), guide,
+                // The Spine North board belongs past the adjacent South flyover.
+                float minStation = exit.Name?.StartsWith("B direct 1/1 ", System.StringComparison.Ordinal) == true ? 34 : 4;
+                ExpressBoard(lane, Mathf.Max(minStation, lane.Length - 205), guide,
                     fork ? "WEST AND EAST  /  FORK AHEAD" : null);
             }
         }
