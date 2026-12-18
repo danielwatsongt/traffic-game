@@ -1,5 +1,7 @@
 # Sprint 3.99 QA
 
+**Final handoff** | Breakwater on `sprint-3.99-qa` from `9163250`, through gameplay commit `9a7b737`, including [West drawbridge #138](https://github.com/danielwatsongt/traffic-game/issues/138). Use **Builds/QA16/BeThereInFive.exe** on Windows. Earlier build paths below are historical. See the [comparison baseline](sprint-3.99/breakwater-baseline.md) for the preserved world, demand settings, replay and map export. The owner authorized merge after validation. Density and connectivity changes are reserved for a separate experimental sprint.
+
 ## 2026-12-17 | Branch setup
 
 Created the traffic-game worktree on `sprint-3.99-qa` and verified that HEAD matches freshly fetched `origin/main` at `9163250` (PR #137). The checkout was clean before this report. No issue assigned, commits made, tests run, benchmarks collected or builds produced. Human playtesting is pending. Next step is to reproduce the first reported problem.
@@ -114,3 +116,18 @@ QA15 fits the raised center to the inner pavement line and blends the outer shou
 QA16 cuts sidewalk and grass triangles at both doors of every surface lot and garage, including several facilities on one road. Both Field aprons previously began 1.55 m from the lane center where the road edge was 4.5 m away. They now begin at the sampled pavement edge. All 68 lots have six metres of graded grass with collision around exposed slab edges.
 
 Logs/audit16.log passed 41,344 edge probes at 25 and 50 cm beyond the slab (maximum height difference 5.3 cm), 3,942 apron probes at 146 doors, 6,718 bay checks, 1,168 approach checks and 768 ramp samples. Logs/field1.png and Logs/field2.png show the corrected cuts. Parking impact and stalled vehicle recovery audits passed separately. Next is to finish regression and record the current Breakwater world for comparison before merging. No further map or feature changes are planned here.
+
+### Final checks on 9a7b737
+
+- Unity 6000.6.12f1 passed all 155 Edit Mode and 41 Play Mode tests, with no skips. Local XML files are Logs/QA16-edit.xml and Logs/QA16-play.xml.
+- QA16 passed 188,585 lane and connector probes, 11,012 junction and 1,906 express barrier samples, 1,986 roundabout edge probes, 428 Meadowbrook wheel checks, 889,600 signal movement checks, both banks of all 31 deer crossings and 96 bridge gate samples. No unsupported or obstructed samples. Workplace arrival passed with one empty stall and with all ten occupied after a departure. See Logs/audit16.log and Logs/QA16-*.log.
+- Headless Windows, 120 measured seconds after warm-up, world and traffic seed 197. All 5,000 ambient vehicles were maintained with 61 scheduled vehicles active at the end. Zero unsupported samples, elevation errors, proxy errors or visible removals. This run did not measure rendering frame rate.
+- TrafficBench Release, .NET 8, passed Breakwater world, freeways, rail, guides, priority, curb, matrix, freight and flow plus regional world and fleet. The 60-second mixed freight sweep at 5,000 vehicles recorded 284 turns, zero illegal movements and zero sampled contacts. Two 600-second active matrix runs matched at 3,999 journeys. Logs/final contains the local results and atlas. No open validation failures.
+
+### Remaining issues and manual review
+
+Traffic can still queue for minutes. The longest stop reached 259.6 s on the measured replay. Stall bypass requires a safe gap, and large garage waves drain slowly. The tighter intersections retain extra clearance for long freight turns and the Blue Line station. The game and .NET fingerprints differ, so compare within each runtime. These tests do not cover every seed or guarantee a higher throughput at every junction.
+
+For a manual check with seed 197, drive across the Field 1 and Field 2 lot boundaries on Ranch and rejoin the road. Follow the inner and outer edges of Ranch Circle, check the Meadowbrook split, and wait for a ferry on West. Confirm the barrier holds until the span is seated. The surprise timing of deer packs, seeing Kevin in ordinary traffic and the feel of passing a stall remain subjective playtest items. No outstanding owner approvals. Next step is the ready-for-review PR, merge and baseline tag.
+
+Local Codex session metadata 2026-12-18T03:36:39.011Z through 2026-12-18T03:55:52.612Z UTC, 1153.6 seconds, thread 01a28678-a2db-7f61-be22-558bee914539. Model gpt-6.3-astra, effort high, CLI 0.178.0. Increment since the previous turn's final token snapshot, excluding final reporting. Input 17,758,511 tokens including 17,582,887 cached. Output 26,337 including 4,101 reasoning. Total 17,784,848. Weekly account usage 65.0% to 66.0%, reset 2026-12-22T18:34:45 UTC. Five-hour snapshot and persistent mode unavailable.
