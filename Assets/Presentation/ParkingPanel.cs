@@ -16,7 +16,7 @@ namespace Commute.Presentation
             world.ResetEmployees();
             if (graph.Workplace == null || testing) return;
             bool straddle = doublePark || parkingOccupancy < 0 && (uint)seed % 4 == 1;
-            bool kevin = straddle && (parkingOccupancy < 0 || parkingOccupancy > 1) && traffic.TryParkKevin();
+            bool kevin = straddle && (parkingOccupancy < 0 || parkingOccupancy > 1) && traffic.AssignKevin(doublePark);
             traffic.Lot = new ParkingLot(graph.Workplace, seed, parkingOccupancy, straddle, kevin) { Mode = parkingMode };
             world.MoveEmployees(traffic.Lot);
         }

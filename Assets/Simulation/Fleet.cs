@@ -29,9 +29,11 @@ namespace Commute.Simulation
     {
         public static readonly NamedDriver Zach = new("zach", "Road Rage Zach", "Muscle sedan", 0x151516, "U MAD",
             DrivingStyle.Pursuit, 1.16f, .84f, 0) { NaturalChance = 0, Deployable = false };
+        public static readonly NamedDriver Kevin = new("kevin", "Kevin", "Convertible", 0xff2323,
+            "KEVIN", DrivingStyle.Competitive, 1.06f, .84f, .05f);
         public static readonly NamedDriver[] Ordinary =
         {
-            new("kevin", "Kevin", "Convertible", 0xff2323, "KEVIN", DrivingStyle.Competitive, 1.06f, .84f, .05f),
+            Kevin,
             new("barbara", "Barbara", "Sedan", 0xeac68b, "B SAFE", DrivingStyle.Cautious, .75f, 2.2f, 1),
             new("chad", "Chad", "Lifted pickup", 0x171820, "BIGDAWG", DrivingStyle.Aggressive, 1.17f, .81f, .04f),
             new("linda", "Linda", "Luxury SUV", 0xffffff, "LIVLAF", DrivingStyle.Indecisive, .95f, 1.44f, .28f),

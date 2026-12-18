@@ -3,6 +3,30 @@ using Commute.Simulation;
 
 internal static class BreakwaterWorldChecks
 {
+    private static void CheckKevin(RoadNetwork graph)
+    {
+        foreach (var (seed, forced, parked) in new[] { (197,false,false), (197,true,true), (193,false,true) })
+        {
+            var traffic = new Traffic(graph, seed, 5000);
+            traffic.ConfigureFleet(seed);
+            traffic.ScheduleParking(seed);
+            if (traffic.AssignKevin(forced) != parked || traffic.Fleet.KevinParked != parked)
+                throw new InvalidOperationException("Unexpected Kevin reservation.");
+            for (int i=0; i<280; i++)
+            {
+                traffic.Step(Array.Empty<Obstacle>());
+                if (traffic.Drivers.Count(d => d.Character == Roster.Kevin) > (parked ? 0 : 1))
+                    throw new InvalidOperationException("Duplicate Kevin.");
+            }
+            if (parked) continue;
+            var kevin = traffic.Character("kevin") ?? throw new InvalidOperationException("Missing Kevin trip.");
+            traffic.Pose(kevin, out var point, out _);
+            float distance = Vector3.Distance(point,graph.Nodes[graph.Home]);
+            if (distance > 500 || traffic.TryParkKevin()) throw new InvalidOperationException("Kevin lost local trip.");
+            Console.WriteLine($"Kevin seed {seed} on {graph.Lanes[kevin.Lane].Name}, {distance:F0} m from home.");
+        }
+    }
+
     private static void CheckWestDeer(RoadNetwork graph)
     {
         var sim = new Traffic(graph, 197, 0);
@@ -97,6 +121,7 @@ internal static class BreakwaterWorldChecks
             measured++;
         }
         Console.WriteLine($"{measured} signal/yield junctions, largest outside Blue Line station {largest:F0} m2");
+        CheckKevin(graph);
         CheckWestDeer(graph);
         CheckDrawbridge(graph);
         var atlas=graph.Manifest;
