@@ -7,6 +7,48 @@ namespace Commute.Gameplay
 {
     public sealed partial class CityGeometry
     {
+        private int AuditMeadowbrook()
+        {
+            int node = ranchSlip.To;
+            int exit = roads.Outgoing[node].Single();
+            int failures = 0, samples = 0;
+            float Area(System.Numerics.Vector3[] vertices)
+            {
+                var center = roads.Nodes[node];
+                float twice = 0;
+                for (int i = 0; i < vertices.Length; i++)
+                    twice += System.Numerics.Vector3.Cross(vertices[i] - center,
+                        vertices[(i + 1) % vertices.Length] - center).Y;
+                return Mathf.Abs(twice) * .5f;
+            }
+            float before = Area(city.JunctionEdges[node]), after = Area(junctionOutlines[node]);
+            if (after >= before || Physics.Raycast(new Vector3(2686.227f, 44, -3761.754f),
+                Vector3.down, 3, 1 << 9)) failures++;
+            foreach (int id in roads.Incoming[node])
+            {
+                var gps = new Navigation(roads);
+                var path = roads.Movement(id, exit);
+                var approach = roads.Lanes[id];
+                gps.Match(approach.At(approach.Length - 5, out var heading), heading);
+                for (float s = .5f; s < path.Length; s += 1)
+                {
+                    var p = path.At(s, out heading);
+                    gps.Match(p + System.Numerics.Vector3.UnitY * .5f, heading);
+                    if (gps.MatchedLane < 0) failures++;
+                    var right = Vector3.Cross(Vector3.up, Unity(heading)).normalized;
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        samples++;
+                        var wheel = Unity(p) + right * side;
+                        if (!Physics.Raycast(wheel + Vector3.up, Vector3.down, out var hit, 2, 1 << 9) ||
+                            Mathf.Abs(hit.point.y - wheel.y - City.RoadHeight) > .15f) failures++;
+                    }
+                }
+            }
+            Debug.Log($"BREAKWATER Meadowbrook area={before:F1}->{after:F1} wheel samples={samples} failures={failures}");
+            return failures;
+        }
+
         private int AuditDrawbridge(Traffic clock)
         {
             // Exercise the real vehicle detector, gates and moving collision
@@ -266,7 +308,7 @@ namespace Commute.Gameplay
                         $"delta={hit.point.y - at.y:F2} obstacle={(overlap > 0 ? hits[0].name : "none")}");
             }
             Debug.Log($"BREAKWATER parking audit bays={bayChecks} ramps={rampChecks} approaches={doors} failures={lotFailures}");
-            int failures = Mathf.Abs(deerBanks - coveredBanks) + AuditDrawbridge(clock) + shoulderFailures + (shoulderChecks == 0 ? 1 : 0) + junctionGaps + grassGaps + Mathf.Abs(driveways - drivewayHomes) + boreFaults + lotFailures + unsupported + blocked + gaps + missingHeads + badHeads + (checkedRails == 0 ? 1 : 0);
+            int failures = AuditMeadowbrook() + Mathf.Abs(deerBanks - coveredBanks) + AuditDrawbridge(clock) + shoulderFailures + (shoulderChecks == 0 ? 1 : 0) + junctionGaps + grassGaps + Mathf.Abs(driveways - drivewayHomes) + boreFaults + lotFailures + unsupported + blocked + gaps + missingHeads + badHeads + (checkedRails == 0 ? 1 : 0);
             Debug.Log($"BREAKWATER street audit samples={samples} unsupported={unsupported} obstructions={blocked} " +
                 $"expressSamples={checkedRails} gaps={gaps} heads={heads.Count} missing={missingHeads} mismatches={badHeads} failures={failures}");
         }

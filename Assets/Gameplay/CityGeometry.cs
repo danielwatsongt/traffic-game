@@ -103,6 +103,7 @@ namespace Commute.Gameplay
             if (city.IsBreakwater)
             {
                 juniperSlip = city.Streets.Single(s => s.Name == "Juniper south slip");
+                ranchSlip = city.Streets.Single(s => s.Name == "Ranch slip");
                 IndexLaneSegments();
                 IndexParkingGrades();
             }
@@ -233,7 +234,8 @@ namespace Commute.Gameplay
                 ExtendSidewalkBends(network);
             }
             for (int node = 0; node < network.Nodes.Length; node++)
-                if (node == juniperSlip?.To) JuniperMerge();
+                if (node == juniperSlip?.To) RampMerge(juniperSlip, false);
+                else if (node == ranchSlip?.To) RampMerge(ranchSlip, true);
                 else Junction(Unity(network.Nodes[node]), junctionOutlines[node],
                     network.Controls[node] == Control.Merge || elevatedSurfaceJunctions.Contains(node),
                     network, city.IsFreewayRevolution && node == city.Home);
@@ -1142,7 +1144,7 @@ namespace Commute.Gameplay
             for (int node = 0; node < network.Nodes.Length; node++)
             {
                 var outline = junctionOutlines[node];
-                if (node == juniperSlip?.To) continue;
+                if (node == juniperSlip?.To || node == ranchSlip?.To) continue;
                 if (city.IsBreakwater && network.Controls[node] == Control.Merge)
                 {
                     // A convex hull can skip the inner corner of a slip road,
@@ -1202,7 +1204,7 @@ namespace Commute.Gameplay
         {
             for (int node = 0; node < network.Nodes.Length; node++)
             {
-                if (node == juniperSlip?.To) continue;
+                if (node == juniperSlip?.To || node == ranchSlip?.To) continue;
                 bool surface = elevatedSurfaceJunctions.Contains(node);
                 if (!surface && network.Controls[node] != Control.Merge) continue;
                 var outline = junctionOutlines[node];

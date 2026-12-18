@@ -13,24 +13,24 @@ namespace Commute.Gameplay
         private static bool IsExpress(City.Street street) =>
             street.Name?.StartsWith("Spine Express", System.StringComparison.Ordinal) == true;
 
-        private City.Street juniperSlip;
+        private City.Street juniperSlip, ranchSlip;
 
         // The two approaches are trimmed over 50 m back. A convex junction
         // would pave the entire hillside. Follow the two actual zipper paths
         // instead, pairing sections by remaining distance near the merge.
-        private void JuniperMerge()
+        private void RampMerge(City.Street branch, bool elevated)
         {
-            int node = juniperSlip.To;
+            int node = branch.To;
             var exit = roads.Lanes[roads.Outgoing[node].Single()];
-            var main = roads.Lanes[roads.Incoming[node].Single(id => roads.Lanes[id].Name != juniperSlip.Name)];
-            var slip = roads.Lanes[roads.Incoming[node].Single(id => roads.Lanes[id].Name == juniperSlip.Name)];
+            var main = roads.Lanes[roads.Incoming[node].Single(id => roads.Lanes[id].Name != branch.Name)];
+            var slip = roads.Lanes[roads.Incoming[node].Single(id => roads.Lanes[id].Name == branch.Name)];
             var left = roads.Movement(main.Id, exit.Id);
             var right = roads.Movement(slip.Id, exit.Id);
-            float half = juniperSlip.HalfPavement;
+            float half = branch.HalfPavement;
             float split = 0;
             while (split < right.Length && N3.Distance(left.At(left.Length - split, out _),
                        right.At(right.Length - split, out _)) < 2 * half) split++;
-            int fork = Mathf.CeilToInt((left.Length - split) / 2);
+            int fork = Mathf.CeilToInt((Mathf.Max(left.Length, right.Length) - split) / 2);
             int end = fork + Mathf.CeilToInt(split / 2);
 
             Vector3 Edge(Lane lane, Lane path, int i, int side)
@@ -60,7 +60,9 @@ namespace Commute.Gameplay
                 innerLeft[i] = Edge(main, left, i, 1);
                 innerRight[i] = Edge(slip, right, i, -1);
             }
-            innerLeft[fork] = innerRight[fork] = (innerLeft[fork] + innerRight[fork]) * .5f;
+            // Place the nose exactly on the first shared cross-section so
+            // a graded merge cannot leave a crack at the tip of the divide.
+            innerLeft[fork] = innerRight[fork] = (outerLeft[fork] + outerRight[fork]) * .5f;
 
             void Band(Vector3[] a, Vector3[] b, int start, int last, Material material)
             {
@@ -73,19 +75,41 @@ namespace Commute.Gameplay
                     v[j + 1] = b[i];
                     if (j > 0) Quad(triangles, j - 1, j - 2, j + 1, j);
                 }
-                Surface("Juniper merge", v, triangles, material, material != white, verge: material == Grass);
+                Surface("Ramp merge", v, triangles, material, material != white, verge: material == Grass);
+                if (elevated && material == Road)
+                {
+                    var rows = Enumerable.Range(0, last - start + 1);
+                    DeckShell(v, triangles, rows.Select(i => 2*i)
+                        .Concat(rows.Reverse().Select(i => 2*i+1)).ToArray());
+                }
             }
 
             Band(outerLeft, innerLeft, 0, fork, Road);
             Band(innerRight, outerRight, 0, fork, Road);
             Band(outerLeft, outerRight, fork, end, Road);
+            if (elevated)
+            {
+                // Keep the physical rail audit on the real perimeter, including
+                // both sides of the open wedge between the approach decks.
+                junctionOutlines[node] = outerLeft.Concat(outerRight.Reverse())
+                    .Concat(innerRight).Concat(innerLeft.Reverse().Skip(1))
+                    .Select(p => Numeric(p - Vector3.up * City.RoadHeight)).ToArray();
+                // Fade out the divider once there is only room for one lane.
+                var divider = new List<N3>();
+                for (int i = fork; i <= end && Vector3.Distance(outerLeft[i], outerRight[i]) > 2*half + 2; i++)
+                    divider.Add(Numeric((outerLeft[i] + outerRight[i]) * .5f));
+                if (divider.Count > 4) Strip(divider.ToArray(), -.075f, .075f, .02f, white, false, true);
+                Support(Unity(roads.Nodes[node]), 2.1f, roads);
+            }
+
             // Tie both graded shoulders into the terrain, tapering the inside
             // pair together where the triangular grass island runs out.
             void Border(Vector3[] edge, Vector3[] opposite, int side, bool inside)
             {
                 int last = edge.Length - 1;
-                var shoulder = new Vector3[last + 1];
-                var toe = new Vector3[last + 1];
+                var shoulder = elevated ? null : new Vector3[last + 1];
+                var toe = elevated ? null : new Vector3[last + 1];
+                Vector3 previousRail = default;
                 var stripeA = new Vector3[last + 1];
                 var stripeB = new Vector3[last + 1];
                 for (int i = 0; i <= last; i++)
@@ -94,6 +118,14 @@ namespace Commute.Gameplay
                     var normal = Vector3.Cross(Vector3.up, edge[Mathf.Min(i+1,last)] - edge[Mathf.Max(i-1,0)]).normalized;
                     stripeA[i] = p - normal * (side * .35f + .075f) + Vector3.up * .019f;
                     stripeB[i] = p - normal * (side * .35f - .075f) + Vector3.up * .019f;
+                    if (elevated)
+                    {
+                        var rail = p - Vector3.up * City.RoadHeight;
+                        if (!inside || i != last) rail -= normal * (side * .1f);
+                        if (i > 0) BarrierBox(previousRail, rail, false);
+                        previousRail = rail;
+                        continue;
+                    }
                     shoulder[i] = ManageableShoulder(p, normal * side, 3.6f);
                     toe[i] = VergeEnd(shoulder[i], normal * side);
                     if (!inside) continue;
@@ -107,6 +139,7 @@ namespace Commute.Gameplay
                     }
                 }
                 Band(stripeA, stripeB, 0, last, white);
+                if (elevated) return;
                 Band(side > 0 ? edge : shoulder, side > 0 ? shoulder : edge, 0, last, Grass);
                 Band(side > 0 ? shoulder : toe, side > 0 ? toe : shoulder, 0, last, Grass);
             }
