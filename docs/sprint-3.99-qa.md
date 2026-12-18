@@ -108,3 +108,9 @@ QA14 replaces the solid elevated junction at Meadowbrook / Ranch slip (406) with
 ## 2026-12-17 | Ranch Circle
 
 QA15 fits the raised center to the inner pavement line and blends the outer shoulder into the terrain on all three circles. Ranch Circle has a gull with a 32 m wingspan on a stone plinth. Logs/ranch-edge.png reproduces the reported position and heading, Logs/ranch-portrait.png shows the monument. Logs/audit15.log recorded 1,986 roundabout edge samples and 188,585 road support checks with zero failures. Next are the sidewalk openings and uneven ground alongside the Field parking lots.
+
+## 2026-12-17 | Field parking and final regression
+
+QA16 cuts sidewalk and grass triangles at both doors of every surface lot and garage, including several facilities on one road. Both Field aprons previously began 1.55 m from the lane center where the road edge was 4.5 m away. They now begin at the sampled pavement edge. All 68 lots have six metres of graded grass with collision around exposed slab edges.
+
+Logs/audit16.log passed 41,344 edge probes at 25 and 50 cm beyond the slab (maximum height difference 5.3 cm), 3,942 apron probes at 146 doors, 6,718 bay checks, 1,168 approach checks and 768 ramp samples. Logs/field1.png and Logs/field2.png show the corrected cuts. Parking impact and stalled vehicle recovery audits passed separately. Next is to finish regression and record the current Breakwater world for comparison before merging. No further map or feature changes are planned here.

@@ -92,37 +92,97 @@ namespace Commute.Gameplay
             Surface("Home driveway", pad, new List<int> { 0,1,2,1,3,2, 2,3,4,3,5,4 }, Concrete, true);
         }
 
-        private readonly Dictionary<(City.Street, int), ParkingFacility> garageFronts = new();
+        private const float DoorHalfWidth = 5;
+        private readonly Dictionary<(City.Street, int), List<ParkingFacility>> parkingFronts = new();
 
-        // Downtown garages have straight frontages. Trim each sidewalk strip
-        // precisely at both apron edges, including its collision triangles.
-        private void GarageSidewalk(ParkingFacility site, Vector3[] rows)
+        // Lots can share a block. Project the cuts onto the same straight
+        // frontage as the parking simulation, in the lane's travel direction.
+        private void ParkingFrontage(List<ParkingFacility> sites, Vector3[] rows, int side, bool grass)
         {
             var v = new List<Vector3>();
             var triangles = new List<int>();
-            float Station(Vector3 p) => Vector3.Dot(p - Unity(site.Origin), Unity(site.Forward));
-            for (int i = 0; i + 4 < rows.Length; i += 4)
+            var origin = Unity(sites[0].Origin);
+            var forward = Unity(sites[0].Forward);
+            float Station(Vector3 p) => Vector3.Dot(p - origin, forward);
+            var doors = new List<float>();
+            foreach (var site in sites)
             {
-                float a = Station(rows[i]), b = Station(rows[i + 4]);
+                float entry = Station(Unity(site.Origin));
+                doors.Add(entry);
+                doors.Add(entry + 68);
+            }
+            doors.Sort();
+            int stride = grass ? 3 : 4;
+            int step = stride * side;
+            for (int i = side > 0 ? 0 : rows.Length - stride; i + step >= 0 && i + step < rows.Length; i += step)
+            {
+                float a = Station(rows[i]), b = Station(rows[i + step]);
                 void Slice(float from, float to)
                 {
-                    float start = Mathf.Clamp01((from - a) / (b - a));
-                    float end = Mathf.Clamp01((to - a) / (b - a));
-                    if (Mathf.Abs(start - end) < .0001f) return;
+                    float start = Mathf.InverseLerp(a, b, from);
+                    float end = Mathf.InverseLerp(a, b, to);
+                    if (end - start < .0001f) return;
                     int first = v.Count;
-                    for (int j = 0; j < 4; j++)
+                    for (int j = 0; j < stride; j++)
                     {
-                        v.Add(Vector3.Lerp(rows[i+j], rows[i+j+4], start));
-                        v.Add(Vector3.Lerp(rows[i+j], rows[i+j+4], end));
+                        v.Add(Vector3.Lerp(rows[i+j], rows[i+j+step], start));
+                        v.Add(Vector3.Lerp(rows[i+j], rows[i+j+step], end));
                         int n = first + j*2;
                         if (j > 0) Quad(triangles, n, n-2, n+1, n-1);
                     }
                 }
-                Slice(float.NegativeInfinity, -5);
-                Slice(5, 63);
-                Slice(73, float.PositiveInfinity);
+                float cursor = a;
+                foreach (float door in doors)
+                {
+                    if (door + DoorHalfWidth <= a) continue;
+                    if (door - DoorHalfWidth >= b) break;
+                    Slice(cursor, door - DoorHalfWidth);
+                    cursor = door + DoorHalfWidth;
+                }
+                Slice(cursor, b);
             }
-            Surface("Garage sidewalk", v.ToArray(), triangles, Concrete, true, sidewalk: true);
+            Surface("Parking frontage", v.ToArray(), triangles, grass ? Grass : Concrete, true,
+                sidewalk: !grass, verge: grass);
+        }
+
+        // A shared visual and collision strip bridges the 12 m ground grid to
+        // the slab. Miter the corners and stop at the two driveway openings.
+        private void LotShoulders(ParkingFacility site)
+        {
+            var v = new List<Vector3>();
+            var triangles = new List<int>();
+            Vector3 Point(float x, float z) => Unity(site.World(x, z));
+            void Band(float x0, float z0, float x1, float z1, float dx, float dz, float start, float end)
+            {
+                var a = Point(x0, z0);
+                var b = Point(x1, z1);
+                var tangent = (b - a).normalized;
+                var outward = Unity(site.Forward) * dx + Unity(site.Into) * dz;
+                int steps = Mathf.CeilToInt(Vector3.Distance(a, b) / 2);
+                for (int i = 0; i <= steps; i++)
+                {
+                    float t = i / (float)steps;
+                    var rim = Vector3.Lerp(a, b, t);
+                    var offset = outward + tangent * Mathf.Lerp(start, end, t);
+                    var mid = ManageableShoulder(rim, offset, 3);
+                    var toe = rim + offset * 6;
+                    toe.y = TerrainSurface(toe) - .015f;
+                    int n = v.Count;
+                    v.Add(rim);
+                    v.Add(mid);
+                    v.Add(toe);
+                    if (i == 0) continue;
+                    Quad(triangles, n-2, n-3, n+1, n);
+                    Quad(triangles, n-1, n-2, n+2, n+1);
+                }
+            }
+            Band(-12, 21, -12, 90, -1, 0, -1, 1);
+            Band(-12, 90, 80, 90, 0, 1, -1, 1);
+            Band(80, 90, 80, 21, 1, 0, -1, 1);
+            Band(80, 21, 73, 21, 0, -1, -1, 0);
+            Band(63, 21, 5, 21, 0, -1, 0, 0);
+            Band(-5, 21, -12, 21, 0, -1, 0, 1);
+            Surface("Lot shoulder", v.ToArray(), triangles, Grass, true, verge: true);
         }
 
         private void BuildBreakwaterParking()
@@ -164,14 +224,10 @@ namespace Commute.Gameplay
                     continue;
                 }
                 bool garage = site.Kind == FacilityKind.Garage;
-                float lip = 1.55f;
-                if (garage)
-                {
-                    garageFronts[key] = site;
-                    float laneOffset = street.OneWay ? lane.Side - (street.Lanes - 1) * .5f : lane.Side + .5f;
-                    lip = street.HalfPavement - street.Width * laneOffset;
-                }
-                const float width = 10;
+                if (!parkingFronts.TryGetValue(key, out var fronts)) parkingFronts[key] = fronts = new();
+                fronts.Add(site);
+                if (!garage) LotShoulders(site);
+                const float width = 2 * DoorHalfWidth;
                 DropCurb(site.EntryAlong, width + 5);
                 DropCurb(site.ExitAlong, width + 5);
                 Vector3 P(float x, float z, int floor = 0) => Unity(site.World(x, z, floor));
@@ -194,8 +250,37 @@ namespace Commute.Gameplay
 
                 void Apron(float x)
                 {
-                    for (int i = 0; i < 2; i++)
-                        Slab(x - width / 2, x + width / 2, i == 0 ? lip : 5, i == 0 ? 5 : 21, 0);
+                    // Match the actual pavement (including any parking strip)
+                    // and its crossfall at every sample along the opening.
+                    var v = new List<Vector3>();
+                    var triangles = new List<int>();
+                    Vector3 Edge(int i)
+                    {
+                        if (side < 0) i = street.Pavement.Length - 1 - i;
+                        float rim = street.HalfPavement + (HasBay(street) ? BayWidth(street, i) : 0);
+                        return Unity(City.DeckPoint(street, i, side * rim)) + Vector3.up * City.RoadHeight;
+                    }
+                    float Station(Vector3 p) => Vector3.Dot(p - Unity(site.Origin), Unity(site.Forward));
+                    for (int i = 1; i < street.Pavement.Length; i++)
+                    {
+                        var a = Edge(i - 1);
+                        var b = Edge(i);
+                        float from = Station(a), to = Station(b);
+                        if (to <= x - DoorHalfWidth || from >= x + DoorHalfWidth) continue;
+                        void Row(float at)
+                        {
+                            var edge = Vector3.Lerp(a, b, Mathf.InverseLerp(from, to, at));
+                            v.Add(edge);
+                            v.Add(P(at, 6));
+                            v.Add(P(at, 21));
+                        }
+                        int n = v.Count;
+                        Row(Mathf.Max(from, x - DoorHalfWidth));
+                        Row(Mathf.Min(to, x + DoorHalfWidth));
+                        Quad(triangles, n, n+3, n+1, n+4);
+                        Quad(triangles, n+1, n+4, n+2, n+5);
+                    }
+                    Surface("Parking apron", v.ToArray(), triangles, Road, true);
                 }
                 Apron(0);
                 Apron(68);

@@ -683,7 +683,8 @@ namespace Commute.Gameplay
                     else Quad(indices, a, b, c, d);
                 }
             }
-            if (garageFronts.TryGetValue((street, direction), out var garage)) GarageSidewalk(garage, vertices);
+            if (parkingFronts.TryGetValue((street, direction), out var sites))
+                ParkingFrontage(sites, vertices, direction, false);
             else Surface("Beveled curb and sidewalk", vertices, indices, Concrete, true, sidewalk: true);
             if (bays) Surface("Parking bay", inset, bayFaces, Road, true);
             if (city.IsFreewayRevolution)
@@ -743,7 +744,9 @@ namespace Commute.Gameplay
                     else Quad(indices, inner, outer, inner + sectionWidth, outer + sectionWidth);
                 }
             }
-            Surface("Graded roadside", vertices, indices, Grass, true, verge: true);
+            if (parkingFronts.TryGetValue((street, side), out var sites))
+                ParkingFrontage(sites, vertices, side, true);
+            else Surface("Graded roadside", vertices, indices, Grass, true, verge: true);
         }
 
         // Index the actual road end sections, including the shared street's flush edge.

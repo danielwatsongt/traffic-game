@@ -7,6 +7,59 @@ namespace Commute.Gameplay
 {
     public sealed partial class CityGeometry
     {
+        private int AuditParkingEdges()
+        {
+            int lots = 0, checks = 0, cuts = 0, failures = 0;
+            float maximum = 0;
+            foreach (var site in roads.Facilities.Where(f => f.Kind is FacilityKind.Lot or FacilityKind.Garage))
+            {
+                Vector3 Point(float x, float z) => Unity(site.World(x, z));
+                var street = city.Streets[site.Approach.Road];
+                float laneOffset = street.OneWay ? site.Approach.Side - (street.Lanes - 1) * .5f : site.Approach.Side + .5f;
+                float lip = street.HalfPavement - street.Width * laneOffset + (HasBay(street) ? 2.5f : 0);
+                for (int door = 0; door <= 1; door++)
+                for (int across = -4; across <= 4; across++)
+                for (int strip = 0; strip < 3; strip++)
+                {
+                    var at = Point(door * 68 + across, lip + .2f + strip * .7f);
+                    cuts++;
+                    if (!Physics.Raycast(at + Vector3.up, Vector3.down, 2, 1 << PlayerCar.SidewalkLayer) &&
+                        Physics.Raycast(at + Vector3.up, Vector3.down, out var surface, 2, PlayerCar.GroundLayers) &&
+                        surface.collider.gameObject.layer == 9) continue;
+                    if (failures++ < 10) Debug.LogWarning($"Parking apron {site.Name} at={at}");
+                }
+                if (site.Kind != FacilityKind.Lot) continue;
+                lots++;
+                void CheckEdge(float x, float z, float dx, float dz)
+                {
+                    var rim = Point(x, z);
+                    for (int step = 1; step <= 2; step++)
+                    {
+                        var p = rim + (Unity(site.Forward) * dx + Unity(site.Into) * dz) * (.25f * step);
+                        checks++;
+                        float delta = Physics.Raycast(p + Vector3.up, Vector3.down, out var hit, 3, PlayerCar.GroundLayers)
+                            ? Mathf.Abs(hit.point.y - rim.y) : float.PositiveInfinity;
+                        maximum = Mathf.Max(delta, maximum);
+                        if (delta <= .09f) continue;
+                        if (failures++ < 10) Debug.LogWarning($"Lot edge {site.Name} at={p} delta={delta:F3}");
+                    }
+                }
+                for (int x = -12; x <= 80; x++)
+                {
+                    CheckEdge(x, 90, 0, 1);
+                    if (Mathf.Abs(x) > DoorHalfWidth && Mathf.Abs(x - 68) > DoorHalfWidth)
+                        CheckEdge(x, 21, 0, -1);
+                }
+                for (int z = 21; z <= 90; z++)
+                {
+                    CheckEdge(-12, z, -1, 0);
+                    CheckEdge(80, z, 1, 0);
+                }
+            }
+            Debug.Log($"BREAKWATER lot edges lots={lots} samples={checks} maximum={maximum:F3} cuts={cuts} failures={failures}");
+            return failures + (checks == 0 ? 1 : 0);
+        }
+
         private int AuditCircleEdges()
         {
             int samples = 0, gaps = 0;
@@ -334,7 +387,7 @@ namespace Commute.Gameplay
                         $"delta={hit.point.y - at.y:F2} obstacle={(overlap > 0 ? hits[0].name : "none")}");
             }
             Debug.Log($"BREAKWATER parking audit bays={bayChecks} ramps={rampChecks} approaches={doors} failures={lotFailures}");
-            int failures = AuditCircleEdges() + AuditMeadowbrook() + Mathf.Abs(deerBanks - coveredBanks) + AuditDrawbridge(clock) + shoulderFailures + (shoulderChecks == 0 ? 1 : 0) + junctionGaps + grassGaps + Mathf.Abs(driveways - drivewayHomes) + boreFaults + lotFailures + unsupported + blocked + gaps + missingHeads + badHeads + (checkedRails == 0 ? 1 : 0);
+            int failures = AuditParkingEdges() + AuditCircleEdges() + AuditMeadowbrook() + Mathf.Abs(deerBanks - coveredBanks) + AuditDrawbridge(clock) + shoulderFailures + (shoulderChecks == 0 ? 1 : 0) + junctionGaps + grassGaps + Mathf.Abs(driveways - drivewayHomes) + boreFaults + lotFailures + unsupported + blocked + gaps + missingHeads + badHeads + (checkedRails == 0 ? 1 : 0);
             Debug.Log($"BREAKWATER street audit samples={samples} unsupported={unsupported} obstructions={blocked} " +
                 $"expressSamples={checkedRails} gaps={gaps} heads={heads.Count} missing={missingHeads} mismatches={badHeads} failures={failures}");
         }
