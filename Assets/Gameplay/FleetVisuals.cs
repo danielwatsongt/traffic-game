@@ -67,8 +67,9 @@ namespace Commute.Gameplay
         {
             if (view.SignalLeft != null)
             {
-                view.SignalLeft.enabled = view.Car.Indicator < 0 && traffic.Tick % 14 < 7;
-                view.SignalRight.enabled = view.Car.Indicator > 0 && traffic.Tick % 14 < 7;
+                var lamps = traffic.Flashers(view.Car);
+                view.SignalLeft.enabled = lamps.left;
+                view.SignalRight.enabled = lamps.right;
             }
             if (view.Engine != null && view.Car.Revving && !view.Engine.isPlaying &&
                 (view.Body.position - Center).sqrMagnitude < 55 * 55) view.Engine.Play();

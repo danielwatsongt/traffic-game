@@ -16,11 +16,11 @@ namespace Commute.Tests
             }
         }
 
-        private static Traffic Fixture(bool passing)
+        private static Traffic Fixture(bool passing, bool freeway = false)
         {
             var nodes = new[] { Vector3.Zero, Vector3.UnitX * 700, Vector3.UnitX * 1000 };
             Lane Parallel(int i) => new(i, 0, 1, 0, passing ? 1 - i : -1, i,
-                new[] { Vector3.UnitZ * (4 * i), nodes[1] + Vector3.UnitZ * (4 * i) }, 4, 14, false);
+                new[] { Vector3.UnitZ * (4 * i), nodes[1] + Vector3.UnitZ * (4 * i) }, 4, 14, freeway, freeway ? RoadClass.Freeway : RoadClass.Unclassified);
             var exit = new Lane(2, 1, 2, 1, -1, 0, new[] { nodes[1] + Vector3.UnitX * 10, nodes[2] }, 4, 14, false);
             var graph = new RoadNetwork(nodes, new[] { Parallel(0), Parallel(1), exit },
                 new[] { Control.Priority, Control.Priority, Control.Priority }, 0, 2);
@@ -62,11 +62,45 @@ namespace Commute.Tests
                 Assert.That(speed - car.Speed, Is.LessThanOrEqualTo(2.41f * Traffic.Dt));
             }
             Assert.That(car.Speed, Is.EqualTo(power == "stall" ? 0 : 2.4f).Within(.01));
+            Assert.That(t.Stalled(car), Is.EqualTo(power == "stall"));
             Assert.That(t.Observe()[0].AverageSpeed, Is.LessThan(13));
-            for (int i = 0; i < 220; i++) Step(t, d);
+            int lit = 0;
+            for (int i = 0; i < 14; i++)
+            {
+                var lamps = t.Flashers(car);
+                Assert.That(lamps.left, Is.EqualTo(lamps.right));
+                if (lamps.left) lit++;
+                Step(t, d);
+            }
+            Assert.That(lit, Is.EqualTo(power == "stall" ? 7 : 0));
+            for (int i = 0; i < 206; i++) Step(t, d);
             Assert.That(d.Active, Is.Empty);
+            Assert.That(t.Stalled(car), Is.False);
             Assert.That(car.Speed, Is.GreaterThan(5));
             Assert.That(t.Active, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void FreewayFollowerRetriesImmediatelyWhenPassingGapOpens()
+        {
+            var t = Fixture(true, freeway: true);
+            var d = Select("stall");
+            for (int i = 0; i < 110; i++) Step(t, d);
+            var stalled = t.Drivers[0];
+            Assert.That(t.Stalled(stalled), Is.True);
+            var follower = new Driver { Lane = 0, Along = stalled.Along - 14, Id = 2,
+                Desired = 1, Headway = 1.5f, Route = new[] { 2 }, Destination = 2 };
+            var beside = new Driver { Lane = 1, Along = follower.Along, Id = 3,
+                Desired = 1, Headway = 1.5f, Route = new[] { 2 }, Destination = 2 };
+            t.Drivers.Add(follower);
+            t.Drivers.Add(beside);
+            Step(t, d);
+            Assert.That(follower.Lane, Is.Zero, "Do not sideswipe the adjacent car.");
+            beside.Along += 75;
+            Step(t, d);
+            Assert.That(follower.Lane, Is.EqualTo(1));
+            Assert.That(follower.PreviousLane, Is.Zero, "Use the ordinary lane change animation.");
+            Assert.That(follower.Decision, Is.EqualTo("Passing stall"));
         }
 
         [Test]
