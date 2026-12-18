@@ -178,6 +178,10 @@ namespace Commute.Gameplay
                     else if (street.Elevated || city.IsFreewayRevolution &&
                         (street.Freeway || street.Class == RoadClass.Ramp))
                         Guardrail(street, direction * (half - .10f));
+                    else if (city.IsBreakwater && street.Class == RoadClass.Circulating)
+                    {
+                        if (direction > 0) SurfaceVerge(street, direction, half);
+                    }
                     else if (street.Class != RoadClass.Circulating)
                     {
                         // Split Crown has a 60 cm median, shared by two one-way decks.
@@ -525,7 +529,9 @@ namespace Commute.Gameplay
             for (int i = 0; i < edges.Length; i++)
             {
                 Vector3 a = vertices[i + 1], b = vertices[(i + 1) % edges.Length + 1];
-                if (IsRoadMouth(edges[i], edges[(i + 1) % edges.Length])) continue;
+                var next = edges[(i + 1) % edges.Length];
+                if (IsRoadMouth(edges[i], next) || islandChords.Contains((edges[i], next)) ||
+                    islandChords.Contains((next, edges[i]))) continue;
                 var outward = Vector3.Cross(Vector3.up, (a - b).normalized);
                 if (Vector3.Dot(outward, (a + b) * .5f - center) < 0) outward = -outward;
                 if (city.IsFreewayRevolution && (turningHead || vergeEnds.ContainsKey(a) || vergeEnds.ContainsKey(b)))

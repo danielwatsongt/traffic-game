@@ -7,6 +7,32 @@ namespace Commute.Gameplay
 {
     public sealed partial class CityGeometry
     {
+        private int AuditCircleEdges()
+        {
+            int samples = 0, gaps = 0;
+            foreach (var street in city.Streets.Where(s => s.Class == RoadClass.Circulating))
+            {
+                for (int i = 0; i + 1 < street.Pavement.Length; i++)
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    Vector3 Edge(int station) => Unity(City.DeckPoint(street, station, side * street.HalfPavement))
+                        + Vector3.up * City.RoadHeight;
+                    var edge = (Edge(i) + Edge(i+1)) * .5f;
+                    var normal = Unity(City.Right(street.Pavement, i)) * side;
+                    for (int j=1; j<=3; j++)
+                    {
+                        var p = edge + normal * (.15f*j);
+                        samples++;
+                        if (Physics.Raycast(p + Vector3.up, Vector3.down, out var hit, 2, PlayerCar.GroundLayers) &&
+                            Mathf.Abs(hit.point.y - edge.y) < .09f) continue;
+                        if (gaps++ < 6) Debug.LogWarning($"Roundabout edge {street.Name} side={side} at={p} delta={hit.point.y - edge.y:F3}");
+                    }
+                }
+            }
+            Debug.Log($"BREAKWATER circle edges samples={samples} gaps={gaps}");
+            return gaps + (samples == 0 ? 1 : 0);
+        }
+
         private int AuditMeadowbrook()
         {
             int node = ranchSlip.To;
@@ -308,7 +334,7 @@ namespace Commute.Gameplay
                         $"delta={hit.point.y - at.y:F2} obstacle={(overlap > 0 ? hits[0].name : "none")}");
             }
             Debug.Log($"BREAKWATER parking audit bays={bayChecks} ramps={rampChecks} approaches={doors} failures={lotFailures}");
-            int failures = AuditMeadowbrook() + Mathf.Abs(deerBanks - coveredBanks) + AuditDrawbridge(clock) + shoulderFailures + (shoulderChecks == 0 ? 1 : 0) + junctionGaps + grassGaps + Mathf.Abs(driveways - drivewayHomes) + boreFaults + lotFailures + unsupported + blocked + gaps + missingHeads + badHeads + (checkedRails == 0 ? 1 : 0);
+            int failures = AuditCircleEdges() + AuditMeadowbrook() + Mathf.Abs(deerBanks - coveredBanks) + AuditDrawbridge(clock) + shoulderFailures + (shoulderChecks == 0 ? 1 : 0) + junctionGaps + grassGaps + Mathf.Abs(driveways - drivewayHomes) + boreFaults + lotFailures + unsupported + blocked + gaps + missingHeads + badHeads + (checkedRails == 0 ? 1 : 0);
             Debug.Log($"BREAKWATER street audit samples={samples} unsupported={unsupported} obstructions={blocked} " +
                 $"expressSamples={checkedRails} gaps={gaps} heads={heads.Count} missing={missingHeads} mismatches={badHeads} failures={failures}");
         }

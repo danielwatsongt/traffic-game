@@ -104,3 +104,7 @@ Local Codex session metadata 2026-12-18T02:51:36.564Z through 2026-12-18T03:33:1
 ## 2026-12-17 | Meadowbrook merge
 
 QA14 replaces the solid elevated junction at Meadowbrook / Ranch slip (406) with two approach decks following the zipper paths. It retains full-width lanes, guardrails and a marked taper. Projected pavement dropped from 2,214.1 to 1,138.4 square metres. The old screenshot position was 12.5 m from the nearest path and is now in the opening. The GPS continued matching both approaches and 428 wheel samples passed. Logs/audit14.log recorded 188,585 support tests and 11,012 elevated junction guardrail checks without failures. Logs/meadow-left.png and Logs/meadow-right.png show both approaches. The next task is the Ranch Circle surface and statue.
+
+## 2026-12-17 | Ranch Circle
+
+QA15 fits the raised center to the inner pavement line and blends the outer shoulder into the terrain on all three circles. Ranch Circle has a gull with a 32 m wingspan on a stone plinth. Logs/ranch-edge.png reproduces the reported position and heading, Logs/ranch-portrait.png shows the monument. Logs/audit15.log recorded 1,986 roundabout edge samples and 188,585 road support checks with zero failures. Next are the sidewalk openings and uneven ground alongside the Field parking lots.
