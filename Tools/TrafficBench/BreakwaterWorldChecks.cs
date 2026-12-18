@@ -3,6 +3,35 @@ using Commute.Simulation;
 
 internal static class BreakwaterWorldChecks
 {
+    private static void CheckWestDeer(RoadNetwork graph)
+    {
+        var sim = new Traffic(graph, 197, 0);
+        var pack = sim.Walkers.Single(w => w.Deer && graph.Lanes[w.Site.Lanes[0]].Name == "West" &&
+            Vector3.Distance(w.Site.Center, new Vector3(-703.278f,49.788f,513.519f)) < 30);
+        for (int direction=0; direction<2; direction++)
+        {
+            pack.Next = sim.Tick + 1;
+            sim.Step(Array.Empty<Obstacle>());
+            if (!pack.Walking || pack.Count is < 9 or > 11 || pack.Speed < 10 ||
+                pack.Side != (direction == 0 ? 1 : -1))
+                throw new InvalidOperationException("West deer crossing did not start as a fast pack.");
+            var spread = Enumerable.Range(0,pack.Count).Select(pack.AlongRoad).ToArray();
+            if (spread.Max()-spread.Min() < 3 || pack.Duration > 100)
+                throw new InvalidOperationException("Deer pack failed width or duration check.");
+            int peak = 0;
+            for (int i=0; i<110; i++)
+            {
+                int onRoad = Enumerable.Range(0,pack.Count).Count(j =>
+                    Math.Abs(pack.Offset(j,sim.Tick)) <= pack.Site.HalfWidth);
+                peak = Math.Max(peak, onRoad);
+                if (onRoad > 0 && !pack.Holding(sim.Tick)) throw new InvalidOperationException("Released into pack.");
+                sim.Step(Array.Empty<Obstacle>());
+            }
+            if (peak < 5 || pack.Walking) throw new InvalidOperationException("Deer did not cross together and clear.");
+        }
+        Console.WriteLine($"West deer crossing passed both ways with {pack.Count} deer.");
+    }
+
     private static void CheckDrawbridge(RoadNetwork graph)
     {
         var span = graph.Drawbridge;
@@ -68,6 +97,7 @@ internal static class BreakwaterWorldChecks
             measured++;
         }
         Console.WriteLine($"{measured} signal/yield junctions, largest outside Blue Line station {largest:F0} m2");
+        CheckWestDeer(graph);
         CheckDrawbridge(graph);
         var atlas=graph.Manifest;
         var next=City.Breakwater(311).Bake();

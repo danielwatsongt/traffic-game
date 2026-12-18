@@ -37,6 +37,20 @@ namespace Commute.Presentation
                 return false;
             }
 
+            // Replay one crossing at a known pose without waiting for its
+            // random clock. The ordinary clearance and braking checks still run.
+            if (int.TryParse(Argument(args, "-commute-repro-deer"), out int deerRoad))
+            {
+                var pack = traffic.Walkers.FirstOrDefault(w => w.Deer && w.Site.Road == deerRoad);
+                if (pack == null)
+                {
+                    Debug.LogError($"No deer crossing on road {deerRoad}");
+                    Application.Quit(2);
+                    return false;
+                }
+                pack.Next = traffic.Tick + 1;
+                Debug.Log($"COMMUTE deer replay road={deerRoad} count={pack.Count}");
+            }
             int targetTick = simulationStartTick + (int)Math.Round(seconds / tickDuration, MidpointRounding.AwayFromZero);
             var mode = Physics.simulationMode;
             view.enabled = false;

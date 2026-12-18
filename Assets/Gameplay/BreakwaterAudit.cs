@@ -125,6 +125,17 @@ namespace Commute.Gameplay
                     }
                 }
             }
+            int deerBanks = 2 * roads.Crosswalks.Sites.Count(site => site.Kind == CrossingKind.Deer);
+            float legacySag = 0;
+            foreach (var site in roads.Crosswalks.Sites.Where(site => site.Kind == CrossingKind.Deer && site.Road == 143))
+            for (int side = -1; side <= 1; side += 2)
+            for (float z = .1f; z < 2.45f; z += .1f)
+            {
+                var p = Unity(site.Point(side*(site.HalfWidth + z)));
+                float old = Mathf.Lerp(p.y, TerrainSurface(p), z * .5f) + City.RoadHeight;
+                legacySag = Mathf.Max(legacySag, DeerGround(p) - old);
+            }
+            Debug.Log($"BREAKWATER deer cover={coveredBanks}/{deerBanks} West old sidewalk sink={legacySag:F3}m");
             int grassGaps = 0;
             for (int i = 1; i < juniperSlip.Pavement.Length - 1; i++)
             for (int side = -1; side <= 1; side += 2)
@@ -255,7 +266,7 @@ namespace Commute.Gameplay
                         $"delta={hit.point.y - at.y:F2} obstacle={(overlap > 0 ? hits[0].name : "none")}");
             }
             Debug.Log($"BREAKWATER parking audit bays={bayChecks} ramps={rampChecks} approaches={doors} failures={lotFailures}");
-            int failures = AuditDrawbridge(clock) + shoulderFailures + (shoulderChecks == 0 ? 1 : 0) + junctionGaps + grassGaps + Mathf.Abs(driveways - drivewayHomes) + boreFaults + lotFailures + unsupported + blocked + gaps + missingHeads + badHeads + (checkedRails == 0 ? 1 : 0);
+            int failures = Mathf.Abs(deerBanks - coveredBanks) + AuditDrawbridge(clock) + shoulderFailures + (shoulderChecks == 0 ? 1 : 0) + junctionGaps + grassGaps + Mathf.Abs(driveways - drivewayHomes) + boreFaults + lotFailures + unsupported + blocked + gaps + missingHeads + badHeads + (checkedRails == 0 ? 1 : 0);
             Debug.Log($"BREAKWATER street audit samples={samples} unsupported={unsupported} obstructions={blocked} " +
                 $"expressSamples={checkedRails} gaps={gaps} heads={heads.Count} missing={missingHeads} mismatches={badHeads} failures={failures}");
         }
