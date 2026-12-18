@@ -92,6 +92,39 @@ namespace Commute.Gameplay
             Surface("Home driveway", pad, new List<int> { 0,1,2,1,3,2, 2,3,4,3,5,4 }, Concrete, true);
         }
 
+        private readonly Dictionary<(City.Street, int), ParkingFacility> garageFronts = new();
+
+        // Downtown garages have straight frontages. Trim each sidewalk strip
+        // precisely at both apron edges, including its collision triangles.
+        private void GarageSidewalk(ParkingFacility site, Vector3[] rows)
+        {
+            var v = new List<Vector3>();
+            var triangles = new List<int>();
+            float Station(Vector3 p) => Vector3.Dot(p - Unity(site.Origin), Unity(site.Forward));
+            for (int i = 0; i + 4 < rows.Length; i += 4)
+            {
+                float a = Station(rows[i]), b = Station(rows[i + 4]);
+                void Slice(float from, float to)
+                {
+                    float start = Mathf.Clamp01((from - a) / (b - a));
+                    float end = Mathf.Clamp01((to - a) / (b - a));
+                    if (Mathf.Abs(start - end) < .0001f) return;
+                    int first = v.Count;
+                    for (int j = 0; j < 4; j++)
+                    {
+                        v.Add(Vector3.Lerp(rows[i+j], rows[i+j+4], start));
+                        v.Add(Vector3.Lerp(rows[i+j], rows[i+j+4], end));
+                        int n = first + j*2;
+                        if (j > 0) Quad(triangles, n, n-2, n+1, n-1);
+                    }
+                }
+                Slice(float.NegativeInfinity, -5);
+                Slice(5, 63);
+                Slice(73, float.PositiveInfinity);
+            }
+            Surface("Garage sidewalk", v.ToArray(), triangles, Concrete, true, sidewalk: true);
+        }
+
         private void BuildBreakwaterParking()
         {
             foreach (var site in roads.Facilities)
@@ -131,6 +164,13 @@ namespace Commute.Gameplay
                     continue;
                 }
                 bool garage = site.Kind == FacilityKind.Garage;
+                float lip = 1.55f;
+                if (garage)
+                {
+                    garageFronts[key] = site;
+                    float laneOffset = street.OneWay ? lane.Side - (street.Lanes - 1) * .5f : lane.Side + .5f;
+                    lip = street.HalfPavement - street.Width * laneOffset;
+                }
                 const float width = 10;
                 DropCurb(site.EntryAlong, width + 5);
                 DropCurb(site.ExitAlong, width + 5);
@@ -155,7 +195,7 @@ namespace Commute.Gameplay
                 void Apron(float x)
                 {
                     for (int i = 0; i < 2; i++)
-                        Slab(x - width / 2, x + width / 2, i == 0 ? 1.55f : 5, i == 0 ? 5 : 21, 0);
+                        Slab(x - width / 2, x + width / 2, i == 0 ? lip : 5, i == 0 ? 5 : 21, 0);
                 }
                 Apron(0);
                 Apron(68);
@@ -178,10 +218,14 @@ namespace Commute.Gameplay
                     for (int j = 0; j < site.PerFloor; j++)
                     {
                         var bay = Unity(site.Bay(k * site.PerFloor + j));
-                        Mark(bay - along * 1.5f, into, 5.6f, white);
-                        if (j % 17 == 16 || j + 1 == site.PerFloor)
-                            Mark(bay + along * 1.5f, into, 5.6f, white);
-                        Mark(bay + Unity(site.Facing(k * site.PerFloor + j)) * 2.8f, along, 3, white);
+                        bool wall = site.Stall(j).wall != 0;
+                        var across = wall ? into : along;
+                        var depth = wall ? along : into;
+                        Mark(bay - across * 1.5f, depth, 5.6f, white);
+                        if (wall ? (j+1-ParkingFacility.MiddleBays) % ParkingFacility.WallBays == 0 :
+                            j % 17 == 16 || j + 1 == site.PerFloor)
+                            Mark(bay + across * 1.5f, depth, 5.6f, white);
+                        Mark(bay + Unity(site.Facing(k * site.PerFloor + j)) * 2.8f, across, 3, white);
                     }
                     if (!garage) continue;
                     Slab(-12, 10, 90, 109, k, shell: true);
@@ -210,17 +254,18 @@ namespace Commute.Gameplay
                         Slab(10, 58, 100.5f, 107.5f, k, true, true);
                         foreach (float z in new[] { 92.5f, 99.5f, 100.5f, 107.5f })
                             BarrierBox(P(10, z, k), P(58, z, k + 1), true);
-                        SignAt("UP  /  " + (k + 2), 9, 96, k, along);
+                        SignAt("UP  /  " + (k + 2), 9, ParkingFacility.UpRamp, k, along);
                     }
-                    if (k > 0) SignAt("DOWN  /  " + k, 59, 104, k, -along);
-                    SignAt("LEVEL " + (k + 1), 0, 77, k, into);
-                    SignAt(k == 0 ? "EXIT  ↑" : "DOWN  ↑", 68, k == 0 ? 35 : 78, k, k == 0 ? -into : into);
+                    if (k > 0) SignAt("DOWN  /  " + k, 59, ParkingFacility.DownRamp, k, -along);
+                    SignAt("LEVEL " + (k + 1), -1, 72, k, into);
+                    SignAt(k == 0 ? "EXIT  ↑" : "DOWN  ↑", k == 0 ? 69 : 67, k == 0 ? 35 : 72, k, k == 0 ? -into : into);
 
                     void Pier(Vector3 at)
                     {
                         if (k + 1 == site.Floors) return;
-                        var column = Box("Parking column", at + Vector3.up * 1.8f,
-                            new Vector3(.54f, 3.6f, .54f), Concrete);
+                        // Stop inside the 25 cm soffit, below the driving surface.
+                        var column = Box("Parking column", at + Vector3.up * 1.72f,
+                            new Vector3(.54f, 3.44f, .54f), Concrete);
                         column.transform.rotation = Quaternion.LookRotation(into);
                     }
                 }

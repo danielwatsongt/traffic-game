@@ -42,14 +42,28 @@ namespace Commute.Simulation
         public const float HouseRadius = 7;
         public Vector3 HouseCenter => World(2.65f, 17 + HouseRadius + .1f);
 
+        public const int MiddleBays = 5 * 17;
+        public const int WallBays = 18;
+        public const int GarageBays = MiddleBays + 2 * WallBays;
+        public const float UpRamp = 104, DownRamp = 96, RearAisle = 79;
+
+        // One local layout for parking reservations, striping and driver paths.
+        public (float x, float z, int wall) Stall(int place)
+        {
+            if (place < MiddleBays)
+                return (10 + 3 * (place % 17), (place / 17) switch { 0 => 31, 1 => 45, 2 => 57, 3 => 71, _ => 86 }, 0);
+            int wall = place < MiddleBays + WallBays ? -1 : 1;
+            return (wall < 0 ? -8.4f : 76.4f, 27 + 3 * ((place - MiddleBays) % WallBays), wall);
+        }
+
         public Vector3 Bay(int index)
         {
             if((uint)index>=Capacity)throw new ArgumentOutOfRangeException(nameof(index));
             if(Kind==FacilityKind.Driveway)return World(0,12);
             if(Kind==FacilityKind.Parallel)return World(-6,3.15f);
             if(Kind==FacilityKind.Angled)return World(1.5f,5);
-            int place=index%PerFloor;
-            return World(10+3*(place%17),(place/17) switch {0=>31,1=>45,2=>57,_=>71},index/PerFloor);
+            var stall = Stall(index % PerFloor);
+            return World(stall.x, stall.z, index / PerFloor);
         }
 
         public Vector3 Facing(int index) => Kind switch
@@ -57,6 +71,8 @@ namespace Commute.Simulation
             FacilityKind.Driveway => -Into,
             FacilityKind.Parallel => Forward,
             FacilityKind.Angled => Vector3.Normalize(Into+Forward),
+            FacilityKind.Garage when index % PerFloor >= MiddleBays => Stall(index % PerFloor).wall * Forward,
+            FacilityKind.Garage when index % PerFloor >= 4 * 17 => Into,
             _ => index%PerFloor/17%2==0 ? -Into : Into
         };
 
@@ -103,11 +119,11 @@ namespace Commute.Simulation
                 if(lane.Length<124)throw new InvalidOperationException($"Short {name} frontage: {lane.Length}");
                 result.Add(new ParkingFacility(name,lane,floors,capacity,kind,(lane.Length-68)*.5f));
             }
-            Add("G1 Arena",4400,6200,"Gate",4,60);
-            Add("G2 Market",4800,6700,"Bee",4,55);
-            Add("G3 Civic",5200,6200,"Bay",5,56);
-            Add("G4 Fin",5600,6700,"Oak",4,65);
-            Add("G5 Dock",6000,5800,"Dock",4,60);
+            Add("G1 Arena",4400,6200,"Gate",4,ParkingFacility.GarageBays);
+            Add("G2 Market",4800,6700,"Bee",4,ParkingFacility.GarageBays);
+            Add("G3 Civic",5200,6200,"Bay",5,ParkingFacility.GarageBays);
+            Add("G4 Fin",5600,6700,"Oak",4,ParkingFacility.GarageBays);
+            Add("G5 Dock",6000,5800,"Dock",4,ParkingFacility.GarageBays);
             foreach (var lane in Lanes)
             {
                 if(lane.Side!=0 || lane.Length<125 || lane.ChicaneCenter>=0)continue;

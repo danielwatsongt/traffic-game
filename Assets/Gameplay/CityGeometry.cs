@@ -675,7 +675,8 @@ namespace Commute.Gameplay
                     else Quad(indices, a, b, c, d);
                 }
             }
-            Surface("Beveled curb and sidewalk", vertices, indices, Concrete, true, sidewalk: true);
+            if (garageFronts.TryGetValue((street, direction), out var garage)) GarageSidewalk(garage, vertices);
+            else Surface("Beveled curb and sidewalk", vertices, indices, Concrete, true, sidewalk: true);
             if (bays) Surface("Parking bay", inset, bayFaces, Road, true);
             if (city.IsFreewayRevolution)
                 SurfaceVerge(street, direction, offset[^1], vertices);

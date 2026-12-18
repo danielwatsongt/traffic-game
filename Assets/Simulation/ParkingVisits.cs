@@ -171,33 +171,58 @@ namespace Commute.Simulation
                 return;
             }
             int floor=v.Bay/f.PerFloor;
-            float bayX=10+(v.Bay%f.PerFloor%17)*3;
-            float aisle=v.Bay%f.PerFloor/17<2 ? 38:64;
-            if(inbound)
+            var stall = f.Stall(v.Bay % f.PerFloor);
+            const float up = ParkingFacility.UpRamp, down = ParkingFacility.DownRamp;
+            const float cross = ParkingFacility.RearAisle;
+            float aisle = stall.z > 75 ? cross : stall.z < 50 ? 38 : 64;
+            if (inbound)
             {
-                Point(0,7);Point(0,22);
-                for(int i=0;i<floor;i++)
+                Point(0,7); Point(0,22);
+                for (int i=0; i<floor; i++)
                 {
-                    Point(0,90,i);Point(2,94,i);Point(6,96,i);Point(10,96,i);
-                    Point(58,96,i+1);Point(64,96,i+1);Point(68,92,i+1);
-                    Point(68,86,i+1);Point(64,82,i+1);Point(4,82,i+1);Point(0,78,i+1);
+                    Point(0,up-6,i); Point(4,up,i); Point(10,up,i);
+                    Point(58,up,i+1); Point(64,up,i+1); Point(68,up-4,i+1);
+                    if (i+1 == floor && stall.wall > 0) break;
+                    Point(68,cross+4,i+1); Point(64,cross,i+1);
+                    if (i+1 == floor && stall.z == 86) break;
+                    Point(4,cross,i+1); Point(0,cross-3,i+1);
                 }
-                Point(0,aisle+(floor==0?-5:5),floor);Point(4,aisle,floor);
-                Point(bayX-3,aisle,floor);Point(bayX,aisle,floor);
+                if (stall.wall != 0)
+                {
+                    if (floor == 0 && stall.wall > 0)
+                    {
+                        Point(0,34); Point(4,38); Point(64,38); Point(68,38);
+                    }
+                    Point(stall.wall < 0 ? 0 : 68, stall.z, floor);
+                }
+                else
+                {
+                    if (floor == 0 || stall.z != 86)
+                    {
+                        Point(0,aisle+(floor==0?-5:5),floor); Point(4,aisle,floor);
+                    }
+                    Point(stall.x,aisle,floor);
+                }
                 v.Path.Add((f.Bay(v.Bay),false));
             }
             else
             {
-                Point(bayX,aisle,floor,true);
-                Point(64,aisle,floor);
-                for(int i=floor;i>0;i--)
+                if (stall.wall != 0)
+                    Point(stall.wall < 0 ? 0 : 68, stall.z, floor, true);
+                else Point(stall.x,aisle,floor,true);
+                if (stall.wall <= 0)
                 {
-                    Point(68,aisle+4,i);Point(68,100,i);Point(64,104,i);Point(58,104,i);
-                    Point(10,104,i-1);Point(4,104,i-1);Point(0,100,i-1);
-                    Point(0,86,i-1);Point(4,82,i-1);Point(64,82,i-1);
-                    aisle=82;
+                    if (stall.wall < 0) Point(0,aisle,floor);
+                    Point(64,aisle,floor);
                 }
-                Point(68,aisle-4);Point(68,8);Point(68,3);Point(68,0);
+                for (int i=floor; i>0; i--)
+                {
+                    Point(68,down-4,i); Point(64,down,i); Point(58,down,i);
+                    Point(10,down,i-1); Point(4,down,i-1); Point(0,down-4,i-1);
+                    Point(0,cross+4,i-1); Point(4,cross,i-1); Point(64,cross,i-1);
+                }
+                if (floor > 0 || stall.wall <= 0) Point(68,(floor > 0 ? cross : aisle)-4);
+                Point(68,8); Point(68,3); Point(68,0);
             }
         }
 
