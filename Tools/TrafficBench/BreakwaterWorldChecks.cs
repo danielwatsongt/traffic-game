@@ -3,6 +3,46 @@ using Commute.Simulation;
 
 internal static class BreakwaterWorldChecks
 {
+    private static void CheckDrawbridge(RoadNetwork graph)
+    {
+        var span = graph.Drawbridge;
+        if (span.Approaches.Length != 4 || span.Forward.Y != 0)
+            throw new InvalidOperationException("Expected four level drawbridge lanes.");
+        var sim = new Traffic(graph, 197, 0) { NaturalWalkers = false };
+        var service = sim.Ferry;
+        var replay = new FerryService(span);
+        int discharged = 0;
+        for (int i = 0; i < 8000; i++)
+        {
+            if (i == 1500)
+            {
+                foreach (var binding in span.Approaches)
+                {
+                    var lane = graph.Lanes[binding.Lane];
+                    var next = graph.LegalMovements[lane.Id][0];
+                    sim.Drivers.Add(new Driver { Id = sim.Drivers.Count+1, Lane = lane.Id, Next = next,
+                        Speed = 10, Desired = 1, Headway = 1.4f, Along = binding.Stop - 36,
+                        Route = new[] { next }, Destination = graph.Lanes[next].To });
+                }
+            }
+            service.PhysicalOccupancy = replay.PhysicalOccupancy = i >= 1490 && i < 1800;
+            sim.Step(Array.Empty<Obstacle>());
+            replay.Step(false);
+            if (service.Phase != replay.Phase || service.FerryOffset != replay.FerryOffset ||
+                service.LiftFraction > 0 && (service.GateFraction < 1 || service.PhysicalOccupancy) ||
+                Math.Abs(service.FerryOffset) < 30 && service.LiftFraction != 1)
+                throw new InvalidOperationException($"Unsafe or divergent bridge at tick {i}.");
+            if (i == 1900 && sim.Drivers.Count(d => d.Speed < .25f) != 4)
+                throw new InvalidOperationException("Expected four queued vehicles at the gates.");
+            if (i == 2800)
+                discharged = sim.Drivers.Count(d => d.Lane != span.Approaches[d.Id - 1].Lane ||
+                    d.Along > span.Approaches[d.Id - 1].End);
+        }
+        if (discharged != 4 || service.Passages != 2 || service.Closed)
+            throw new InvalidOperationException($"Drawbridge failed to drain {discharged}/4, passages {service.Passages}.");
+        Console.WriteLine("Drawbridge passed both directions, occupied hold, replay and four lane discharge.");
+    }
+
     public static void Run(City city,RoadNetwork graph, string mapFile=null)
     {
         static void Require(bool passed,string what)
@@ -28,6 +68,7 @@ internal static class BreakwaterWorldChecks
             measured++;
         }
         Console.WriteLine($"{measured} signal/yield junctions, largest outside Blue Line station {largest:F0} m2");
+        CheckDrawbridge(graph);
         var atlas=graph.Manifest;
         var next=City.Breakwater(311).Bake();
         var rebuilt=next.CompileManifest(atlas);

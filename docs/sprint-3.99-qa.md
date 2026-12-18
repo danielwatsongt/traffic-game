@@ -68,3 +68,11 @@ On the previous geometry, 20 minutes at 5,000 ambient, Breakwater 197, seed 197 
 The QA08 player passed 188,334 support checks with no obstructions. All 328 signal heads matched the simulated permissions. Current checkpoint is on sprint-3.99-qa from 9163250, no PR or push requested. The playable copy is Builds/QA08/BeThereInFive.exe. Next is the separately tracked drawbridge and ferry in #138.
 
 The 5,000-vehicle freight sweep on QA08 found contacts at Produce and Ranch. Restoring those turning envelopes surfaced one more contact at Airport. The committed checkpoint also retains the 22 m Terminal setback. The staged-source .NET 8 build passed the 60 s freight sweep with 292 turns, zero illegal movements and zero sampled contacts (Logs/qa-freight-freight.log). The QA08 comparison above predates these clearance changes.
+
+## 2026-12-17 | Corners and West drawbridge #138
+
+Commit b674208 squared 404 corners at 141 junctions. A corner remains open where a geometric intersection of the edges would clip an existing turn. Dock / West / Finch now has signals and square corners. Camera checks are in Logs/corner16.png and Logs/west-yard.png.
+
+[Issue #138](https://github.com/danielwatsongt/traffic-game/issues/138) implements a four-lane 50.2 m two-leaf bascule bridge serving an alternating ferry. The deck is 5 m above river level and the approaches slope down to it. Lights warn, committed vehicles clear, gates lower and lock, both leaves rise and the ferry crosses before the deck reseats. The service holds for occupied or blocked exits and recovery avoids the span. The operating clock runs in simulation ticks with a first warning at 75 seconds including warm-up, then approximately four minutes between trips unless held.
+
+Logs/lift-world.log passed deterministic replay, occupancy interlock, both directions and four queues discharging. The 5,000-vehicle initial probe completed two cycles. QA10 passed 96 physical gate samples, the physical occupancy hold and moving road collider test, and 188,585 support probes (Logs/lift-audit.log). QA09 visuals are in Logs/bridge-road.png and Logs/ferry-side.png. Manual driving remains pending. No push or PR requested. Next are deer and garage corrections.

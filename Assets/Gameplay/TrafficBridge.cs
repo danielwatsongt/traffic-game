@@ -254,6 +254,7 @@ namespace Commute.Gameplay
                 view.Rotation = body.rotation;
                 Record("Rejoined", view.Car, body.position);
             }
+            geometry.CheckDrawbridge(traffic);
             traffic.SpawnExclusion = observeOnly ? null : CityGeometry.Numeric(player.Body.position);
             traffic.VisibilityCenter = CityGeometry.Numeric(Center);
             long begin = System.Diagnostics.Stopwatch.GetTimestamp();

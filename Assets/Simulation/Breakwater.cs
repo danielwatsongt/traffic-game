@@ -24,6 +24,8 @@ namespace Commute.Simulation
         public IReadOnlyList<(Vector3 Center,float Radius)> Roundabouts => circles;
         private readonly List<(Vector3 Center,float Radius)> circles = new();
 
+        private Street drawbridgeStreet;
+
         public static City Breakwater(int seed = DefaultWorldSeed, float frontage = 1)
         {
             var city = new City

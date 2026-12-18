@@ -363,6 +363,7 @@ namespace Commute.Simulation
             if (IsFreewayRevolution) network.Rail = Rail = new RailLayout(this, network);
             if (IsBreakwater)
             {
+                network.Drawbridge = new WestDrawbridge(drawbridgeStreet, network, Streets.IndexOf(drawbridgeStreet));
                 network.BuildFacilities(this);
                 network.CompileManifest();
             }

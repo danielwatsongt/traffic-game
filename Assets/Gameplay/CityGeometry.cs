@@ -144,6 +144,11 @@ namespace Commute.Gameplay
                 {
                     mouths.Add((City.DeckPoint(street, i, -half), City.DeckPoint(street, i, half)));
                 }
+                if (street == network.Drawbridge?.Street)
+                {
+                    BuildDrawbridge(network.Drawbridge);
+                    continue;
+                }
                 Strip(deck, -half, half, City.RoadHeight, Road, true,
                     grade: street.CrossGrade, bridge: street.Elevated && street != juniperSlip, leftInset: StackShoulder(street),
                     solidShell: city.StreetWorks?[street] is StreetTreatment.CreekBridge or
@@ -357,6 +362,7 @@ namespace Commute.Gameplay
         public void UpdateSignals(Traffic model)
         {
             if (city.IsBreakwater) UpdateBreakwaterSignals(model);
+            UpdateDrawbridge(model);
             if (fountainJets != null) fountainJets.mainTextureOffset = Vector2.down * (model.Tick * Traffic.Dt % 1);
             for (int i = 0; i < signs.Count; i++)
             {

@@ -7,6 +7,50 @@ namespace Commute.Gameplay
 {
     public sealed partial class CityGeometry
     {
+        private int AuditDrawbridge(Traffic clock)
+        {
+            // Exercise the real vehicle detector, gates and moving collision
+            // surface while the independent signal-audit clock is still active.
+            var ferry = clock.Ferry;
+            var span = ferry.Layout;
+            var center = Unity(span.Center);
+            var test = new GameObject("Drawbridge occupancy probe");
+            test.transform.position = center + Vector3.up;
+            test.AddComponent<BoxCollider>().size = new Vector3(2, 1, 4);
+            test.AddComponent<Rigidbody>().isKinematic = true;
+            Physics.SyncTransforms();
+            int failures = 0;
+            int samples = 0;
+            bool passage = false;
+            var empty = System.Array.Empty<Obstacle>();
+            for (int i = 0; i < 3000 && ferry.Passages == 0; i++)
+            {
+                if (i == 450) test.SetActive(false);
+                CheckDrawbridge(clock);
+                clock.Step(empty);
+                UpdateDrawbridge(clock);
+                if (i < 450 && (ferry.LiftFraction > 0 || ferry.GateFraction > 0)) failures++;
+                if (i % 10 != 0) continue;
+                Physics.SyncTransforms();
+                bool seated = Physics.Raycast(center + Vector3.up * 2, Vector3.down, 3, 1 << 9);
+                if (ferry.LiftFraction == 0 && !seated) failures++;
+                if (ferry.Phase != BridgePhase.Passage) continue;
+                passage = true;
+                if (seated || ferry.GateFraction != 1) failures++;
+                foreach (var binding in span.Approaches)
+                {
+                    var stop = Unity(roads.Lanes[binding.Lane].At(binding.Stop, out var forward));
+                    if (!Physics.Raycast(stop + Vector3.up, Unity(forward), 8, 1)) failures++;
+                    samples++;
+                }
+            }
+            Object.Destroy(test);
+            if (!passage || ferry.Passages != 1 || ferry.Closed ||
+                !Physics.Raycast(center + Vector3.up, Vector3.down, 2, 1 << 9)) failures++;
+            Debug.Log($"BREAKWATER lift audit gate samples={samples} failures={failures}");
+            return failures;
+        }
+
         private void AuditBreakwater()
         {
             Physics.SyncTransforms();
@@ -211,7 +255,7 @@ namespace Commute.Gameplay
                         $"delta={hit.point.y - at.y:F2} obstacle={(overlap > 0 ? hits[0].name : "none")}");
             }
             Debug.Log($"BREAKWATER parking audit bays={bayChecks} ramps={rampChecks} approaches={doors} failures={lotFailures}");
-            int failures = shoulderFailures + (shoulderChecks == 0 ? 1 : 0) + junctionGaps + grassGaps + Mathf.Abs(driveways - drivewayHomes) + boreFaults + lotFailures + unsupported + blocked + gaps + missingHeads + badHeads + (checkedRails == 0 ? 1 : 0);
+            int failures = AuditDrawbridge(clock) + shoulderFailures + (shoulderChecks == 0 ? 1 : 0) + junctionGaps + grassGaps + Mathf.Abs(driveways - drivewayHomes) + boreFaults + lotFailures + unsupported + blocked + gaps + missingHeads + badHeads + (checkedRails == 0 ? 1 : 0);
             Debug.Log($"BREAKWATER street audit samples={samples} unsupported={unsupported} obstructions={blocked} " +
                 $"expressSamples={checkedRails} gaps={gaps} heads={heads.Count} missing={missingHeads} mismatches={badHeads} failures={failures}");
         }

@@ -14,7 +14,9 @@ namespace Commute.Simulation
             public bool Closed, Hold;
             public float RunningSpeed, QueueTail = float.PositiveInfinity;
             public float Clear => Binding.End + CarLength * .5f + 1;
-            public string Reason => Closed ? "Rail crossing" : "Rail exit blocked";
+            public bool Bridge;
+            public string Reason => Bridge ? (Closed ? "Drawbridge" : "Drawbridge exit blocked") :
+                Closed ? "Rail crossing" : "Rail exit blocked";
             public float StopFor(Driver car) => Binding.Stop - (car.Rig == null ? 0 : (car.Length - CarLength) * .5f);
             public bool MustStop(Driver car) => Hold && Committed != car && car.Along <= StopFor(car);
         }
@@ -24,6 +26,7 @@ namespace Commute.Simulation
         private bool[] railOccupied;
         private int[] railQueue, railOldest;
         public RailService Rail { get; private set; }
+        public FerryService Ferry { get; private set; }
         public int RailQueue(int gate) => railQueue[gate];
         public float RailOldestSeconds(int gate) => railOldest[gate] * Dt;
 
@@ -33,17 +36,20 @@ namespace Commute.Simulation
             if (layout == null) return;
             Rail = new RailService(layout, seed);
             railApproach = new RailApproach[Network.Lanes.Length];
-            railOccupied = new bool[layout.Crossings.Length];
+            // The ferry shares lane admission and storage checks with rail,
+            // but has its own service clock and never counts as a train gate.
+            railOccupied = new bool[layout.Crossings.Length + (Network.Drawbridge != null ? 1 : 0)];
             railQueue = new int[layout.Crossings.Length];
             railOldest = new int[layout.Crossings.Length];
-            for (int gate = 0; gate < layout.Crossings.Length; gate++)
-            foreach (var binding in layout.Crossings[gate].Lanes)
+            if (Network.Drawbridge != null) Ferry = new FerryService(Network.Drawbridge);
+            for (int gate = 0; gate < railOccupied.Length; gate++)
+            foreach (var binding in gate == layout.Crossings.Length ? Ferry.Layout.Approaches : layout.Crossings[gate].Lanes)
             {
                 if (railApproach[binding.Lane] != null)
                     throw new InvalidOperationException("Multiple crossings require distinct road segments.");
                 var approach = new RailApproach
                 {
-                    Binding = binding, Gate = gate, RunningSpeed = Network.Lanes[binding.Lane].Speed
+                    Binding = binding, Gate = gate, Bridge = gate == layout.Crossings.Length, RunningSpeed = Network.Lanes[binding.Lane].Speed
                 };
                 railApproach[binding.Lane] = approach;
                 railLanes.Add(approach);
@@ -83,11 +89,12 @@ namespace Commute.Simulation
             }
 
             Rail.Step(Tick, railOccupied);
+            Ferry?.Step(railOccupied[^1]);
             foreach (var approach in railLanes)
             {
                 int lane = approach.Binding.Lane;
                 int gate = approach.Gate;
-                bool closed = Rail.Gates[gate].Closed;
+                bool closed = approach.Bridge ? Ferry.Closed : Rail.Gates[gate].Closed;
                 bool warning = closed && !approach.Closed;
                 approach.Closed = closed;
                 var cars = occupancy[lane];
@@ -97,7 +104,7 @@ namespace Commute.Simulation
                 if (!closed) approach.Committed = null;
                 bool draining = approach.Hold || !float.IsPositiveInfinity(approach.QueueTail);
                 approach.QueueTail = float.PositiveInfinity;
-                if (head >= 0 && draining)
+                if (!approach.Bridge && head >= 0 && draining)
                     TrackRailQueue(approach, head);
                 if (Tick % 20 == 0)
                 {
@@ -154,6 +161,7 @@ namespace Commute.Simulation
             foreach (var approach in railLanes)
             {
                 int lane = approach.Binding.Lane;
+                if (approach.Bridge) continue;
                 int queued = 0;
                 foreach (var car in occupancy[lane])
                     if (car.Lane == lane && !car.Displaced && !car.InJunction &&
